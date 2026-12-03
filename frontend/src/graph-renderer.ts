@@ -8,6 +8,7 @@ import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, MPM_MATERIAL_CATEGORIE
 import { EXPLOSIVE_PRESETS } from './property-grid.js';
 import { getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, getSolverScope, getSolverBadgeHTML, getParamKeysForNode, shouldSkipNodeParameter, getNodeSectionInfo, PARAMETER_DEFINITIONS, resolveModelContext } from './parameter-definitions.js';
 import { FEMSetupModal } from './fem-setup-modal.js';
+import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
 
 const DEFAULT_QUANTITY_RANGES: Record<string, [number, number]> = {
     pressure: [101325.0, 101325.0 * 100.0],
@@ -5145,9 +5146,7 @@ export class GraphRenderer {
                 show_grid: ['true', 'false'],
                 'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
                 'obstacles_quantity': ['pressure', 'density', 'velocity', 'energy', 'species1', 'species2', 'species3', 'peak_overpressure', 'peak_impulse'],
-                'transfer_scheme': (node.type === 'Material') ? 
-                    ['Default', 'BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'] : 
-                    ['BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'],
+                'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
                 'particle_distribution': ['Cartesian', 'Hexagonal'],
                 'boundary_filling': ['Stairstepped', 'Partial'],
                 'velocity_scheme': ['APIC', 'PIC', 'FLIP'],

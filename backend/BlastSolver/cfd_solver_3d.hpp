@@ -6,6 +6,7 @@
 #include <string>
 #include <atomic>
 #include <memory>
+#include <array>
 #include "materials.hpp"
 #include "cfd_states.hpp"
 #include "cfd_tile.hpp"
@@ -402,6 +403,10 @@ public:
         gravity_y = gy;
         gravity_z = gz;
     }
+    double getGravityX() const { return gravity_x; }
+    double getGravityY() const { return gravity_y; }
+    double getGravityZ() const { return gravity_z; }
+    const Blast::Stratified3DParams& getStratifiedParams() const { return stratified_params; }
 
     void setCancelFlag(std::atomic<bool>* flag) override { cancel_flag = flag; }
     void setProgressRef(std::atomic<int>* ref) override { progress_ref = ref; }
@@ -439,8 +444,23 @@ public:
     std::pair<double, double> getConservationTotals() const override { return {0.0, 0.0}; }
 };
 
+namespace Blast {
+template <bool IsMultiMaterial>
+class FluxRegister3D;
+}
+
 template <typename RealType, bool IsMultiMaterial>
 class CFDSolver3DImpl : public CFDSolver3DImplBase {
+public:
+    struct CoarseFaceCaptureEntry {
+        int gx{0}, gy{0}, gz{0};
+        int flux_side{0}; // 0=fxL, 1=fxR, 2=fyB, 3=fyT, 4=fzD, 5=fzU
+        Blast::FluxRegister3D<IsMultiMaterial>* reg{nullptr};
+        int face_idx{0};
+        int cu{0}, cv{0};
+    };
+
+private:
     std::vector<PrimitiveTile3D<RealType, IsMultiMaterial>> states_pool;
     std::vector<ConservativeTile3D<RealType, IsMultiMaterial>> U_pool;
     std::vector<PrimitiveTile3D<RealType, IsMultiMaterial>> states_pred;
@@ -449,15 +469,28 @@ class CFDSolver3DImpl : public CFDSolver3DImplBase {
     std::vector<uint8_t> active_tiles;
     std::vector<int> active_tile_indices;
     std::vector<uint8_t> tile_is_fully_interior;
+    std::vector<uint8_t> physically_active_scratch;
+    std::vector<uint8_t> next_active_scratch;
     std::vector<GeometryTile3D> geom_pool;
     std::vector<UncoveringMaskTile3D> prev_mask_pool;
     std::vector<ObstacleFace> obstacle_faces;
     std::vector<SolidVelocityTile3D> solid_vel_tiles;
 
+    // Nested patch role metadata (all zero/empty on standard uniform single-grid runs)
+    int patch_ghost_margin = 0;
+    std::array<bool, 6> patch_touches_domain_bc{true, true, true, true, true, true};
+    std::vector<uint8_t> permanently_covered_tiles;
+    std::vector<uint8_t> covered_cells_mask;
+    Blast::FluxRegister3D<IsMultiMaterial>* child_flux_reg = nullptr;
+    std::vector<int> coarse_capture_tile_offsets;
+    std::vector<CoarseFaceCaptureEntry> coarse_capture_entries;
+    bool has_loaded_geometry = false;
+
     int n_tiles_x, n_tiles_y, n_tiles_z;
 
 public:
     bool isMultiMaterial() const override { return IsMultiMaterial; }
+    bool isDoublePrecision() const override { return std::is_same<RealType, double>::value; }
     CFDSolver3DImpl(int nx, int ny, int nz, double cellSize, double xmin = 0, double ymin = 0, double zmin = 0);
 
     void setBoundaryConditions(BCType3D xmin, BCType3D xmax, BCType3D ymin, BCType3D ymax, BCType3D zmin, BCType3D zmax) override;
@@ -554,9 +587,28 @@ public:
     void setDetonatorLocation(double x, double y, double z, double start_time = 0.0) override;
     
     const std::vector<PrimitiveTile3D<RealType, IsMultiMaterial>>& getStatesPool() const { return states_pool; }
+    std::vector<PrimitiveTile3D<RealType, IsMultiMaterial>>& getStatesPoolMutable() { return states_pool; }
     const std::vector<ConservativeTile3D<RealType, IsMultiMaterial>>& getUPool() const { return U_pool; }
+    std::vector<ConservativeTile3D<RealType, IsMultiMaterial>>& getUPoolMutable() { return U_pool; }
     const std::vector<uint8_t>& getActiveTiles() const { return active_tiles; }
+    std::vector<uint8_t>& getActiveTilesMutable() { return active_tiles; }
+    const std::vector<GeometryTile3D>& getGeomPool() const { return geom_pool; }
     std::vector<GeometryTile3D>& getGeomPool() { return geom_pool; }
+    int getNTilesX() const { return n_tiles_x; }
+    int getNTilesY() const { return n_tiles_y; }
+    int getNTilesZ() const { return n_tiles_z; }
+    bool hasLoadedGeometry() const { return has_loaded_geometry; }
+    void setHasLoadedGeometry(bool v) { has_loaded_geometry = v; }
+
+    CFDFluidLedger3D getFluidLedger() const override;
+    void configureNestedPatchRole(int ghost_margin, const std::array<bool, 6>& touches_bc,
+                                  const std::vector<uint8_t>& perm_covered_tiles,
+                                  const std::vector<uint8_t>& covered_cells);
+    void setChildFluxRegister(Blast::FluxRegister3D<IsMultiMaterial>* reg) { child_flux_reg = reg; }
+    void setCoarseFluxCaptures(const std::vector<CoarseFaceCaptureEntry>& entries);
+    void rebuildActiveTileIndexFromFlags();
+    void syncConservativeFromPrimitiveAll();
+    void syncPrimitiveFromConservativeAll();
 
 private:
     std::vector<Gauge3D> cpu_gauges;
@@ -764,12 +816,23 @@ public:
         float W_total = 0.0f;
 
         auto is_solid_cpu = [&](int x, int y, int z) {
-            if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
-            if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
-            if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
-            if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
-            if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
-            if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
+            if (patch_ghost_margin > 0) {
+                const int G_bc = patch_ghost_margin;
+                if (patch_touches_domain_bc[0] && x < G_bc) return bcXmin == BCType3D::REFLECTIVE;
+                if (patch_touches_domain_bc[1] && x >= nx - G_bc) return bcXmax == BCType3D::REFLECTIVE;
+                if (patch_touches_domain_bc[2] && y < G_bc) return bcYmin == BCType3D::REFLECTIVE;
+                if (patch_touches_domain_bc[3] && y >= ny - G_bc) return bcYmax == BCType3D::REFLECTIVE;
+                if (patch_touches_domain_bc[4] && z < G_bc) return bcZmin == BCType3D::REFLECTIVE;
+                if (patch_touches_domain_bc[5] && z >= nz - G_bc) return bcZmax == BCType3D::REFLECTIVE;
+                if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return false;
+            } else {
+                if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
+                if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
+                if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
+                if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
+                if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
+                if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
+            }
             int tx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
             int cx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
             return geom_pool[tx].cells[cx].is_boundary != 0;
@@ -890,6 +953,65 @@ public:
         return s_ghost;
     }
 
+    inline int classifyStratifiedZone(double z_eval, double a_he = 0.0, double rho_hint = -1.0) const {
+        if (!this->stratified_params.enabled) return -1;
+        if (a_he >= 0.02) return 3; // HE / detonation gas
+        // Clamp ghost elevations below/above patch domain bounds so floor/ceiling mirrors stay in their interior medium
+        const double z_dom_lo = this->zmin + (static_cast<double>(this->patch_ghost_margin) + 0.5) * this->cellSize;
+        const double z_dom_hi = this->zmin + (static_cast<double>(this->nz - this->patch_ghost_margin) - 0.5) * this->cellSize;
+        const double z_cls = std::clamp(z_eval, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+        if (rho_hint > 1600.0 || (z_cls < this->stratified_params.seabed_surface_z && (rho_hint < 0.0 || rho_hint > 500.0))) {
+            return 2; // Soil
+        }
+        if (z_cls > this->stratified_params.water_surface_z) {
+            return (rho_hint >= 300.0) ? 1 : 0; // Air (or splash)
+        }
+        if (z_cls >= this->stratified_params.seabed_surface_z) {
+            return 1; // Seawater
+        }
+        return 2; // Soil
+    }
+
+    inline void evalStratifiedHydrostaticZoneRef(double z_eval, int zone_id, double& p_out, double& rho_out) const {
+        double g_mag = std::abs(this->stratified_params.gravity_z);
+        if (g_mag < 1.0e-6) g_mag = std::abs(this->gravity_z);
+        if (g_mag < 1.0e-6) g_mag = 9.81;
+
+        if (zone_id == 0) {
+            double z_air = z_eval - this->stratified_params.water_surface_z;
+            p_out = std::max(1.0, this->stratified_params.p_atm - this->stratified_params.air_rho * g_mag * z_air);
+            rho_out = this->stratified_params.air_rho;
+        } else if (zone_id == 1) {
+            double e_unused = 0.0;
+            Blast::TaitEOSWater::compute_hydrostatic_state(
+                z_eval, this->stratified_params.water_surface_z, g_mag, this->stratified_params.p_atm,
+                p_out, rho_out, e_unused,
+                this->stratified_params.tait_B, this->stratified_params.tait_gamma, this->stratified_params.tait_rho0
+            );
+        } else {
+            double p_bed = 0.0, rho_bed = 0.0, e_bed = 0.0;
+            Blast::TaitEOSWater::compute_hydrostatic_state(
+                this->stratified_params.seabed_surface_z, this->stratified_params.water_surface_z, g_mag, this->stratified_params.p_atm,
+                p_bed, rho_bed, e_bed,
+                this->stratified_params.tait_B, this->stratified_params.tait_gamma, this->stratified_params.tait_rho0
+            );
+            double sig_v = 0.0, u_p = 0.0, sig_h = 0.0;
+            Blast::TaitEOSWater::compute_geostatic_stress(
+                z_eval, this->stratified_params.seabed_surface_z, p_bed,
+                this->stratified_params.soil_density, this->stratified_params.tait_rho0, g_mag,
+                this->stratified_params.k0_earth_pressure, sig_v, u_p, sig_h
+            );
+            p_out = std::max(sig_v, this->stratified_params.p_atm);
+            double gamma_soil = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
+            double rho0_soil  = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
+            double c0_soil    = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
+            double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+            rho_out = Blast::TaitEOSWater::compute_density_isentropic(
+                p_out, B_soil, gamma_soil, rho0_soil, this->stratified_params.p_atm
+            );
+        }
+    }
+
     inline CellState3DT<RealType, IsMultiMaterial> sampleStateInternal(int gx, int gy, int gz) const {
         return sampleStateInternalWithMirror(gx, gy, gz, false);
     }
@@ -937,66 +1059,42 @@ public:
             s.E = s.p / ((RealType)gamma - (RealType)1.0) + ke;
         }
 
-        // Bottom floor hydrostatic well-balancing under gravity
-        if (orig_gz < 0 && stratified_params.enabled) {
-            double g_mag = std::abs(gravity_z);
-            if (std::abs(stratified_params.gravity_z) > 1e-6) {
-                g_mag = std::abs(stratified_params.gravity_z);
+        // Exact hydrostatic perturbation continuation across bottom/top Z boundaries under gravity
+        if ((orig_gz < 0 || orig_gz >= nz) && stratified_params.enabled) {
+            const double z_int  = this->zmin + ((double)clamped_gz + 0.5) * this->cellSize;
+            const double z_orig = this->zmin + ((double)orig_gz    + 0.5) * this->cellSize;
+            double a_he = 0.0;
+            if constexpr (IsMultiMaterial) {
+                a_he = (double)(s.alpha1 + s.alpha2);
             }
-            if (g_mag > 1e-6) {
-                double dist_z = (double)(gz - orig_gz) * cellSize;
-                s.p += (RealType)(s.rho * g_mag * dist_z);
-                double z_c = this->zmin + ((double)orig_gz + 0.5) * this->cellSize;
-                bool is_soil = (this->stratified_params.enabled && z_c < this->stratified_params.seabed_surface_z);
-                if (is_soil) {
+            const int z_id = classifyStratifiedZone(z_int, a_he, (double)s.rho);
+            if (z_id >= 0 && z_id <= 2) {
+                double p0_int = 0.0, rho0_int = 0.0, p0_orig = 0.0, rho0_orig = 0.0;
+                evalStratifiedHydrostaticZoneRef(z_int,  z_id, p0_int,  rho0_int);
+                evalStratifiedHydrostaticZoneRef(z_orig, z_id, p0_orig, rho0_orig);
+                const double dp_int   = (double)s.p   - p0_int;
+                const double drho_int = (double)s.rho - rho0_int;
+                const double p_floor  = (orig_gz >= nz && z_id == 0) ? 1.0 : -1.0e8;
+                s.p   = (RealType)std::max(p_floor, p0_orig + dp_int);
+                s.rho = (RealType)std::max(1.0e-7,  rho0_orig + drho_int);
+                ke = (RealType)0.5 * s.rho * (s.ux*s.ux + s.uy*s.uy + s.uz*s.uz);
+                if (z_id == 2) {
                     double gamma_soil = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
-                    double rho0_soil = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
-                    double c0_soil = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
-                    double B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                    double p0_soil = this->stratified_params.p_atm;
-                    s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                        (double)s.p, B_soil, gamma_soil, rho0_soil, p0_soil);
-                    double e_soil = Blast::TaitEOSWater::compute_energy_isentropic(
-                        (double)s.rho, B_soil, gamma_soil, rho0_soil);
-                    s.E = (RealType)((double)s.rho * e_soil + ke);
-                } else if (this->is_water_tait_val || stratified_params.enabled) {
-                    s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                        (double)s.p, this->tait_water_params.B, this->tait_water_params.gamma,
-                        (double)s.rho, this->tait_water_params.p0);
-                    double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
-                    s.E = (RealType)((double)s.rho * e_w + ke);
+                    double rho0_soil  = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
+                    double c0_soil    = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
+                    double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+                    double e_soil = Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, B_soil, gamma_soil, rho0_soil);
+                    s.E = (RealType)((double)s.rho * e_soil + (double)ke);
+                } else if (z_id == 1 || this->is_water_tait_val) {
+                    if constexpr (IsMultiMaterial) {
+                        s.E = (RealType)MultiMat::getMixtureEnergyTait((double)s.p, (double)s.rho, (double)s.alpha1, (double)s.alpha2, (double)s.arho1, (double)s.arho2, this->tait_water_params, currentMaterials.products, currentMaterials.unreacted) + ke;
+                    } else {
+                        double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
+                        s.E = (RealType)((double)s.rho * e_w + (double)ke);
+                    }
                 } else {
-                    s.E = (RealType)((double)s.p / ((double)gamma - 1.0) + ke);
+                    s.E = (RealType)((double)s.p / ((double)gamma - 1.0) + (double)ke);
                 }
-            }
-        }
-
-        // Top boundary hydrostatic pressure profile under gravity
-        if (orig_gz >= nz && stratified_params.enabled) {
-            double dist_z = (double)(orig_gz - gz) * cellSize;
-            double g_z = stratified_params.gravity_z != 0.0 ? stratified_params.gravity_z : gravity_z;
-            s.p = (RealType)std::max((double)stratified_params.p_atm, (double)s.p + (double)s.rho * g_z * dist_z);
-            double z_c = this->zmin + ((double)orig_gz + 0.5) * this->cellSize;
-            bool is_soil = (this->stratified_params.enabled && z_c < this->stratified_params.seabed_surface_z);
-            if (is_soil) {
-                double gamma_soil = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
-                double rho0_soil = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
-                double c0_soil = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
-                double B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                double p0_soil = this->stratified_params.p_atm;
-                s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                    (double)s.p, B_soil, gamma_soil, rho0_soil, p0_soil);
-                double e_soil = Blast::TaitEOSWater::compute_energy_isentropic(
-                    (double)s.rho, B_soil, gamma_soil, rho0_soil);
-                s.E = (RealType)((double)s.rho * e_soil + ke);
-            } else if (this->is_water_tait_val || (stratified_params.enabled && z_c <= this->stratified_params.water_surface_z)) {
-                s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                    (double)s.p, this->tait_water_params.B, this->tait_water_params.gamma,
-                    (double)s.rho, this->tait_water_params.p0);
-                double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
-                s.E = (RealType)((double)s.rho * e_w + ke);
-            } else {
-                s.E = (RealType)((double)s.p / ((double)gamma - 1.0) + ke);
             }
         }
 
@@ -1457,66 +1555,42 @@ public:
             s.E = s.p / ((double)gamma - 1.0) + ke;
         }
 
-        // Bottom floor hydrostatic well-balancing under gravity
-        if (orig_gz < 0 && stratified_params.enabled) {
-            double g_mag = std::abs(gravity_z);
-            if (std::abs(stratified_params.gravity_z) > 1e-6) {
-                g_mag = std::abs(stratified_params.gravity_z);
+        // Exact hydrostatic perturbation continuation across bottom/top Z boundaries under gravity
+        if ((orig_gz < 0 || orig_gz >= nz) && stratified_params.enabled) {
+            const double z_int  = this->zmin + ((double)clamped_gz + 0.5) * this->cellSize;
+            const double z_orig = this->zmin + ((double)orig_gz    + 0.5) * this->cellSize;
+            double a_he = 0.0;
+            if constexpr (IsMultiMaterial) {
+                a_he = (double)(s.alpha1 + s.alpha2);
             }
-            if (g_mag > 1e-6) {
-                double dist_z = (double)(gz - orig_gz) * cellSize;
-                s.p += (RealType)(s.rho * g_mag * dist_z);
-                double z_c = this->zmin + ((double)orig_gz + 0.5) * this->cellSize;
-                bool is_soil = (this->stratified_params.enabled && z_c < this->stratified_params.seabed_surface_z);
-                if (is_soil) {
+            const int z_id = classifyStratifiedZone(z_int, a_he, (double)s.rho);
+            if (z_id >= 0 && z_id <= 2) {
+                double p0_int = 0.0, rho0_int = 0.0, p0_orig = 0.0, rho0_orig = 0.0;
+                evalStratifiedHydrostaticZoneRef(z_int,  z_id, p0_int,  rho0_int);
+                evalStratifiedHydrostaticZoneRef(z_orig, z_id, p0_orig, rho0_orig);
+                const double dp_int   = (double)s.p   - p0_int;
+                const double drho_int = (double)s.rho - rho0_int;
+                const double p_floor  = (orig_gz >= nz && z_id == 0) ? 1.0 : -1.0e8;
+                s.p   = std::max(p_floor, p0_orig + dp_int);
+                s.rho = std::max(1.0e-7,  rho0_orig + drho_int);
+                ke = 0.5 * s.rho * (s.ux*s.ux + s.uy*s.uy + s.uz*s.uz);
+                if (z_id == 2) {
                     double gamma_soil = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
-                    double rho0_soil = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
-                    double c0_soil = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
-                    double B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                    double p0_soil = this->stratified_params.p_atm;
-                    s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                        (double)s.p, B_soil, gamma_soil, rho0_soil, p0_soil);
-                    double e_soil = Blast::TaitEOSWater::compute_energy_isentropic(
-                        (double)s.rho, B_soil, gamma_soil, rho0_soil);
-                    s.E = (RealType)((double)s.rho * e_soil + ke);
-                } else if (this->is_water_tait_val || stratified_params.enabled) {
-                    s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                        (double)s.p, this->tait_water_params.B, this->tait_water_params.gamma,
-                        (double)s.rho, this->tait_water_params.p0);
-                    double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
-                    s.E = (RealType)((double)s.rho * e_w + ke);
+                    double rho0_soil  = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
+                    double c0_soil    = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
+                    double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+                    double e_soil = Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, B_soil, gamma_soil, rho0_soil);
+                    s.E = (double)s.rho * e_soil + ke;
+                } else if (z_id == 1 || this->is_water_tait_val) {
+                    if constexpr (IsMultiMaterial) {
+                        s.E = MultiMat::getMixtureEnergyTait((double)s.p, (double)s.rho, (double)s.alpha1, (double)s.alpha2, (double)s.arho1, (double)s.arho2, this->tait_water_params, currentMaterials.products, currentMaterials.unreacted) + ke;
+                    } else {
+                        double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
+                        s.E = (double)s.rho * e_w + ke;
+                    }
                 } else {
-                    s.E = (RealType)((double)s.p / ((double)gamma - 1.0) + ke);
+                    s.E = (double)s.p / ((double)gamma - 1.0) + ke;
                 }
-            }
-        }
-
-        // Top boundary hydrostatic pressure profile under gravity
-        if (orig_gz >= nz && stratified_params.enabled) {
-            double dist_z = (double)(orig_gz - gz) * cellSize;
-            double g_z = stratified_params.gravity_z != 0.0 ? stratified_params.gravity_z : gravity_z;
-            s.p = (RealType)std::max((double)stratified_params.p_atm, (double)s.p + (double)s.rho * g_z * dist_z);
-            double z_c = this->zmin + ((double)orig_gz + 0.5) * this->cellSize;
-            bool is_soil = (this->stratified_params.enabled && z_c < this->stratified_params.seabed_surface_z);
-            if (is_soil) {
-                double gamma_soil = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
-                double rho0_soil = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
-                double c0_soil = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
-                double B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                double p0_soil = this->stratified_params.p_atm;
-                s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                    (double)s.p, B_soil, gamma_soil, rho0_soil, p0_soil);
-                double e_soil = Blast::TaitEOSWater::compute_energy_isentropic(
-                    (double)s.rho, B_soil, gamma_soil, rho0_soil);
-                s.E = (RealType)((double)s.rho * e_soil + ke);
-            } else if (this->is_water_tait_val || (stratified_params.enabled && z_c <= this->stratified_params.water_surface_z)) {
-                s.rho = (RealType)Blast::TaitEOSWater::compute_density_isentropic(
-                    (double)s.p, this->tait_water_params.B, this->tait_water_params.gamma,
-                    (double)s.rho, this->tait_water_params.p0);
-                double e_w = Blast::TaitEOSWater::compute_energy_dispatcher((double)s.rho, (double)s.p, this->tait_water_params);
-                s.E = (RealType)((double)s.rho * e_w + ke);
-            } else {
-                s.E = (RealType)((double)s.p / ((double)gamma - 1.0) + ke);
             }
         }
 

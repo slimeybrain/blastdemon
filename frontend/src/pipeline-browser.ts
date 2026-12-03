@@ -4,7 +4,8 @@
  * parent-child entity nesting, visibility toggles, filter pipelines, and execution.
  */
 
-import { StateManager, prepareModelSavePayload, resolveResourcePath, getSliceAxisLabel, isExplosiveMaterialNode, isSeabedMaterialNode, isWaterMaterialNode, isSolidMaterialNode, resolveFEMCounts, getLSDynaDeckMeta, getMaterialPresetDiff } from './state-manager.js';
+import { StateManager, prepareModelSavePayload, resolveResourcePath, getSliceAxisLabel, isExplosiveMaterialNode, isSeabedMaterialNode, isWaterMaterialNode, isSolidMaterialNode, resolveFEMCounts, getLSDynaDeckMeta, getMaterialPresetDiff, resolveNodeEffectiveTransferScheme } from './state-manager.js';
+import { describeResolvedTransferScheme } from './transfer-scheme.js';
 import { Model, Node, NodeType, SimulationStatus, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
 import { PlatformBridge } from './PlatformBridge.js';
 import { CustomDialog } from './custom-dialog.js';
@@ -5470,10 +5471,11 @@ export class PipelineBrowser {
                 return `${(node.parameters.device || 'CUDA').toUpperCase()} FEM`;
             case 'MPMDomain3D': {
                 const dev = (node.parameters.device || 'CUDA').toUpperCase();
+                const ts = node.parameters.transfer_scheme || 'BSpline';
                 const cm = String(node.parameters.contact_method || 'Single-Velocity');
                 const isBard = cm.includes('Bardenhagen') || cm.includes('Multi-Velocity');
                 const weldTag = node.parameters.enable_impact_welding ? ' · Weld' : '';
-                return isBard ? `${dev} MPM (Multi-Vel${weldTag})` : `${dev} MPM${weldTag}`;
+                return isBard ? `${dev} MPM · ${ts} (Multi-Vel${weldTag})` : `${dev} MPM · ${ts}${weldTag}`;
             }
             case 'Material':
             case 'MPMMaterialSteel' as any:
@@ -5525,8 +5527,10 @@ export class PipelineBrowser {
             }
             case 'DomainMesh':
                 return `${node.parameters.domain_radius ?? 1.0}m (${node.parameters.num_cells ?? 500} cells)`;
-            case 'MPMDomain2D':
-                return `${(node.parameters.device || 'CPU').toUpperCase()} 2D MPM`;
+            case 'MPMDomain2D': {
+                const ts = node.parameters.transfer_scheme || 'BSpline';
+                return `${(node.parameters.device || 'CPU').toUpperCase()} 2D MPM · ${ts}`;
+            }
             case 'Obstacle':
                 return node.parameters.is_destructible ? 'Destructible 2D' : 'Rigid 2D Box';
             case 'Obstacle3D':
@@ -5656,18 +5660,21 @@ export class PipelineBrowser {
     }
 
     private getNodeTypeTooltip(node: Node): string {
+        const ownerModel = this.stateManager.getWorkspaceModels().find(m => m.nodes.some(n => n.id === node.id));
+        const resolvedScheme = resolveNodeEffectiveTransferScheme(node, ownerModel as unknown as SimulationState | undefined);
+        const schemeSuffix = resolvedScheme ? ` · Transfer: ${describeResolvedTransferScheme(resolvedScheme)}` : '';
         if (node.type === 'Material' || (node.type as string).startsWith('MPM') || (node.type as string).startsWith('FEM')) {
             const preset = node.parameters.preset;
             const model = node.parameters.material_model;
             const diff = getMaterialPresetDiff(node.parameters);
             if (diff.basePreset && diff.isModified) {
                 const keys = diff.modifiedParams.map(m => m.key).join(', ');
-                return `${diff.basePreset} (Modified — ${diff.modifiedParams.length} param${diff.modifiedParams.length === 1 ? '' : 's'}${keys ? ': ' + keys : ''})`;
+                return `${diff.basePreset} (Modified — ${diff.modifiedParams.length} param${diff.modifiedParams.length === 1 ? '' : 's'}${keys ? ': ' + keys : ''})${schemeSuffix}`;
             }
-            if (preset && preset !== 'Custom') return `${preset} (${model || 'EOS'})`;
-            if (model) return `${model} (Custom)`;
+            if (preset && preset !== 'Custom') return `${preset} (${model || 'EOS'})${schemeSuffix}`;
+            if (model) return `${model} (Custom)${schemeSuffix}`;
         }
-        return this.getNodeTypeSummary(node);
+        return `${this.getNodeTypeSummary(node)}${schemeSuffix}`;
     }
 
     private getCleanEntityName(name: string): string {

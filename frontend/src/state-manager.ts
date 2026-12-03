@@ -15,6 +15,8 @@ import { classifyError, ModelErrorEntry } from './error-diagnostics.js';
 import { canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, getQuantityStyle, syncLegacyParamsToQuantityStyles } from './contour-style.js';
 import { syncFEMPartAndNodeParams, sectionTypeToTopology, topologyToSectionType } from './fem-setup-types.js';
 import { getParamKeysForNode, shouldSkipNodeParameter, getParameterInfo } from './parameter-definitions.js';
+import { applyPresetPhysicsToParameters, applyNonSolidPresetPhysicsToParameters, JC_DAMAGE_NEUTRAL } from './material-preset-apply.js';
+import { TRANSFER_SCHEME_INHERIT, MODEL_SCHEMA_VERSION, migrateLegacyMaterialTransferScheme, resolveTransferScheme, describeResolvedTransferScheme, ResolvedTransferScheme, isInheritScheme } from './transfer-scheme.js';
 export { canonicalizeQuantity, DEFAULT_QUANTITY_RANGES };
 
 export interface MaterialPresetDiffItem {
@@ -43,6 +45,12 @@ function getStandardPresetValue(presetData: Record<string, any>, key: string, ma
         if (key === 'initial_temperature') return presetData['atm_temperature'] ?? 288.15;
         if (key === 'ideal_gamma') return presetData['gamma'] ?? 1.4;
         if (key === 'gamma') return presetData['ideal_gamma'] ?? 1.4;
+        if (key === 'density') {
+            const p = Number(presetData['atm_pressure'] ?? 101325.0);
+            const r = Number(presetData['ideal_R'] ?? 287.058);
+            const t = Number(presetData['atm_temperature'] ?? 288.15);
+            return p / (Math.max(1.0, r) * Math.max(1.0, t));
+        }
     } else if (matModel === 'Ideal Gas Charge') {
         if (key === 'initial_temperature') {
             const e0 = Number(presetData['ideal_e_0'] ?? presetData['detonation_energy'] ?? 4.29e6);
@@ -55,9 +63,17 @@ function getStandardPresetValue(presetData: Record<string, any>, key: string, ma
     } else if (matModel === 'JWL Detonation Gas' || matModel === 'JWL Charge') {
         if (key === 'density') return presetData['rho'] ?? presetData['density'];
         if (key === 'rho') return presetData['density'] ?? presetData['rho'];
-        if (key === 'initial_temperature') return presetData['T_room'] ?? 288.15;
+        if (key === 'initial_temperature') return presetData['T_room'] ?? 293.0;
+        if (key === 'afterburn_enabled') return false;
+        if (key === 'afterburn_energy' || key === 'afterburn_fuel_fraction' || key === 'afterburn_stoich_ratio' || key === 'afterburn_tau_expansion') return 0.0;
+        if (key === 'afterburn_ignition_temp') return 600.0;
+        if (key === 'afterburn_tau_chem') return 1.0e-5;
+        if (key === 'afterburn_c_edc') return 0.15;
+        if (key === 'afterburn_ambient_o2_fraction') return 0.233;
     } else {
-        if (key === 'initial_temperature') return presetData['T_room'] ?? 288.15;
+        if (key === 'initial_temperature') return presetData['T_room'] ?? presetData['davis_t0'] ?? 293.0;
+        if (key in JC_DAMAGE_NEUTRAL) return JC_DAMAGE_NEUTRAL[key];
+        if (key === 'hill_sigma_y0' && presetData['yield_stress'] !== undefined) return presetData['yield_stress'];
     }
     return undefined;
 }
@@ -207,13 +223,15 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
         if (updatedKey === 'material_model' || updatedKey === 'preset' || (updatedKey === undefined && currentPreset !== 'Custom')) {
             if (currentPreset !== 'Custom' && MPM_MATERIAL_PRESETS[currentPreset]) {
                 const pData = MPM_MATERIAL_PRESETS[currentPreset];
-                for (const [k, v] of Object.entries(pData)) {
-                    if (k !== 'reference' && k !== 'category') parameters[k] = v;
-                }
+                applyNonSolidPresetPhysicsToParameters(parameters, currentPreset);
+                parameters['provenance'] = pData.provenance || 'experimental';
+                parameters['reference'] = pData.reference;
+                if (pData.test_method) parameters['test_method'] = pData.test_method;
                 parameters['initial_temperature'] = pData.T_room ?? 293.0;
                 if (pData.composition) {
                     parameters['composition'] = pData.composition;
                 }
+                parameters['base_preset'] = currentPreset;
             }
         }
 
@@ -274,10 +292,12 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
         if (updatedKey === 'material_model' || updatedKey === 'preset' || (updatedKey === undefined && currentPreset !== 'Custom')) {
             if (currentPreset !== 'Custom' && MPM_MATERIAL_PRESETS[currentPreset]) {
                 const pData = MPM_MATERIAL_PRESETS[currentPreset];
-                for (const [k, v] of Object.entries(pData)) {
-                    if (k !== 'reference' && k !== 'category') parameters[k] = v;
-                }
+                applyNonSolidPresetPhysicsToParameters(parameters, currentPreset);
+                parameters['provenance'] = pData.provenance || 'experimental';
+                parameters['reference'] = pData.reference;
+                if (pData.test_method) parameters['test_method'] = pData.test_method;
                 parameters['initial_temperature'] = pData.atm_temperature ?? 288.15;
+                parameters['base_preset'] = currentPreset;
             }
         }
 
@@ -332,13 +352,15 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
         if (updatedKey === 'material_model' || updatedKey === 'preset' || (updatedKey === undefined && currentPreset !== 'Custom')) {
             if (currentPreset !== 'Custom' && MPM_MATERIAL_PRESETS[currentPreset]) {
                 const pData = MPM_MATERIAL_PRESETS[currentPreset];
-                for (const [k, v] of Object.entries(pData)) {
-                    if (k !== 'reference' && k !== 'category') parameters[k] = v;
-                }
+                applyNonSolidPresetPhysicsToParameters(parameters, currentPreset);
+                parameters['provenance'] = pData.provenance || 'experimental';
+                parameters['reference'] = pData.reference;
+                if (pData.test_method) parameters['test_method'] = pData.test_method;
                 if (pData.composition) {
                     parameters['composition'] = pData.composition;
                 }
                 parameters['initial_temperature'] = undefined;
+                parameters['base_preset'] = currentPreset;
             }
         }
 
@@ -387,17 +409,10 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
     if (updatedKey === 'material_model' || updatedKey === 'preset' || (updatedKey === undefined && presetName !== 'Custom')) {
         if (presetName !== 'Custom' && MPM_MATERIAL_PRESETS[presetName]) {
             const presetData = MPM_MATERIAL_PRESETS[presetName];
-            const existingTs = parameters['transfer_scheme'];
-            for (const [k, v] of Object.entries(presetData)) {
-                if (k !== 'reference' && k !== 'category') {
-                    if (k === 'transfer_scheme') {
-                        // Presets default to 'Default' (inherit from solver) unless explicitly set to a custom scheme by user
-                        parameters[k] = existingTs !== undefined ? existingTs : (v || 'Default');
-                    } else {
-                        parameters[k] = v;
-                    }
-                }
-            }
+            // Deterministic: baseline <- preset, independent of whatever material was selected before.
+            // transfer_scheme is NOT a preset property: the node's own value (default 'Default' = inherit) is kept.
+            applyPresetPhysicsToParameters(parameters, presetName, NODE_DEFAULT_PARAMETERS['Material']);
+            if (parameters['transfer_scheme'] === undefined) parameters['transfer_scheme'] = TRANSFER_SCHEME_INHERIT;
             parameters['provenance'] = presetData.provenance || 'experimental';
             parameters['reference'] = presetData.reference;
             if (presetData.test_method) parameters['test_method'] = presetData.test_method;
@@ -411,7 +426,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
         }
     } else {
         const materialKeys = [
-            'transfer_scheme', 'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+            'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
             'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z',
             'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P',
             'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'mr_c10', 'mr_c01', 'k_bulk',
@@ -4181,6 +4196,16 @@ export class StateManager {
                         changed = true;
                     }
                 }
+                if (node.type === 'Material') {
+                    // The material sync resets preset-settable physics keys that do not apply to the newly
+                    // selected preset (deterministic preset application) - mirror those removals on the live node.
+                    for (const existingKey of Object.keys(node.parameters)) {
+                        if (!(existingKey in merged)) {
+                            delete node.parameters[existingKey];
+                            changed = true;
+                        }
+                    }
+                }
 
                 if (parameters['refresh_rate'] !== undefined) {
                     const r = Number(parameters['refresh_rate']);
@@ -5771,22 +5796,41 @@ export class StateManager {
         const model = this.appState.models[modelId];
         if (!model) return;
 
-        model.filename = filePath;
+        const extractDir = (p: string): string => {
+            const norm = p.replace(/\\/g, '/');
+            const idx = norm.lastIndexOf('/');
+            return idx > 0 ? norm.substring(0, idx) : (idx === 0 ? '/' : '');
+        };
+        const stripTrailingSlash = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, '') : p);
 
-        const normSlashes = filePath.replace(/\\/g, '/');
-        const lastSlash = normSlashes.lastIndexOf('/');
-        const dirPath = lastSlash > 0 ? normSlashes.substring(0, lastSlash) : (lastSlash === 0 ? '/' : '');
+        const oldDir = model.filename ? extractDir(model.filename) : '';
+        model.filename = filePath;
+        const dirPath = extractDir(filePath);
 
         model.nodes.forEach(n => {
             n.parameters = n.parameters || {};
             if (dirPath) {
                 if (n.type === 'VirtualGauges' || (n.type as string) === 'VirtualGauges3D') {
-                    if (!n.parameters.output_dir || String(n.parameters.output_dir).trim() === '') {
+                    const cur = stripTrailingSlash(String(n.parameters.output_dir || '').trim().replace(/\\/g, '/'));
+                    if (!cur) {
                         n.parameters.output_dir = dirPath;
+                    } else if (oldDir && oldDir !== dirPath) {
+                        if (cur === oldDir) {
+                            n.parameters.output_dir = dirPath;
+                        } else if (cur === `${oldDir}/gauge_output`) {
+                            n.parameters.output_dir = `${dirPath}/gauge_output`;
+                        }
                     }
-                } else if (n.type === 'VTKOutput' || n.type === 'Telemetry3DViewport') {
-                    if (!n.parameters.vtk_dir || String(n.parameters.vtk_dir).trim() === '') {
+                } else if (n.type === 'VTKOutput') {
+                    const cur = stripTrailingSlash(String(n.parameters.vtk_dir || '').trim().replace(/\\/g, '/'));
+                    if (!cur) {
                         n.parameters.vtk_dir = dirPath;
+                    } else if (oldDir && oldDir !== dirPath) {
+                        if (cur === oldDir) {
+                            n.parameters.vtk_dir = dirPath;
+                        } else if (cur === `${oldDir}/vtk_output`) {
+                            n.parameters.vtk_dir = `${dirPath}/vtk_output`;
+                        }
                     }
                 }
             }
@@ -5834,6 +5878,20 @@ export class StateManager {
         Object.values(this.appState.models).forEach(m => {
             m.nodes.forEach(n => tempExistingIds.add(n.id));
         });
+
+        // Schema v2 migration (runs once per model): a legacy material-level 'BSpline' used to be silently treated by
+        // the backend as "inherit the domain scheme". Preserve each existing model's effective behaviour exactly.
+        if ((model.schema_version ?? 1) < MODEL_SCHEMA_VERSION) {
+            for (const node of model.nodes) {
+                if (node.type === 'Material' && node.parameters) {
+                    if (migrateLegacyMaterialTransferScheme(node.parameters)) {
+                        console.warn(`[Migration v2] Material '${node.parameters['name'] ?? node.id}': legacy transfer_scheme 'BSpline' -> 'Default' (inherit from domain).`);
+                    }
+                }
+            }
+            model.schema_version = MODEL_SCHEMA_VERSION;
+            changed = true;
+        }
 
         // Auto-heal Material parameters (ensuring guaranteed afterburn & EOS defaults)
         for (const node of model.nodes) {
@@ -9023,9 +9081,51 @@ function resolveMPMGridAndDomain(node: Node, state?: SimulationState) {
     return { cellSize, domainPpc };
 }
 
+export function resolveNodeEffectiveTransferScheme(node: Node, state?: SimulationState): ResolvedTransferScheme | null {
+    const nodes = state?.nodes || [];
+    const conns = state?.connections || [];
+    const domainNode = (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D')
+        ? node
+        : nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+    const domainScheme = domainNode?.parameters?.['transfer_scheme'];
+    const domainName = domainNode?.parameters?.['name'] || domainNode?.type;
+
+    try {
+        if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
+            return resolveTransferScheme(undefined, undefined, domainScheme, { domain: domainName });
+        }
+        if (node.type === 'Material') {
+            const matScheme = node.parameters?.['transfer_scheme'];
+            if (!domainNode && isInheritScheme(matScheme)) return null;
+            return resolveTransferScheme(undefined, matScheme, domainScheme, {
+                material: node.parameters?.['name'] || node.id,
+                domain: domainName,
+            });
+        }
+        if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
+            const matConn = conns.find(c => c.toNode === node.id && nodes.find(n => n.id === c.fromNode)?.type === 'Material');
+            const matNode = matConn ? nodes.find(n => n.id === matConn.fromNode) : undefined;
+            return resolveTransferScheme(
+                node.parameters?.['transfer_scheme'],
+                matNode?.parameters?.['transfer_scheme'],
+                domainScheme,
+                {
+                    object: node.parameters?.['name'] || node.id,
+                    material: matNode?.parameters?.['name'] || matNode?.id,
+                    domain: domainName,
+                }
+            );
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
     const is3D = node.type === 'MPMObject3D' || node.type === 'MPMDomain3D';
     const info = resolveMPMCounts(node, state);
+    const resolvedScheme = resolveNodeEffectiveTransferScheme(node, state);
 
     if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
         let stlInfo = '';
@@ -9034,19 +9134,35 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
             const estTag = info.isStlEstimated ? ` <span style="color: #e5c07b;">(Unloaded STL)</span>` : ` <span style="color: #98c379;">(${info.stlMeta ? info.stlMeta.triangleCount.toLocaleString() : 0} tris)</span>`;
             stlInfo = `<div style="color: #aaa; margin-bottom: 3px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">STL: ${fileName}${estTag}</div>`;
         }
+        const schemeLine = resolvedScheme
+            ? `<div>Transfer Scheme: <b style="color: ${resolvedScheme.source === 'domain' ? '#4ec9b0' : '#f59e0b'};">${describeResolvedTransferScheme(resolvedScheme)}</b></div>`
+            : '';
 
         return `<div style="background: rgba(168, 85, 247, 0.08); border: 1px solid #a855f7; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
                `<div style="color: #c084fc; font-weight: bold; margin-bottom: 3px;">🔮 MPM Particle Discretization (${(info.shapeType || 'BOX').toUpperCase()})</div>` +
                stlInfo +
                `<div>Discretized Particles: <b style="color: #fff;">${info.estParticles?.toLocaleString()}</b> (PPC = ${info.ppc})</div>` +
                `<div>Particle Spacing: <b style="color: #4ec9b0;">${((info.p_dx ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
+               schemeLine +
                `<div>Est. Footprint: <b>RAM ${(info.ramMB ?? 0).toFixed(2)} MB</b> | <b>VRAM ${(info.vramMB ?? 0).toFixed(2)} MB</b></div>` +
                `</div>`;
     } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
+        const overrides: string[] = [];
+        if (state && resolvedScheme) {
+            for (const n of state.nodes) {
+                if (n.type === 'Material' && !isInheritScheme(n.parameters?.['transfer_scheme']) && n.parameters?.['transfer_scheme'] !== resolvedScheme.scheme) {
+                    overrides.push(`${n.parameters?.['name'] || n.id}→${n.parameters?.['transfer_scheme']}`);
+                }
+            }
+        }
+        const schemeLine = resolvedScheme
+            ? `<div>Transfer Scheme: <b style="color: #4ec9b0;">${resolvedScheme.scheme}</b> <span style="color:#94a3b8;">(domain default)</span>${overrides.length > 0 ? ` <span style="color:#f59e0b;" title="Materials overriding domain scheme: ${overrides.join(', ')}">· ${overrides.length} override${overrides.length === 1 ? '' : 's'}</span>` : ''}</div>`
+            : '';
         return `<div style="background: rgba(78, 201, 176, 0.08); border: 1px solid #4ec9b0; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
                `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 3px;">⚡ MPM Domain & Particle Status</div>` +
                `<div>Connected Bodies: <b style="color: #fff;">${info.objCount}</b> (${(info.connectedParticles ?? 0).toLocaleString()} particles)</div>` +
                `<div>Background Grid Spacing: <b>${((info.cellSize ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
+               schemeLine +
                `<div>Est. Particle VRAM: <b style="color: #38bdf8;">${(info.totalVramMB ?? 0).toFixed(2)} MB</b></div>` +
                `</div>`;
     }
@@ -9470,6 +9586,11 @@ export function getMaterialDisplayHTML(node: Node, state?: SimulationState): str
     const isTrulyCustom = presetName === 'Custom' && !diff.basePreset;
     const specLineHTML = `<div style="margin-top: 3px; font-size: 10px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Active constitutive formulation: ${matModel}"><b>Spec:</b> <span style="color: #f8fafc;">${matModel}</span>${(!diff.isModified && presetName !== 'Custom') ? ` <span style="color:#94a3b8;">· ${presetName}</span>` : ''}</div>`;
 
+    const resolvedScheme = resolveNodeEffectiveTransferScheme(node, state);
+    const schemeLineHTML = resolvedScheme
+        ? `<div style="margin-top: 2px; font-size: 10px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Effective MPM particle-to-grid transfer scheme: ${describeResolvedTransferScheme(resolvedScheme)}"><b>Transfer:</b> <span style="color: ${resolvedScheme.source === 'material' ? '#f59e0b' : '#4ec9b0'}; font-weight: 600;">${isInheritScheme(p['transfer_scheme']) ? `Default → ${describeResolvedTransferScheme(resolvedScheme)}` : describeResolvedTransferScheme(resolvedScheme)}</span></div>`
+        : '';
+
     let metaHTML = '';
     if (!isTrulyCustom && (reference || testMethod)) {
         metaHTML = `
@@ -9486,6 +9607,7 @@ export function getMaterialDisplayHTML(node: Node, state?: SimulationState): str
             <span style="background: ${provBg}; border: 1px solid ${provBorder}; color: ${provColor}; border-radius: 3px; padding: 1px 5px; font-size: 9.5px; font-weight: 600; white-space: nowrap; flex-shrink: 0;" title="${provTitle}">${provBadge}</span>
         </div>
         ${specLineHTML}
+        ${schemeLineHTML}
         ${modifiedBannerHTML}
         ${metaHTML}
         ${pillarsHTML}

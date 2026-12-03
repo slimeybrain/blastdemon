@@ -39,9 +39,9 @@
 | **VV-L2-14** | Level 2 | Secondary Aerobic Afterburn Energy & Pressure Wavefront Augmentation | `e_L2 = 9.22e-05` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-15** | Level 2 | All-Around Transmitting & Characteristic Riemann Absorbing Boundary Benchmark | `e_L2 = 6.11e-05` | `e_L2 <= 2.50e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-00** | Level 2 | Compact Bardenhagen storage: zonal fallback and layout switching | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-01** | Level 2 | Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2) | `e_L2 = 6.22e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-02** | Level 2 | Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3) | `e_L2 = 1.56e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-03** | Level 2 | Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth | `e_L2 = 2.58e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-01** | Level 2 | Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2) | `e_L2 = 5.14e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-02** | Level 2 | Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3) | `e_L2 = 1.32e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-03** | Level 2 | Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth | `e_L2 = 2.60e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-04** | Level 2 | Millimeter-scale high-spin (2000 rad/s) 3D MPM angular/linear momentum & Cayley stress conservation | `e_L2 = 2.72e-06` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-05** | Level 2 | 3D MPM Multi-Velocity Impact Welding, Frictional Heating & Thermal Conduction | `e_L2 = 1.64e-01` | `e_L2 <= 2.00e-01` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-06** | Level 2 | Inclined Target Plate (rot_y = 10 deg) Pre-Strained Fragment Skimming & Hexagonal Box Flatness | `e_L2 = 2.93e-08` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
@@ -211,7 +211,7 @@ Discretization: single material point (Np = 1, V0 = (2.5 mm)^3), dt = 1.0e-8 s, 
 
 #### Governing Formulation & Technical Details
 
-Discretization: (A) 2x2x2 Freudenthal/Kuhn Tet4-ANP block (40 tetrahedra, dx = 50 mm, dt = 1.0e-6 s, 200 steps); (B) Hollow Tet4-ANP cylinder casing (nr=4, nz=3, dt = 1.0e-6 s, 15 steps); (C) Watertight STL cube voxelized into 384 Tet4-ANP elements with CREST reactive burn. Results: (A) Tet4-ANP 2-pass Average Nodal Pressure JWL expansion e_L2 = 0.00155645, e_Linf = 0.000980044; (B) Option C Cohesive Facet Node-Splitting grew active nodes from 320 to 4608 upon fracture with relative mass conservation error 5.22422e-14 and relative momentum conservation error 2.39122e-15 (zero background grid); (C) STL tetrahedralizer generated 384 Tet4-ANP elements and CREST shock compression reached lambda = 0.521543.
+Discretization: (A) 2x2x2 Freudenthal/Kuhn Tet4-ANP block (40 tetrahedra, dx = 50 mm, dt = 1.0e-6 s, 200 steps); (B) Hollow Tet4-ANP cylinder casing (nr=4, nz=3, dt = 1.0e-6 s, 15 steps); (C) Watertight STL cube voxelized into 384 Tet4-ANP elements with CREST reactive burn. Results: (A) Tet4-ANP 2-pass Average Nodal Pressure JWL expansion e_L2 = 0.00155645, e_Linf = 0.000980044; (B) Option C Cohesive Facet Node-Splitting grew active nodes from 320 to 4608 upon fracture with relative mass conservation error 5.22422e-14 and relative momentum conservation error 1.99607e-15 (zero background grid); (C) STL tetrahedralizer generated 384 Tet4-ANP elements and CREST shock compression reached lambda = 0.521543.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -479,11 +479,11 @@ Grid 40 x 20 x 20, dx = 0.01 m, Np = 1024, M = 2. Expected bytes: dense 1280000,
 ### VV-L2-CMP-01: Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2)
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.861e-07 (noise floor 2.861e-07), end e_L2(v) = 6.217e-07 (noise floor 4.785e-07), e_P = 4.333e-07, e_KE = 4.975e-07, band max |dvx|/v_ref = 6.087e-07. Material storage 2560000 B dense vs 209920 B compact (8.2%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.861e-07 (noise floor 2.861e-07), end e_L2(v) = 5.143e-07 (noise floor 4.700e-07), e_P = 3.801e-07, e_KE = 1.682e-07, band max |dvx|/v_ref = 4.530e-07. Material storage 2560000 B dense vs 209920 B compact (8.2%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1024, materials M = 2, steps = 150, dt_first = 1.374e-05 s, dt_last = 1.388e-05 s, t_end = 2.074e-03 s, CFL = 0.3, transfer scheme = 2, time scheme = 0, friction = 0, restitution = 0.8. Compact slots: peak used = 72, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 209920. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 2.208e-07, e_KE = 5.941e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 128, 128, -5.09277, -5.09277, 3.94e-07] [36, 0.3650, 128, 128, -6.41446, -6.41447, 6.09e-07] [37, 0.3750, 128, 128, -7.56408, -7.56408, 5.70e-07] [38, 0.3850, 128, 128, -8.54449, -8.54449, 3.52e-07] [39, 0.3950, 0, 0, 0.00000, 0.00000, 0.00e+00] [40, 0.4050, 0, 0, 0.00000, 0.00000, 0.00e+00] [41, 0.4150, 128, 128, 8.54449, 8.54449, 4.47e-08] [42, 0.4250, 128, 128, 7.56408, 7.56408, 8.16e-08] [43, 0.4350, 128, 128, 6.41447, 6.41446, 1.52e-07] [44, 0.4450, 128, 128, 5.09277, 5.09277, 2.40e-07] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
+Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1024, materials M = 2, steps = 150, dt_first = 1.374e-05 s, dt_last = 1.388e-05 s, t_end = 2.074e-03 s, CFL = 0.3, transfer scheme = 2, time scheme = 0, friction = 0, restitution = 0.8. Compact slots: peak used = 72, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 209920. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 2.424e-07, e_KE = 3.562e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 128, 128, -5.09277, -5.09277, 1.88e-07] [36, 0.3650, 128, 128, -6.41447, -6.41446, 1.48e-07] [37, 0.3750, 128, 128, -7.56408, -7.56408, 2.46e-07] [38, 0.3850, 128, 128, -8.54449, -8.54449, 2.68e-07] [39, 0.3950, 0, 0, 0.00000, 0.00000, 0.00e+00] [40, 0.4050, 0, 0, 0.00000, 0.00000, 0.00e+00] [41, 0.4150, 128, 128, 8.54449, 8.54450, 4.53e-07] [42, 0.4250, 128, 128, 7.56408, 7.56408, 3.27e-07] [43, 0.4350, 128, 128, 6.41446, 6.41447, 2.57e-07] [44, 0.4450, 128, 128, 5.09277, 5.09277, 2.65e-07] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -494,11 +494,11 @@ Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 102
 ### VV-L2-CMP-02: Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3)
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 3.520e-07 (noise floor 2.347e-07), end e_L2(v) = 1.561e-06 (noise floor 3.875e-07), e_P = 1.190e-06, e_KE = 5.058e-07, band max |dvx|/v_ref = 7.209e-08. Material storage 2880000 B dense vs 218880 B compact (7.6%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 5.867e-07 (noise floor 2.347e-07), end e_L2(v) = 1.316e-06 (noise floor 4.102e-07), e_P = 8.219e-07, e_KE = 3.019e-07, band max |dvx|/v_ref = 5.242e-08. Material storage 2880000 B dense vs 218880 B compact (7.6%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 19456, materials M = 3, steps = 120, dt_first = 1.423e-05 s, dt_last = 1.460e-05 s, t_end = 1.742e-03 s, CFL = 0.3, transfer scheme = 4, time scheme = 3, friction = 0.3, restitution = 0. Compact slots: peak used = 408, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 218880. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 2.980e-06 cells (noise floor 2.980e-06). Noise floor (dense vs dense rerun): e_P = 9.425e-08, e_KE = 3.127e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [12, 0.1250, 512, 512, -0.04829, -0.04829, 9.81e-09] [13, 0.1350, 640, 640, -0.40952, -0.40952, 7.21e-08] [14, 0.1450, 640, 640, -0.40997, -0.40997, 6.78e-08] [15, 0.1550, 640, 640, -0.40415, -0.40415, 4.34e-08] [16, 0.1650, 640, 640, -0.41361, -0.41361, 2.07e-08] [17, 0.1750, 512, 512, -0.00109, -0.00109, 1.10e-09] [18, 0.1850, 640, 640, 0.41136, 0.41136, 2.38e-08] [19, 0.1950, 640, 640, 0.40060, 0.40060, 3.31e-08] [20, 0.2050, 640, 640, 0.40423, 0.40423, 3.44e-08] [21, 0.2150, 640, 640, 0.40069, 0.40069, 2.38e-08] [22, 0.2250, 512, 512, 0.03259, 0.03259, 2.98e-08] 
+Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 19456, materials M = 3, steps = 120, dt_first = 1.423e-05 s, dt_last = 1.460e-05 s, t_end = 1.742e-03 s, CFL = 0.3, transfer scheme = 4, time scheme = 3, friction = 0.3, restitution = 0. Compact slots: peak used = 408, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 218880. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 2.980e-06 cells (noise floor 2.980e-06). Noise floor (dense vs dense rerun): e_P = 9.237e-08, e_KE = 5.735e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [12, 0.1250, 512, 512, -0.04829, -0.04829, 1.69e-08] [13, 0.1350, 640, 640, -0.40952, -0.40952, 5.24e-08] [14, 0.1450, 640, 640, -0.40997, -0.40997, 3.43e-08] [15, 0.1550, 640, 640, -0.40415, -0.40415, 3.20e-08] [16, 0.1650, 640, 640, -0.41361, -0.41361, 4.44e-08] [17, 0.1750, 512, 512, -0.00109, -0.00109, 2.49e-09] [18, 0.1850, 640, 640, 0.41136, 0.41136, 4.52e-08] [19, 0.1950, 640, 640, 0.40060, 0.40060, 4.65e-08] [20, 0.2050, 640, 640, 0.40423, 0.40423, 3.52e-08] [21, 0.2150, 640, 640, 0.40069, 0.40069, 2.93e-08] [22, 0.2250, 512, 512, 0.03259, 0.03259, 3.85e-08] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -509,11 +509,11 @@ Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 194
 ### VV-L2-CMP-03: Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.384e-07 (noise floor 1.490e-07), end e_L2(v) = 2.582e-07 (noise floor 2.980e-07), e_P = 3.951e-08, e_KE = 8.539e-08, band max |dvx|/v_ref = 1.281e-07. Material storage 2560000 B dense vs 148160 B compact (5.8%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.384e-07 (noise floor 1.788e-07), end e_L2(v) = 2.596e-07 (noise floor 2.584e-07), e_P = 7.126e-09, e_KE = 2.914e-08, band max |dvx|/v_ref = 1.535e-07. Material storage 2560000 B dense vs 148160 B compact (5.8%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1536, materials M = 2, steps = 100, dt_first = 1.397e-05 s, dt_last = 1.369e-05 s, t_end = 1.383e-03 s, CFL = 0.3, transfer scheme = 3, time scheme = 0, friction = 0, restitution = 0.5. Compact slots: peak used = 192, final capacity = 252 (initial 16, regrown), peak bytes = 148160. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 1.318e-07, e_KE = 1.376e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 64, 64, -2.88153, -2.88153, 5.07e-08] [36, 0.3650, 128, 128, -0.82634, -0.82634, 5.51e-08] [37, 0.3750, 128, 128, 1.88913, 1.88913, 2.44e-08] [38, 0.3850, 128, 128, 4.11330, 4.11330, 4.75e-08] [39, 0.3950, 128, 128, 5.28830, 5.28829, 2.31e-08] [40, 0.4050, 128, 128, 7.73446, 7.73446, 7.45e-10] [41, 0.4150, 128, 128, 9.89807, 9.89807, 2.61e-08] [42, 0.4250, 128, 128, 9.48944, 9.48944, 7.82e-08] [43, 0.4350, 128, 128, 9.34394, 9.34394, 2.46e-08] [44, 0.4450, 64, 64, 9.46110, 9.46110, 1.28e-07] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
+Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1536, materials M = 2, steps = 100, dt_first = 1.397e-05 s, dt_last = 1.369e-05 s, t_end = 1.383e-03 s, CFL = 0.3, transfer scheme = 3, time scheme = 0, friction = 0, restitution = 0.5. Compact slots: peak used = 192, final capacity = 252 (initial 16, regrown), peak bytes = 148160. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 5.721e-08, e_KE = 6.652e-10. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 64, 64, -2.88153, -2.88153, 5.36e-08] [36, 0.3650, 128, 128, -0.82633, -0.82633, 1.68e-08] [37, 0.3750, 128, 128, 1.88913, 1.88913, 1.07e-09] [38, 0.3850, 128, 128, 4.11330, 4.11330, 1.29e-08] [39, 0.3950, 128, 128, 5.28830, 5.28830, 1.30e-08] [40, 0.4050, 128, 128, 7.73447, 7.73446, 1.11e-07] [41, 0.4150, 128, 128, 9.89807, 9.89807, 1.09e-07] [42, 0.4250, 128, 128, 9.48944, 9.48944, 6.78e-08] [43, 0.4350, 128, 128, 9.34394, 9.34394, 1.28e-07] [44, 0.4450, 64, 64, 9.46110, 9.46110, 1.53e-07] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -524,11 +524,11 @@ Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 153
 ### VV-L2-CMP-04: Millimeter-scale high-spin (2000 rad/s) 3D MPM angular/linear momentum & Cayley stress conservation
 
 - **Status:** **PASSED**
-- **Summary:** High-spin (wx = 2000 rad/s, wz = 250 rad/s, dx = 2 mm) 3D MPM conservation: Cayley stress invariant error = 1.427e-05, angular momentum vector error |L(t)-L(0)|/|L(0)| = 2.724e-06, linear momentum drift = 2.074e-06, spin-up / transverse excess = 0.000e+00, intact fractured particles = 0.
+- **Summary:** High-spin (wx = 2000 rad/s, wz = 250 rad/s, dx = 2 mm) 3D MPM conservation: Cayley stress invariant error = 1.427e-05, angular momentum vector error |L(t)-L(0)|/|L(0)| = 2.721e-06, linear momentum drift = 2.018e-06, spin-up / transverse excess = 0.000e+00, intact fractured particles = 0.
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 200, dt = 1.000e-07 s. Intact w(0) = (2000, 6.42545e-11, 250) rad/s -> w(t) = (2001.05, -0.00036417, 249.899) rad/s. Partially-damaged remnant |w(0)| = 920.203 rad/s -> |w(t)| = 919.591 rad/s.
+Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 200, dt = 1.000e-07 s. Intact w(0) = (2000, 6.42545e-11, 250) rad/s -> w(t) = (2001.05, -0.000159753, 249.899) rad/s. Partially-damaged remnant |w(0)| = 920.203 rad/s -> |w(t)| = 919.591 rad/s.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -539,7 +539,7 @@ Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 20
 ### VV-L2-CMP-05: 3D MPM Multi-Velocity Impact Welding, Frictional Heating & Thermal Conduction
 
 - **Status:** **PASSED**
-- **Summary:** Oblique Cu-Steel impact welding (v0 = (380, 140) m/s): welded |dv_12| = 7.084e+01 m/s vs unwelded |dv_12| = 1.238e+02 m/s, E_th(weld) = 2.960e+03 J vs E_th(unwelded) = 2.837e+03 J, sinter-healed particles = 221, momentum drift = 1.193e-06.
+- **Summary:** Oblique Cu-Steel impact welding (v0 = (380, 140) m/s): welded |dv_12| = 7.084e+01 m/s vs unwelded |dv_12| = 1.238e+02 m/s, E_th(weld) = 2.960e+03 J vs E_th(unwelded) = 2.837e+03 J, sinter-healed particles = 221, momentum drift = 1.200e-06.
 
 #### Governing Formulation & Technical Details
 
@@ -554,7 +554,7 @@ Discretisation: grid 24 x 20 x 20, dx = dy = dz = 0.0025 m, Np = 968, steps = 80
 ### VV-L2-CMP-06: Inclined Target Plate (rot_y = 10 deg) Pre-Strained Fragment Skimming & Hexagonal Box Flatness
 
 - **Status:** **PASSED**
-- **Summary:** Inclined target plate (rot_y = 10 deg) under 320 m/s pre-strained fragment skimming: max(ep_bar) = 0.000e+00, L2(ep_bar) = 0.000e+00, Hexagonal+Partial mass error = 2.928e-08, face flatness error = 0.000e+00 m, momentum drift = 1.070e-06.
+- **Summary:** Inclined target plate (rot_y = 10 deg) under 320 m/s pre-strained fragment skimming: max(ep_bar) = 0.000e+00, L2(ep_bar) = 0.000e+00, Hexagonal+Partial mass error = 2.928e-08, face flatness error = 0.000e+00 m, momentum drift = 1.170e-06.
 
 #### Governing Formulation & Technical Details
 

@@ -1,4 +1,6 @@
 #include "cfd_solver_3d.hpp"
+#include "cfd_hydrostatic_3d_cpu.hpp"
+#include "flux_register_3d.hpp"
 #include <cmath>
 #include <algorithm>
 #include <iostream>
@@ -18,11 +20,18 @@ CFDSolver3DImpl<RealType, IsMultiMaterial>::CFDSolver3DImpl(int nx, int ny, int 
     int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
     states_pool.resize(total_tiles);
     U_pool.resize(total_tiles);
+    states_pred.resize(total_tiles);
+    states_int.resize(total_tiles);
+    dW_dt_pool.resize(total_tiles);
     active_tiles.assign(total_tiles, 0);
+    active_tile_indices.reserve(total_tiles);
+    tile_is_fully_interior.assign(total_tiles, 0);
+    physically_active_scratch.assign(total_tiles, 0);
+    next_active_scratch.assign(total_tiles, 0);
     geom_pool.resize(total_tiles);
     #pragma omp parallel for
     for (int t = 0; t < total_tiles; ++t) {
-        std::fill(geom_pool[t].cells, geom_pool[t].cells + TILE_CELLS_3D, GeometryPayload{0, 0, 0, false});
+        std::fill(geom_pool[t].cells, geom_pool[t].cells + TILE_CELLS_3D, GeometryPayload{0, 0, 0, 0, 0});
     }
     is_ideal_gas_val = !IsMultiMaterial;
     MultiMat::initializePrecalculatedTerms(currentMaterials);
@@ -292,8 +301,10 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setStratifiedInitialCondition(
     const Charge3DParams& charge, const MultiMat::MaterialSet& materials, const Blast::Stratified3DParams& strat) {
     Blast::Stratified3DParams strat_snapped = strat;
     strat_snapped.enabled = true;
-    int gz_seabed = std::max(1, (int)std::round((strat.seabed_surface_z - zmin) / cellSize));
-    strat_snapped.seabed_surface_z = zmin + (double)gz_seabed * cellSize;
+    if (patch_ghost_margin == 0 && strat.seabed_surface_z > zmin + 1.0e-12) {
+        int gz_seabed = std::max(1, (int)std::round((strat.seabed_surface_z - zmin) / cellSize));
+        strat_snapped.seabed_surface_z = zmin + (double)gz_seabed * cellSize;
+    }
     strat_snapped.charge_x = charge.x;
     strat_snapped.charge_y = charge.y;
     strat_snapped.charge_z = charge.z;
@@ -343,11 +354,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setStratifiedInitialCondition(
                                 cell_rho = strat_snapped.air_rho;
                                 cell_E = getEnergy3D<IsMultiMaterial>(cell_p, cell_rho, temp_s, gamma, this->currentMaterials.products, this->currentMaterials.unreacted);
                             } else if (z_c >= strat_snapped.seabed_surface_z) {
-                                // Zone 2: Seawater column (Modified Tait EOS)
-                                double p_h = 0.0, rho_h = 0.0, e_h = 0.0;
-                                Blast::TaitEOSWater::compute_hydrostatic_state(
+                                // Zone 2: Seawater column (Modified Tait EOS, cancellation-free FP64)
+                                double p_h = 0.0, rho_h = 0.0;
+                                DetailTait64::hydrostaticStateExact(
                                     z_c, strat_snapped.water_surface_z, g_mag, strat_snapped.p_atm,
-                                    p_h, rho_h, e_h, strat_snapped.tait_B, strat_snapped.tait_gamma, strat_snapped.tait_rho0
+                                    p_h, rho_h, strat_snapped.tait_B, strat_snapped.tait_gamma, strat_snapped.tait_rho0
+                                );
+                                double e_h = Blast::TaitEOSWater::compute_energy_isentropic(
+                                    rho_h, strat_snapped.tait_B, strat_snapped.tait_gamma, strat_snapped.tait_rho0
                                 );
                                 cell_p = p_h;
                                 cell_rho = rho_h;
@@ -359,25 +373,20 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setStratifiedInitialCondition(
                                     cell_E = cell_p / (gamma - 1.0);
                                 }
                             } else {
-                                // Zone 3: Geotechnical Seabed
-                                double p_bed = 0.0, rho_bed = 0.0, e_bed = 0.0;
-                                Blast::TaitEOSWater::compute_hydrostatic_state(
+                                // Zone 3: Geotechnical Seabed (exact Tait barotropic hydrostatic ODE dp/dz = -rho(z)*g)
+                                double p_bed = 0.0, rho_bed = 0.0;
+                                DetailTait64::hydrostaticStateExact(
                                     strat_snapped.seabed_surface_z, strat_snapped.water_surface_z, g_mag, strat_snapped.p_atm,
-                                    p_bed, rho_bed, e_bed, strat_snapped.tait_B, strat_snapped.tait_gamma, strat_snapped.tait_rho0
+                                    p_bed, rho_bed, strat_snapped.tait_B, strat_snapped.tait_gamma, strat_snapped.tait_rho0
                                 );
-                                double sig_v = 0.0, u_p = 0.0, sig_h = 0.0;
-                                Blast::TaitEOSWater::compute_geostatic_stress(
-                                    z_c, strat_snapped.seabed_surface_z, p_bed, strat_snapped.soil_density, strat_snapped.tait_rho0, g_mag, strat_snapped.k0_earth_pressure,
-                                    sig_v, u_p, sig_h
-                                );
-                                cell_p = sig_v;
                                 double gamma_soil = strat_snapped.soil_gamma > 0.0 ? strat_snapped.soil_gamma : 4.0;
-                                double rho0_soil = strat_snapped.soil_density > 0.0 ? strat_snapped.soil_density : 2000.0;
-                                double c0_soil = strat_snapped.soil_c0 > 0.0 ? strat_snapped.soil_c0 : 2500.0;
-                                double B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                                double p0_soil = strat_snapped.p_atm;
-                                cell_rho = Blast::TaitEOSWater::compute_density_isentropic(
-                                    cell_p, B_soil, gamma_soil, rho0_soil, p0_soil
+                                double rho0_soil  = strat_snapped.soil_density > 0.0 ? strat_snapped.soil_density : 2000.0;
+                                double c0_soil    = strat_snapped.soil_c0 > 0.0 ? strat_snapped.soil_c0 : 2500.0;
+                                double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+                                double p_cav_soil = strat_snapped.soil_p_cav != 0.0 ? strat_snapped.soil_p_cav : -1.0e5;
+                                DetailTait64::soilHydrostaticStateExact(
+                                    z_c, strat_snapped.seabed_surface_z, p_bed, g_mag, strat_snapped.p_atm,
+                                    cell_p, cell_rho, B_soil, gamma_soil, rho0_soil, p_cav_soil
                                 );
                                 double e_soil = Blast::TaitEOSWater::compute_energy_isentropic(cell_rho, B_soil, gamma_soil, rho0_soil);
                                 cell_E = cell_rho * e_soil;
@@ -533,76 +542,18 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setStratifiedInitialCondition(
 }
 
 template <typename RealType, bool IsMultiMaterial>
-void CFDSolver3DImpl<RealType, IsMultiMaterial>::updateActiveRegions() {
-    int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
-    std::vector<uint8_t> physically_active(total_tiles, 0);
-
-    if (stratified_params.enabled) {
-        std::fill(physically_active.begin(), physically_active.end(), 1);
-    } else {
-        #pragma omp parallel for collapse(3)
-        for (int tz = 0; tz < n_tiles_z; ++tz) {
-            for (int ty = 0; ty < n_tiles_y; ++ty) {
-                for (int tx = 0; tx < n_tiles_x; ++tx) {
-                    int t_idx = tx + ty * n_tiles_x + tz * n_tiles_x * n_tiles_y;
-                    const auto& tile = states_pool[t_idx];
-                    bool active = false;
-                    for (int i = 0; i < TILE_CELLS_3D; ++i) {
-                        double u2 = (double)(tile.ux[i]*tile.ux[i] + tile.uy[i]*tile.uy[i] + tile.uz[i]*tile.uz[i]);
-                        double dp = std::abs((double)tile.p[i] - ambient_p);
-                        double a1 = 0.0, a2 = 0.0;
-                        if constexpr (IsMultiMaterial) {
-                            a1 = (double)tile.alpha1[i];
-                            a2 = (double)tile.alpha2[i];
-                        }
-                        if (a1 > 1e-4 || a2 > 1e-4 || dp > 1e-3 * ambient_p || u2 > 1e-2) {
-                            active = true;
-                            if (dp > 0.05 * ambient_p || u2 > 1.0) {
-                                int lx = i & 7;
-                                int ly = (i >> 3) & 7;
-                                int lz = i >> 6;
-                                int gx = tx * 8 + lx;
-                                int gy = ty * 8 + ly;
-                                int gz = tz * 8 + lz;
-                                if ((gx == 0 && bcXmin == BCType3D::TERMINATE) ||
-                                    (gx == nx - 1 && bcXmax == BCType3D::TERMINATE) ||
-                                    (gy == 0 && bcYmin == BCType3D::TERMINATE) ||
-                                    (gy == ny - 1 && bcYmax == BCType3D::TERMINATE) ||
-                                    (gz == 0 && bcZmin == BCType3D::TERMINATE) ||
-                                    (gz == nz - 1 && bcZmax == BCType3D::TERMINATE)) {
-                                    this->terminated = true;
-                                }
-                            }
-                        }
-                    }
-                    physically_active[t_idx] = active ? 1 : 0;
-                }
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::rebuildActiveTileIndexFromFlags() {
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    if (!permanently_covered_tiles.empty()) {
+        for (int t = 0; t < total_tiles; ++t) {
+            if (permanently_covered_tiles[t]) {
+                active_tiles[t] = 0;
             }
         }
     }
-
-
-    std::vector<uint8_t> next_active = physically_active;
-    for (int tz = 0; tz < n_tiles_z; ++tz) {
-        for (int ty = 0; ty < n_tiles_y; ++ty) {
-            for (int tx = 0; tx < n_tiles_x; ++tx) {
-                int idx = tx + ty * n_tiles_x + tz * n_tiles_x * n_tiles_y;
-                if (physically_active[idx]) {
-                    if (tx > 0) next_active[idx - 1] = 1;
-                    if (tx < n_tiles_x - 1) next_active[idx + 1] = 1;
-                    if (ty > 0) next_active[idx - n_tiles_x] = 1;
-                    if (ty < n_tiles_y - 1) next_active[idx + n_tiles_x] = 1;
-                    if (tz > 0) next_active[idx - n_tiles_x * n_tiles_y] = 1;
-                    if (tz < n_tiles_z - 1) next_active[idx + n_tiles_x * n_tiles_y] = 1;
-                }
-            }
-        }
-    }
-    active_tiles = next_active;
 
     active_tile_indices.clear();
-    active_tile_indices.reserve(total_tiles);
-    tile_is_fully_interior.assign(total_tiles, 0);
+    std::fill(tile_is_fully_interior.begin(), tile_is_fully_interior.end(), static_cast<uint8_t>(0));
 
     for (int tz = 0; tz < n_tiles_z; ++tz) {
         for (int ty = 0; ty < n_tiles_y; ++ty) {
@@ -614,6 +565,12 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updateActiveRegions() {
                 bool is_interior = (tx >= 2 && tx < n_tiles_x - 2 &&
                                     ty >= 2 && ty < n_tiles_y - 2 &&
                                     tz >= 2 && tz < n_tiles_z - 2);
+                if (patch_ghost_margin > 0) {
+                    // Ensure tiles straddling nx_tot tail padding are never treated as unguarded interior
+                    if ((tx + 2) * TILE_SIZE_3D > nx || (ty + 2) * TILE_SIZE_3D > ny || (tz + 2) * TILE_SIZE_3D > nz) {
+                        is_interior = false;
+                    }
+                }
                 if (is_interior && !geom_pool.empty()) {
                     for (int dtz = -1; dtz <= 1 && is_interior; ++dtz) {
                         for (int dty = -1; dty <= 1 && is_interior; ++dty) {
@@ -633,6 +590,131 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updateActiveRegions() {
             }
         }
     }
+}
+
+template <typename RealType, bool IsMultiMaterial>
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::updateActiveRegions() {
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    if (static_cast<int>(physically_active_scratch.size()) != total_tiles) {
+        physically_active_scratch.assign(total_tiles, 0);
+        next_active_scratch.assign(total_tiles, 0);
+        tile_is_fully_interior.assign(total_tiles, 0);
+    }
+    std::fill(physically_active_scratch.begin(), physically_active_scratch.end(), static_cast<uint8_t>(0));
+
+    const int G = patch_ghost_margin;
+    // Include 1 halo cell ring around interior [G - 1, nx - G] so prolongated parent shocks wake boundary fine tiles
+    const int wake_min_x = (G > 0) ? (G - 1) : 0;
+    const int wake_max_x = (G > 0) ? (nx - G) : (nx - 1);
+    const int wake_min_y = (G > 0) ? (G - 1) : 0;
+    const int wake_max_y = (G > 0) ? (ny - G) : (ny - 1);
+    const int wake_min_z = (G > 0) ? (G - 1) : 0;
+    const int wake_max_z = (G > 0) ? (nz - G) : (nz - 1);
+
+    const int term_min_x = G;
+    const int term_max_x = nx - G - 1;
+    const int term_min_y = G;
+    const int term_max_y = ny - G - 1;
+    const int term_min_z = G;
+    const int term_max_z = nz - G - 1;
+
+    const bool is_nested_patch = (G > 0) || !covered_cells_mask.empty();
+    const double wake_alpha_tol = is_nested_patch ? 1.0e-12 : 1.0e-4;
+    const double wake_dp_tol    = is_nested_patch ? (1.0e-12 * ambient_p) : (1.0e-3 * ambient_p);
+    const double wake_u2_tol    = is_nested_patch ? 1.0e-26 : 1.0e-2;
+
+    if (stratified_params.enabled) {
+        std::fill(physically_active_scratch.begin(), physically_active_scratch.end(), static_cast<uint8_t>(1));
+    } else {
+        #pragma omp parallel for collapse(3)
+        for (int tz = 0; tz < n_tiles_z; ++tz) {
+            for (int ty = 0; ty < n_tiles_y; ++ty) {
+                for (int tx = 0; tx < n_tiles_x; ++tx) {
+                    int t_idx = tx + ty * n_tiles_x + tz * n_tiles_x * n_tiles_y;
+                    if (!permanently_covered_tiles.empty() && permanently_covered_tiles[t_idx]) {
+                        physically_active_scratch[t_idx] = 0;
+                        continue;
+                    }
+                    const auto& tile = states_pool[t_idx];
+                    bool active = false;
+                    for (int i = 0; i < TILE_CELLS_3D; ++i) {
+                        if (G > 0) {
+                            int gx_chk = tx * 8 + (i & 7);
+                            int gy_chk = ty * 8 + ((i >> 3) & 7);
+                            int gz_chk = tz * 8 + (i >> 6);
+                            if (gx_chk < wake_min_x || gx_chk > wake_max_x ||
+                                gy_chk < wake_min_y || gy_chk > wake_max_y ||
+                                gz_chk < wake_min_z || gz_chk > wake_max_z) {
+                                continue;
+                            }
+                        }
+                        double u2 = (double)(tile.ux[i]*tile.ux[i] + tile.uy[i]*tile.uy[i] + tile.uz[i]*tile.uz[i]);
+                        double dp = std::abs((double)tile.p[i] - ambient_p);
+                        double a1 = 0.0, a2 = 0.0;
+                        if constexpr (IsMultiMaterial) {
+                            a1 = (double)tile.alpha1[i];
+                            a2 = (double)tile.alpha2[i];
+                        }
+                        if (a1 > wake_alpha_tol || a2 > wake_alpha_tol || dp > wake_dp_tol || u2 > wake_u2_tol) {
+                            active = true;
+                            if (dp > 0.05 * ambient_p || u2 > 1.0) {
+                                int lx = i & 7;
+                                int ly = (i >> 3) & 7;
+                                int lz = i >> 6;
+                                int gx = tx * 8 + lx;
+                                int gy = ty * 8 + ly;
+                                int gz = tz * 8 + lz;
+                                if ((patch_touches_domain_bc[0] && gx == term_min_x && bcXmin == BCType3D::TERMINATE) ||
+                                    (patch_touches_domain_bc[1] && gx == term_max_x && bcXmax == BCType3D::TERMINATE) ||
+                                    (patch_touches_domain_bc[2] && gy == term_min_y && bcYmin == BCType3D::TERMINATE) ||
+                                    (patch_touches_domain_bc[3] && gy == term_max_y && bcYmax == BCType3D::TERMINATE) ||
+                                    (patch_touches_domain_bc[4] && gz == term_min_z && bcZmin == BCType3D::TERMINATE) ||
+                                    (patch_touches_domain_bc[5] && gz == term_max_z && bcZmax == BCType3D::TERMINATE)) {
+                                    this->terminated = true;
+                                }
+                            }
+                        }
+                    }
+                    physically_active_scratch[t_idx] = active ? 1 : 0;
+                }
+            }
+        }
+    }
+
+    std::copy(physically_active_scratch.begin(), physically_active_scratch.end(), next_active_scratch.begin());
+    for (int tz = 0; tz < n_tiles_z; ++tz) {
+        for (int ty = 0; ty < n_tiles_y; ++ty) {
+            for (int tx = 0; tx < n_tiles_x; ++tx) {
+                int idx = tx + ty * n_tiles_x + tz * n_tiles_x * n_tiles_y;
+                if (physically_active_scratch[idx]) {
+                    if (is_nested_patch) {
+                        for (int dz = -2; dz <= 2; ++dz) {
+                            int nz_t = tz + dz;
+                            if (nz_t < 0 || nz_t >= n_tiles_z) continue;
+                            for (int dy = -2; dy <= 2; ++dy) {
+                                int ny_t = ty + dy;
+                                if (ny_t < 0 || ny_t >= n_tiles_y) continue;
+                                for (int dx = -2; dx <= 2; ++dx) {
+                                    int nx_t = tx + dx;
+                                    if (nx_t < 0 || nx_t >= n_tiles_x) continue;
+                                    next_active_scratch[nx_t + ny_t * n_tiles_x + nz_t * n_tiles_x * n_tiles_y] = 1;
+                                }
+                            }
+                        }
+                    } else {
+                        if (tx > 0) next_active_scratch[idx - 1] = 1;
+                        if (tx < n_tiles_x - 1) next_active_scratch[idx + 1] = 1;
+                        if (ty > 0) next_active_scratch[idx - n_tiles_x] = 1;
+                        if (ty < n_tiles_y - 1) next_active_scratch[idx + n_tiles_x] = 1;
+                        if (tz > 0) next_active_scratch[idx - n_tiles_x * n_tiles_y] = 1;
+                        if (tz < n_tiles_z - 1) next_active_scratch[idx + n_tiles_x * n_tiles_y] = 1;
+                    }
+                }
+            }
+        }
+    }
+    std::copy(next_active_scratch.begin(), next_active_scratch.end(), active_tiles.begin());
+    rebuildActiveTileIndexFromFlags();
 }
 
 template <typename RealType, bool IsMultiMaterial>
@@ -710,6 +792,9 @@ Flux3DT<RealType, IsMultiMaterial> getAUSMPlusFlux3D(
     bool is_water = false, const Blast::TaitEOSParams* tait = nullptr,
     RealType z_cL = (RealType)0.0, RealType z_cR = (RealType)0.0,
     bool has_gravity = false, RealType gravity_z = (RealType)0.0) {
+    (void)z_cL;
+    (void)z_cR;
+    (void)gravity_z;
     
     RealType aL, aR;
     if (is_water && tait) {
@@ -920,28 +1005,99 @@ static inline bool thinc_reconstruct_cell_cpu(
     return true;
 }
 
+template <typename RealType, typename StateT>
+static inline RealType evalStratifiedSingleMatEnergy3D(
+    const StateT& s, RealType gamma,
+    const MultiMat::JWLParams& products, const MultiMat::JWLParams& unreacted,
+    const Blast::TaitEOSParams* tait, const Blast::Stratified3DParams& strat,
+    double z_eval, double z_dom_lo, double z_dom_hi
+) {
+    const RealType ke = (RealType)0.5 * s.rho * (s.ux * s.ux + s.uy * s.uy + s.uz * s.uz);
+    const double z_cls = std::clamp(z_eval, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+    if ((double)s.rho > 1600.0 || (z_cls < strat.seabed_surface_z && (double)s.rho > 500.0)) {
+        const double gs = strat.soil_gamma > 0.0 ? strat.soil_gamma : 4.0;
+        const double r0s = strat.soil_density > 0.0 ? strat.soil_density : 2000.0;
+        const double c0s = strat.soil_c0 > 0.0 ? strat.soil_c0 : 2500.0;
+        const double Bs = (r0s * c0s * c0s) / gs;
+        return (RealType)((double)s.rho * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, Bs, gs, r0s)) + ke;
+    }
+    if ((z_cls <= strat.water_surface_z || (double)s.rho >= 300.0) && tait) {
+        if (tait->variant == Blast::TaitVariant::Isentropic) {
+            return (RealType)((double)s.rho * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, tait->B, tait->gamma, tait->rho0)) + ke;
+        }
+        CellState3D<false> s_tmp{};
+        s_tmp.rho = s.rho;
+        return (RealType)getEnergy3D<false>((double)s.p, (double)s.rho, s_tmp, (double)gamma, products, unreacted, true, tait) + ke;
+    }
+    return s.p / (gamma - (RealType)1.0) + ke;
+}
+
+template <typename RealType, bool IsMultiMaterial, typename StateT>
+static inline RealType evalTotalEnergyConsistent3D(
+    const StateT& s, RealType gamma,
+    const MultiMat::JWLParams& products, const MultiMat::JWLParams& unreacted,
+    bool is_water_tait, const Blast::TaitEOSParams* tait,
+    const Blast::Stratified3DParams* strat = nullptr,
+    double z_eval = 0.0, double z_dom_lo = 0.0, double z_dom_hi = 0.0
+) {
+    const RealType ke = (RealType)0.5 * s.rho * (s.ux * s.ux + s.uy * s.uy + s.uz * s.uz);
+    if constexpr (IsMultiMaterial) {
+        const double a_he = (double)s.alpha1 + (double)s.alpha2;
+        bool use_water = false;
+        bool use_soil = false;
+        if (a_he < 0.5) {
+            if (strat && strat->enabled) {
+                const double z_cls = std::clamp(z_eval, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                if ((double)s.rho > 1600.0 || (z_cls < strat->seabed_surface_z && (double)s.rho > 500.0)) {
+                    use_soil = true;
+                } else if (z_cls <= strat->water_surface_z) {
+                    if (!(a_he > 0.02 && (double)s.rho < 100.0)) use_water = true;
+                } else if ((double)s.rho >= 300.0) {
+                    use_water = true;
+                }
+            } else if (is_water_tait && tait) {
+                if (!(a_he > 0.02 && (double)s.rho < 100.0)) use_water = true;
+            }
+        }
+        if (use_water && tait) {
+            if (a_he < 1.0e-8 && tait->variant == Blast::TaitVariant::Isentropic) {
+                return (RealType)((double)s.rho * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, tait->B, tait->gamma, tait->rho0)) + ke;
+            }
+            return (RealType)MultiMat::getMixtureEnergyTait<double>((double)s.p, (double)s.rho, (double)s.alpha1, (double)s.alpha2, (double)s.arho1, (double)s.arho2, *tait, products, unreacted) + ke;
+        }
+        if (use_soil && strat) {
+            const double gs = strat->soil_gamma > 0.0 ? strat->soil_gamma : 4.0;
+            const double r0s = strat->soil_density > 0.0 ? strat->soil_density : 2000.0;
+            const double c0s = strat->soil_c0 > 0.0 ? strat->soil_c0 : 2500.0;
+            const double Bs = (r0s * c0s * c0s) / gs;
+            return (RealType)((double)s.rho * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho, Bs, gs, r0s)) + ke;
+        }
+        return (RealType)MultiMat::getMixtureEnergy((double)s.p, (double)s.rho, (double)s.alpha1, (double)s.alpha2, (double)s.arho1, (double)s.arho2, (double)gamma, products, unreacted) + ke;
+    } else if (is_water_tait && tait) {
+        CellState3D<IsMultiMaterial> s_tmp{};
+        s_tmp.rho = s.rho;
+        return (RealType)getEnergy3D<IsMultiMaterial>((double)s.p, (double)s.rho, s_tmp, (double)gamma, products, unreacted, true, tait) + ke;
+    } else {
+        return s.p / (gamma - (RealType)1.0) + ke;
+    }
+}
+
 template <typename RealType, bool IsMultiMaterial>
 typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial> reconstruct(
     const typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial>& sL, 
     const typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial>& sC, 
     const typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial>& sR, 
     RealType side, int spatialOrder, RealType gamma, const MultiMat::JWLParams& products, const MultiMat::JWLParams& unreacted,
-    bool is_water = false, const Blast::TaitEOSParams* tait = nullptr) {
+    bool is_water = false, const Blast::TaitEOSParams* tait = nullptr,
+    const Blast::Stratified3DParams* strat = nullptr,
+    double z_eval = 0.0, double z_dom_lo = 0.0, double z_dom_hi = 0.0) {
     
     typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial> res;
     
     if (spatialOrder == 1) {
-        RealType ke = (RealType)0.5 * sC.rho * (sC.ux*sC.ux + sC.uy*sC.uy + sC.uz*sC.uz);
         res = sC;
-        if constexpr (IsMultiMaterial) {
-            res.E = MultiMat::getMixtureEnergy(res.p, res.rho, res.alpha1, res.alpha2, res.arho1, res.arho2, gamma, products, unreacted) + ke;
-        } else if (is_water && tait) {
-            CellState3D<IsMultiMaterial> s_tmp{};
-            s_tmp.rho = res.rho;
-            res.E = (RealType)getEnergy3D<IsMultiMaterial>((double)res.p, (double)res.rho, s_tmp, (double)gamma, products, unreacted, true, tait) + ke;
-        } else {
-            res.E = res.p / (gamma - (RealType)1.0) + ke;
-        }
+        res.E = evalTotalEnergyConsistent3D<RealType, IsMultiMaterial>(
+            res, gamma, products, unreacted, is_water, tait, strat, z_eval, z_dom_lo, z_dom_hi);
         return res;
     }
     
@@ -999,21 +1155,24 @@ typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealT
         res.alpha1 = std::clamp(res.alpha1, (RealType)0.0, (RealType)1.0);
         res.alpha2 = std::clamp(res.alpha2, (RealType)0.0, (RealType)(1.0 - res.alpha1));
 
-        // Abgrall-consistent intrinsic phase density reconstruction
-        RealType r1 = (sC.alpha1 > (RealType)1e-5) ? (sC.arho1 / sC.alpha1) : (RealType)products.rho0;
-        RealType r2 = (sC.alpha2 > (RealType)1e-5) ? (sC.arho2 / sC.alpha2) : (RealType)unreacted.rho0;
-        RealType a0 = std::max((RealType)0.0, (RealType)1.0 - sC.alpha1 - sC.alpha2);
-        RealType r0 = (a0 > (RealType)1e-5) ? std::max((RealType)1e-7, (sC.rho - sC.arho1 - sC.arho2) / a0) : (is_water && tait ? (RealType)tait->rho0 : (RealType)1.225);
+        // Asymptotic machine-epsilon cutoff (Directive 19 Scale Isolation)
+        const RealType a_eps = (RealType)1.0e-14;
 
-        RealType r1_L = (sL.alpha1 > (RealType)1e-5) ? (sL.arho1 / sL.alpha1) : r1;
-        RealType r1_R = (sR.alpha1 > (RealType)1e-5) ? (sR.arho1 / sR.alpha1) : r1;
-        RealType r2_L = (sL.alpha2 > (RealType)1e-5) ? (sL.arho2 / sL.alpha2) : r2;
-        RealType r2_R = (sR.alpha2 > (RealType)1e-5) ? (sR.arho2 / sR.alpha2) : r2;
+        // Abgrall-consistent intrinsic phase density reconstruction
+        RealType r1 = (sC.alpha1 > a_eps) ? (sC.arho1 / sC.alpha1) : sC.rho;
+        RealType r2 = (sC.alpha2 > a_eps) ? (sC.arho2 / sC.alpha2) : sC.rho;
+        RealType a0 = std::max((RealType)0.0, (RealType)1.0 - sC.alpha1 - sC.alpha2);
+        RealType r0 = (a0 > a_eps) ? std::max((RealType)1e-7, (sC.rho - sC.arho1 - sC.arho2) / a0) : sC.rho;
+
+        RealType r1_L = (sL.alpha1 > a_eps) ? (sL.arho1 / sL.alpha1) : r1;
+        RealType r1_R = (sR.alpha1 > a_eps) ? (sR.arho1 / sR.alpha1) : r1;
+        RealType r2_L = (sL.alpha2 > a_eps) ? (sL.arho2 / sL.alpha2) : r2;
+        RealType r2_R = (sR.alpha2 > a_eps) ? (sR.arho2 / sR.alpha2) : r2;
 
         RealType a0_L = std::max((RealType)0.0, (RealType)1.0 - sL.alpha1 - sL.alpha2);
-        RealType r0_L = (a0_L > (RealType)1e-5) ? std::max((RealType)1e-7, (sL.rho - sL.arho1 - sL.arho2) / a0_L) : r0;
+        RealType r0_L = (a0_L > a_eps) ? std::max((RealType)1e-7, (sL.rho - sL.arho1 - sL.arho2) / a0_L) : r0;
         RealType a0_R = std::max((RealType)0.0, (RealType)1.0 - sR.alpha1 - sR.alpha2);
-        RealType r0_R = (a0_R > (RealType)1e-5) ? std::max((RealType)1e-7, (sR.rho - sR.arho1 - sR.arho2) / a0_R) : r0;
+        RealType r0_R = (a0_R > a_eps) ? std::max((RealType)1e-7, (sR.rho - sR.arho1 - sR.arho2) / a0_R) : r0;
 
         RealType r1_face = std::max((RealType)1e-7, r1 + side * slope(r1_L, r1, r1_R));
         RealType r2_face = std::max((RealType)1e-7, r2 + side * slope(r2_L, r2, r2_R));
@@ -1024,18 +1183,12 @@ typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealT
         RealType a0_face = std::max((RealType)0.0, (RealType)1.0 - res.alpha1 - res.alpha2);
         res.rho = res.arho1 + res.arho2 + a0_face * r0_face;
         res.rho = std::max((RealType)1e-7, res.rho);
+        res.arho1 = std::clamp(res.arho1, (RealType)0.0, res.rho);
+        res.arho2 = std::clamp(res.arho2, (RealType)0.0, res.rho - res.arho1);
     }
 
-    RealType ke = (RealType)0.5 * res.rho * (res.ux*res.ux + res.uy*res.uy + res.uz*res.uz);
-    if constexpr (IsMultiMaterial) {
-        res.E = MultiMat::getMixtureEnergy(res.p, res.rho, res.alpha1, res.alpha2, res.arho1, res.arho2, gamma, products, unreacted) + ke;
-    } else if (is_water && tait) {
-        CellState3D<IsMultiMaterial> s_tmp{};
-        s_tmp.rho = res.rho;
-        res.E = (RealType)getEnergy3D<IsMultiMaterial>((double)res.p, (double)res.rho, s_tmp, (double)gamma, products, unreacted, true, tait) + ke;
-    } else {
-        res.E = res.p / (gamma - (RealType)1.0) + ke;
-    }
+    res.E = evalTotalEnergyConsistent3D<RealType, IsMultiMaterial>(
+        res, gamma, products, unreacted, is_water, tait, strat, z_eval, z_dom_lo, z_dom_hi);
 
     return res;
 }
@@ -1055,7 +1208,6 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::getSliceDimensions(const Slice3
         w = ((ny + stride - 1) / stride) * scale;
         h = ((nz + stride - 1) / stride) * scale;
     } else if (slice.axis == "volume") {
-        int max_level = 0;
         int desired_factor = 1;
         int factor = desired_factor;
         while (factor > 1) {
@@ -1083,6 +1235,25 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
     RealType dt_r = (RealType)dt;
     bool useAUSM = (currentFluxScheme == "AUSM+");
     int n_active = (int)active_tile_indices.size();
+    const int G = patch_ghost_margin;
+    const double dA_dt_coarse = cellSize * cellSize * dt;
+    const bool has_coarse_cap = !coarse_capture_entries.empty();
+    const bool has_fine_cap = (child_flux_reg != nullptr && G > 0);
+
+    auto pack_flux_comp = [](const Flux3DT<RealType, IsMultiMaterial>& flx, double* out) {
+        out[0] = static_cast<double>(flx.rho);
+        out[1] = static_cast<double>(flx.rhoux);
+        out[2] = static_cast<double>(flx.rhouy);
+        out[3] = static_cast<double>(flx.rhouz);
+        out[4] = static_cast<double>(flx.E);
+        if constexpr (IsMultiMaterial) {
+            out[5] = static_cast<double>(flx.alpha1);
+            out[6] = static_cast<double>(flx.alpha2);
+            out[7] = static_cast<double>(flx.arho1);
+            out[8] = static_cast<double>(flx.arho2);
+            out[9] = static_cast<double>(flx.v_face);
+        }
+    };
 
     #pragma omp parallel for schedule(guided)
     for (int a = 0; a < n_active; ++a) {
@@ -1093,14 +1264,42 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
 
         auto& u = target_pool[t_idx];
         bool is_interior_tile = tile_is_fully_interior[t_idx];
+        const int cap_begin = has_coarse_cap ? coarse_capture_tile_offsets[static_cast<size_t>(t_idx)] : 0;
+        const int cap_end   = has_coarse_cap ? coarse_capture_tile_offsets[static_cast<size_t>(t_idx + 1)] : 0;
 
         for (int k = 0; k < TILE_SIZE_3D; ++k) {
             int gz = tz * TILE_SIZE_3D + k;
+            if (gz >= nz || (G > 0 && (gz < G || gz >= nz - G))) continue;
             for (int j = 0; j < TILE_SIZE_3D; ++j) {
                 int gy = ty * TILE_SIZE_3D + j;
+                if (gy >= ny || (G > 0 && (gy < G || gy >= ny - G))) continue;
                 for (int i = 0; i < TILE_SIZE_3D; ++i) {
                     int gx = tx * TILE_SIZE_3D + i;
+                    if (gx >= nx || (G > 0 && (gx < G || gx >= nx - G))) continue;
                     int idx = i + j * TILE_SIZE_3D + k * TILE_SIZE_3D * TILE_SIZE_3D;
+
+                    auto is_solid_cell = [&](int x, int y, int z) -> bool {
+                        if (geom_pool.empty()) return false;
+                        if (G > 0) {
+                            if (patch_touches_domain_bc[0] && x < G) return bcXmin == BCType3D::REFLECTIVE;
+                            if (patch_touches_domain_bc[1] && x >= nx - G) return bcXmax == BCType3D::REFLECTIVE;
+                            if (patch_touches_domain_bc[2] && y < G) return bcYmin == BCType3D::REFLECTIVE;
+                            if (patch_touches_domain_bc[3] && y >= ny - G) return bcYmax == BCType3D::REFLECTIVE;
+                            if (patch_touches_domain_bc[4] && z < G) return bcZmin == BCType3D::REFLECTIVE;
+                            if (patch_touches_domain_bc[5] && z >= nz - G) return bcZmax == BCType3D::REFLECTIVE;
+                            if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return false;
+                        } else {
+                            if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
+                            if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
+                            if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
+                            if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
+                            if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
+                            if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
+                        }
+                        int st_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
+                        int sc_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
+                        return geom_pool[st_idx].cells[sc_idx].is_boundary;
+                    };
 
                     bool is_boundary = false;
                     if (!geom_pool.empty() && !is_interior_tile) {
@@ -1110,19 +1309,6 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
 
                     if (!is_boundary) {
                         auto sC = sampleStateInternal(gx, gy, gz);
-
-                        auto is_solid_cell = [&](int x, int y, int z) -> bool {
-                            if (geom_pool.empty()) return false;
-                            if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
-                            if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
-                            if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
-                            if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
-                            if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
-                            if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
-                            int t_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
-                            int c_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
-                            return geom_pool[t_idx].cells[c_idx].is_boundary;
-                        };
 
                         RealType dt_dx = dt_r * invDx;
 
@@ -1167,27 +1353,60 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
                                 RealType vn_fluid = (dir == 0) ? s_fluid.ux : ((dir == 1) ? s_fluid.uy : s_fluid.uz);
                                 RealType n_out = solid_R ? (RealType)1.0 : (RealType)(-1.0);
                                 RealType v_rel = n_out * (vn_fluid - vn_wall);
-                                RealType p_wall = s_fluid.p;
+                                RealType p_base = s_fluid.p;
+                                RealType g_z_val = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
+                                RealType g_dir = (dir == 0) ? (RealType)this->gravity_x : ((dir == 1) ? (RealType)this->gravity_y : g_z_val);
+                                if (g_dir != (RealType)0.0) {
+                                    if (this->stratified_params.enabled && dir == 2) {
+                                        double a_f = 0.0;
+                                        if constexpr (IsMultiMaterial) {
+                                            a_f = (double)(s_fluid.alpha1 + s_fluid.alpha2);
+                                        }
+                                        const double z_dom_lo_w = this->patch_touches_domain_bc[4]
+                                            ? (this->zmin + (static_cast<double>(G) + 0.5) * this->cellSize) : -1.0e30;
+                                        const double z_dom_hi_w = this->patch_touches_domain_bc[5]
+                                            ? (this->zmin + (static_cast<double>(this->nz - G) - 0.5) * this->cellSize) : 1.0e30;
+                                        const double z_f = zmin + ((double)f_gz + 0.5) * cellSize;
+                                        const double z_w = z_f + 0.5 * (double)n_out * cellSize;
+                                        const int zId_f = DetailTait64::classifyStratifiedZoneExact(
+                                            this->stratified_params, z_f, z_dom_lo_w, z_dom_hi_w, a_f, (double)s_fluid.rho);
+                                        if (zId_f >= 0 && zId_f <= 2) {
+                                            double p0_f = 0.0, r0_f = 0.0, p0_w = 0.0, r0_w = 0.0;
+                                            DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_f, zId_f, p0_f, r0_f);
+                                            DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_w, zId_f, p0_w, r0_w);
+                                            p_base += (RealType)(p0_w - p0_f);
+                                        } else {
+                                            p_base += (RealType)0.5 * n_out * s_fluid.rho * g_dir * (RealType)this->cellSize;
+                                        }
+                                    } else {
+                                        p_base += (RealType)0.5 * n_out * s_fluid.rho * g_dir * (RealType)this->cellSize;
+                                    }
+                                }
+                                RealType p_wall = p_base;
                                 if (v_rel > (RealType)0.0) {
                                     RealType rho_f = std::max((RealType)1e-6, s_fluid.rho);
-                                    RealType p_f = std::max((RealType)1.0, s_fluid.p);
+                                    RealType p_f = std::max((RealType)1.0, p_base);
                                     RealType g_eff = gamma_r;
                                     RealType c_f = std::sqrt(g_eff * p_f / rho_f);
                                     if constexpr (IsMultiMaterial) {
                                         if (this->is_water_tait_val) {
                                             c_f = MultiMat::getMixtureSoundSpeedTait<RealType>(
-                                                s_fluid.p, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
+                                                p_base, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
                                                 this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
                                         } else {
                                             c_f = MultiMat::getMixtureSoundSpeed<RealType>(
-                                                s_fluid.p, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
+                                                p_base, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
                                                 g_eff, currentMaterials.products, currentMaterials.unreacted);
                                         }
                                         c_f = std::max((RealType)1.0, c_f);
+                                    } else if (this->is_water_tait_val) {
+                                        CellState3D<IsMultiMaterial> s_tmp{};
+                                        s_tmp.rho = rho_f;
+                                        c_f = (RealType)getSoundSpeed3D<IsMultiMaterial>((double)p_base, (double)rho_f, s_tmp, (double)gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
                                     }
                                     RealType b_sh = (RealType)0.25 * (g_eff + (RealType)1.0) * v_rel;
                                     RealType w_s = b_sh + std::sqrt(b_sh * b_sh + c_f * c_f);
-                                    p_wall = s_fluid.p + rho_f * w_s * v_rel;
+                                    p_wall = p_base + rho_f * w_s * v_rel;
                                 }
                                 Flux3DT<RealType, IsMultiMaterial> flx{};
                                 flx.rhoux = (dir == 0) ? p_wall : (RealType)0.0;
@@ -1205,6 +1424,10 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
                             if (!is_interior_tile && (is_solid_cell(xLL, yLL, zLL) || is_solid_cell(xRR, yRR, zRR))) {
                                 eff_order = 1;
                             }
+                            const double z_dom_lo = this->patch_touches_domain_bc[4]
+                                ? (this->zmin + (static_cast<double>(G) + 0.5) * this->cellSize) : -1.0e30;
+                            const double z_dom_hi = this->patch_touches_domain_bc[5]
+                                ? (this->zmin + (static_cast<double>(this->nz - G) - 0.5) * this->cellSize) : 1.0e30;
                             RealType z_cL = (RealType)this->zmin + ((RealType)zL + (RealType)0.5) * (RealType)this->cellSize;
                             RealType z_cR = (RealType)this->zmin + ((RealType)zR + (RealType)0.5) * (RealType)this->cellSize;
                             auto get_mat_cpu = [&](const auto& state, RealType z_c) -> int {
@@ -1217,8 +1440,9 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
                                     }
                                 }
                                 if (a_he > (RealType)0.5) return 3; // Dominant HE
-                                if (state.rho > (RealType)1600.0 || (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.seabed_surface_z && state.rho > (RealType)500.0)) return 2; // Soil
-                                if (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.water_surface_z) {
+                                const double z_cls = std::clamp((double)z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                                if (state.rho > (RealType)1600.0 || (z_cls < this->stratified_params.seabed_surface_z && state.rho > (RealType)500.0)) return 2; // Soil
+                                if (z_cls <= this->stratified_params.water_surface_z) {
                                     if (a_he > (RealType)0.02 && state.rho < (RealType)100.0) return 0; // Gas cavity
                                     return 1; // Water
                                 }
@@ -1230,20 +1454,153 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
                             if (mat_L != mat_R && (mat_L == 2 || mat_R == 2)) {
                                 eff_order = 1;
                             }
-                            auto wL = reconstruct<RealType, IsMultiMaterial>(sL2, sL1, sR1, (RealType)0.5, eff_order, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                            auto wR = reconstruct<RealType, IsMultiMaterial>(sL1, sR1, sR2, (RealType)-0.5, eff_order, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
+                            const double z_face = (dir == 2)
+                                ? (this->zmin + static_cast<double>(zR) * this->cellSize)
+                                : static_cast<double>(z_cL);
+                            auto wL = reconstruct<RealType, IsMultiMaterial>(sL2, sL1, sR1, (RealType)0.5, eff_order, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_face, z_dom_lo, z_dom_hi);
+                            auto wR = reconstruct<RealType, IsMultiMaterial>(sL1, sR1, sR2, (RealType)-0.5, eff_order, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_face, z_dom_lo, z_dom_hi);
                             bool has_g = this->stratified_params.enabled || std::abs(this->gravity_z) > 1e-6;
                             RealType g_z = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
 
+                            if constexpr (!IsMultiMaterial) {
+                                if (this->stratified_params.enabled && dir != 2) {
+                                    wL.E = evalStratifiedSingleMatEnergy3D<RealType>(wL, gamma_r, currentMaterials.products, currentMaterials.unreacted, &this->tait_water_params, this->stratified_params, (double)z_cL, z_dom_lo, z_dom_hi);
+                                    wR.E = evalStratifiedSingleMatEnergy3D<RealType>(wR, gamma_r, currentMaterials.products, currentMaterials.unreacted, &this->tait_water_params, this->stratified_params, (double)z_cR, z_dom_lo, z_dom_hi);
+                                }
+                            }
+
                             if (this->stratified_params.enabled && dir == 2 && has_g) {
-                                if (mat_L != mat_R && (mat_L == 2 || mat_R == 2)) {
-                                    wL.p = sL1.p + (RealType)0.5 * sL1.rho * g_z * (RealType)this->cellSize;
-                                    wR.p = sR1.p - (RealType)0.5 * sR1.rho * g_z * (RealType)this->cellSize;
+                                const double z_LL = this->zmin + ((double)zLL + 0.5) * this->cellSize;
+                                const double z_Lz = this->zmin + ((double)zL  + 0.5) * this->cellSize;
+                                const double z_Rz = this->zmin + ((double)zR  + 0.5) * this->cellSize;
+                                const double z_RR = this->zmin + ((double)zRR + 0.5) * this->cellSize;
+                                const double z_fc = this->zmin + (double)zR * this->cellSize;
+                                double a_LL = 0.0, a_L = 0.0, a_R = 0.0, a_RR = 0.0;
+                                if constexpr (IsMultiMaterial) {
+                                    a_LL = (double)(sL2.alpha1 + sL2.alpha2);
+                                    a_L  = (double)(sL1.alpha1 + sL1.alpha2);
+                                    a_R  = (double)(sR1.alpha1 + sR1.alpha2);
+                                    a_RR = (double)(sR2.alpha1 + sR2.alpha2);
+                                }
+                                const int zId_LL = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_LL, z_dom_lo, z_dom_hi, a_LL, (double)sL2.rho);
+                                const int zId_L  = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_Lz, z_dom_lo, z_dom_hi, a_L,  (double)sL1.rho);
+                                const int zId_R  = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_Rz, z_dom_lo, z_dom_hi, a_R,  (double)sR1.rho);
+                                const int zId_RR = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_RR, z_dom_lo, z_dom_hi, a_RR, (double)sR2.rho);
+                                if (zId_L >= 0 && zId_L <= 2 && zId_R >= 0 && zId_R <= 2) {
+                                    double p0_L = 0.0, r0_L = 0.0, p0_fL = 0.0, r0_fL = 0.0;
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_Lz, zId_L, p0_L,  r0_L);
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_fc, zId_L, p0_fL, r0_fL);
+                                    double dp_wL = (double)sL1.p   - p0_L;
+                                    double dr_wL = (double)sL1.rho - r0_L;
+                                    if (eff_order >= 2 && zId_LL == zId_L && zId_R == zId_L) {
+                                        double p0_LL = 0.0, r0_LL = 0.0, p0_R_in_L = 0.0, r0_R_in_L = 0.0;
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_LL, zId_L, p0_LL,     r0_LL);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_Rz, zId_L, p0_R_in_L, r0_R_in_L);
+                                        dp_wL += 0.5 * minmod<double>(dp_wL - ((double)sL2.p   - p0_LL), ((double)sR1.p   - p0_R_in_L) - dp_wL);
+                                        dr_wL += 0.5 * minmod<double>(dr_wL - ((double)sL2.rho - r0_LL), ((double)sR1.rho - r0_R_in_L) - dr_wL);
+                                    }
+
+                                    double p0_R = 0.0, r0_R = 0.0, p0_fR = 0.0, r0_fR = 0.0;
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_Rz, zId_R, p0_R,  r0_R);
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_fc, zId_R, p0_fR, r0_fR);
+                                    double dp_wR = (double)sR1.p   - p0_R;
+                                    double dr_wR = (double)sR1.rho - r0_R;
+                                    if (eff_order >= 2 && zId_L == zId_R && zId_RR == zId_R) {
+                                        double p0_L_in_R = 0.0, r0_L_in_R = 0.0, p0_RR = 0.0, r0_RR = 0.0;
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_Lz, zId_R, p0_L_in_R, r0_L_in_R);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_RR, zId_R, p0_RR,     r0_RR);
+                                        dp_wR -= 0.5 * minmod<double>(dp_wR - ((double)sL1.p   - p0_L_in_R), ((double)sR2.p   - p0_RR) - dp_wR);
+                                        dr_wR -= 0.5 * minmod<double>(dr_wR - ((double)sL1.rho - r0_L_in_R), ((double)sR2.rho - r0_RR) - dr_wR);
+                                    }
+
+                                    auto zone_p_floor = [&](int zId) -> double {
+                                        if (zId == 0) return 1.0e-7;
+                                        if (zId == 1) return this->is_water_tait_val ? this->tait_water_params.p_cav : Blast::TaitEOSWater::P_CAV;
+                                        return (this->stratified_params.soil_p_cav != 0.0) ? this->stratified_params.soil_p_cav : -1.0e5;
+                                    };
+                                    wL.p = (RealType)std::max(zone_p_floor(zId_L), p0_fL + dp_wL);
+                                    wR.p = (RealType)std::max(zone_p_floor(zId_R), p0_fR + dp_wR);
+                                    if (a_L < 1.0e-6) wL.rho = (RealType)std::max(1.0e-7, r0_fL + dr_wL);
+                                    if (a_R < 1.0e-6) wR.rho = (RealType)std::max(1.0e-7, r0_fR + dr_wR);
+                                    if constexpr (IsMultiMaterial) {
+                                        wL.E = evalTotalEnergyConsistent3D<RealType, true>(
+                                            wL, gamma_r, currentMaterials.products, currentMaterials.unreacted,
+                                            this->is_water_tait_val, &this->tait_water_params, &this->stratified_params,
+                                            (double)z_cL, z_dom_lo, z_dom_hi);
+                                        wR.E = evalTotalEnergyConsistent3D<RealType, true>(
+                                            wR, gamma_r, currentMaterials.products, currentMaterials.unreacted,
+                                            this->is_water_tait_val, &this->tait_water_params, &this->stratified_params,
+                                            (double)z_cR, z_dom_lo, z_dom_hi);
+                                    } else {
+                                        wL.E = evalStratifiedSingleMatEnergy3D<RealType>(
+                                            wL, gamma_r, currentMaterials.products, currentMaterials.unreacted,
+                                            &this->tait_water_params, this->stratified_params,
+                                            (double)z_cL, z_dom_lo, z_dom_hi);
+                                        wR.E = evalStratifiedSingleMatEnergy3D<RealType>(
+                                            wR, gamma_r, currentMaterials.products, currentMaterials.unreacted,
+                                            &this->tait_water_params, this->stratified_params,
+                                            (double)z_cR, z_dom_lo, z_dom_hi);
+                                    }
                                 }
                             }
 
                             auto flx = useAUSM ? getAUSMPlusFlux3D<RealType, IsMultiMaterial>(wL, wR, dir, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, z_cL, z_cR, has_g, g_z)
                                            : getRusanovFlux3D<RealType, IsMultiMaterial>(wL, wR, dir, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
+                            if constexpr (IsMultiMaterial) {
+                                // Scale-isolated Hu-Adams-Shu (JCP 2013) conservative species flux positivity limiter:
+                                // Activates ONLY when a face would drain a cell's t^n phase partial density arho_k < 0,
+                                // preserving exact total mass flux flx.rho and exact conservation across faces & FluxRegister3D.
+                                auto sample_n_masses = [&](int cx_in, int cy_in, int cz_in,
+                                                           double& r_n, double& m0_n, double& m1_n, double& m2_n) {
+                                    const int cx = std::clamp(cx_in, 0, nx - 1);
+                                    const int cy = std::clamp(cy_in, 0, ny - 1);
+                                    const int cz = std::clamp(cz_in, 0, nz - 1);
+                                    const int tn = (cx >> 3) + (cy >> 3) * n_tiles_x + (cz >> 3) * n_tiles_x * n_tiles_y;
+                                    const int cn = (cx & 7) + ((cy & 7) << 3) + ((cz & 7) << 6);
+                                    const auto& st_n = states_pred[tn];
+                                    r_n  = std::max(1.0e-15, static_cast<double>(st_n.rho[cn]));
+                                    m1_n = std::clamp(static_cast<double>(st_n.arho1[cn]), 0.0, r_n);
+                                    m2_n = std::clamp(static_cast<double>(st_n.arho2[cn]), 0.0, r_n - m1_n);
+                                    m0_n = std::max(0.0, r_n - m1_n - m2_n);
+                                };
+                                double rL_n = 0.0, m0L = 0.0, m1L = 0.0, m2L = 0.0;
+                                double rR_n = 0.0, m0R = 0.0, m1R = 0.0, m2R = 0.0;
+                                sample_n_masses(xL, yL, zL, rL_n, m0L, m1L, m2L);
+                                sample_n_masses(xR, yR, zR, rR_n, m0R, m1R, m2R);
+
+                                const double dtdx_d = std::max(1.0e-30, static_cast<double>(dt_dx));
+                                const double f_rho  = static_cast<double>(flx.rho);
+                                const double f1_ho  = static_cast<double>(flx.arho1);
+                                const double f2_ho  = static_cast<double>(flx.arho2);
+                                const double f0_ho  = f_rho - f1_ho - f2_ho;
+
+                                const double f1_upw = (f_rho >= 0.0) ? (f_rho * (m1L / rL_n)) : (f_rho * (m1R / rR_n));
+                                const double f2_upw = (f_rho >= 0.0) ? (f_rho * (m2L / rL_n)) : (f_rho * (m2R / rR_n));
+                                const double f0_upw = f_rho - f1_upw - f2_upw;
+
+                                const double rate_L = std::max(0.16, std::max(0.0,  dtdx_d * f_rho / rL_n)) / dtdx_d;
+                                const double rate_R = std::max(0.16, std::max(0.0, -dtdx_d * f_rho / rR_n)) / dtdx_d;
+
+                                double theta_sp = 1.0;
+                                auto bound_sp = [&](double f_ho, double f_upw, double mL, double mR) {
+                                    const double f_max =  rate_L * mL;
+                                    const double f_min = -rate_R * mR;
+                                    if (f_ho > f_max && f_ho > f_upw) {
+                                        theta_sp = std::min(theta_sp, std::max(0.0, (f_max - f_upw) / (f_ho - f_upw)));
+                                    }
+                                    if (f_ho < f_min && f_ho < f_upw) {
+                                        theta_sp = std::min(theta_sp, std::max(0.0, (f_min - f_upw) / (f_ho - f_upw)));
+                                    }
+                                };
+                                bound_sp(f0_ho, f0_upw, m0L, m0R);
+                                bound_sp(f1_ho, f1_upw, m1L, m1R);
+                                bound_sp(f2_ho, f2_upw, m2L, m2R);
+
+                                if (theta_sp < 1.0) {
+                                    flx.arho1 = static_cast<RealType>(f1_upw + theta_sp * (f1_ho - f1_upw));
+                                    flx.arho2 = static_cast<RealType>(f2_upw + theta_sp * (f2_ho - f2_upw));
+                                }
+                            }
                             return flx;
                         };
 
@@ -1274,7 +1631,134 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::computeFluxes(double dt, std::v
                             u.alpha2[idx] += dt_dx * sC.alpha2 * div_u;
 
                             u.arho1[idx] -= dt_dx * (fxR.arho1 - fxL.arho1 + fyT.arho1 - fyB.arho1 + fzU.arho1 - fzD.arho1);
+                            u.arho2[idx] -= dt_dx * (fxR.arho2 - fxL.arho2 + fyT.arho2 - fyB.arho2 + fzU.arho2 - fzD.arho2);
                         }
+
+                        // Atomic-free fine boundary face capture for Berger-Colella FluxRegister3D
+                        if (has_fine_cap) {
+                            constexpr int NC = Blast::FluxRegister3D<IsMultiMaterial>::NUM_COMP;
+                            double flx_buf[NC];
+                            if (gx == G) {
+                                pack_flux_comp(fxL, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(0, gy - G, gz - G, flx_buf);
+                            }
+                            if (gx == nx - G - 1) {
+                                pack_flux_comp(fxR, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(1, gy - G, gz - G, flx_buf);
+                            }
+                            if (gy == G) {
+                                pack_flux_comp(fyB, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(2, gx - G, gz - G, flx_buf);
+                            }
+                            if (gy == ny - G - 1) {
+                                pack_flux_comp(fyT, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(3, gx - G, gz - G, flx_buf);
+                            }
+                            if (gz == G) {
+                                pack_flux_comp(fzD, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(4, gx - G, gy - G, flx_buf);
+                            }
+                            if (gz == nz - G - 1) {
+                                pack_flux_comp(fzU, flx_buf);
+                                child_flux_reg->writeFineSubfaceSlot(5, gx - G, gy - G, flx_buf);
+                            }
+                        }
+
+                        // Atomic-free coarse exterior collar face capture for direct child FluxRegister3D instances
+                        for (int ce = cap_begin; ce < cap_end; ++ce) {
+                            const auto& entry = coarse_capture_entries[static_cast<size_t>(ce)];
+                            if (entry.gx == gx && entry.gy == gy && entry.gz == gz) {
+                                constexpr int NC = Blast::FluxRegister3D<IsMultiMaterial>::NUM_COMP;
+                                double flx_buf[NC];
+                                switch (entry.flux_side) {
+                                    case 0: pack_flux_comp(fxL, flx_buf); break;
+                                    case 1: pack_flux_comp(fxR, flx_buf); break;
+                                    case 2: pack_flux_comp(fyB, flx_buf); break;
+                                    case 3: pack_flux_comp(fyT, flx_buf); break;
+                                    case 4: pack_flux_comp(fzD, flx_buf); break;
+                                    default: pack_flux_comp(fzU, flx_buf); break;
+                                }
+                                entry.reg->recordCoarseFaceFlux(entry.face_idx, entry.cu, entry.cv, flx_buf, dA_dt_coarse);
+                            }
+                        }
+                    } else if (has_fine_cap) {
+                        // Solid fine boundary cell facing a fluid exterior halo cell: record physical wall pressure flux
+                        auto write_solid_subface = [&](int face_idx, int fu, int fv, int dir, int hx, int hy, int hz, RealType n_out) {
+                            if (is_solid_cell(hx, hy, hz)) return;
+                            auto s_fluid = sampleStateInternal(hx, hy, hz);
+                            RealType vn_fluid = (dir == 0) ? s_fluid.ux : ((dir == 1) ? s_fluid.uy : s_fluid.uz);
+                            RealType v_rel = n_out * vn_fluid;
+                            RealType p_base = s_fluid.p;
+                            RealType g_z_val = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
+                            RealType g_dir = (dir == 0) ? (RealType)this->gravity_x : ((dir == 1) ? (RealType)this->gravity_y : g_z_val);
+                            if (g_dir != (RealType)0.0) {
+                                if (this->stratified_params.enabled && dir == 2) {
+                                    double a_f = 0.0;
+                                    if constexpr (IsMultiMaterial) {
+                                        a_f = (double)(s_fluid.alpha1 + s_fluid.alpha2);
+                                    }
+                                    const double z_dom_lo_s = this->patch_touches_domain_bc[4]
+                                        ? (this->zmin + (static_cast<double>(G) + 0.5) * this->cellSize) : -1.0e30;
+                                    const double z_dom_hi_s = this->patch_touches_domain_bc[5]
+                                        ? (this->zmin + (static_cast<double>(this->nz - G) - 0.5) * this->cellSize) : 1.0e30;
+                                    const double z_f = zmin + ((double)hz + 0.5) * cellSize;
+                                    const double z_w = z_f + 0.5 * (double)n_out * cellSize;
+                                    const int zId_f = DetailTait64::classifyStratifiedZoneExact(
+                                        this->stratified_params, z_f, z_dom_lo_s, z_dom_hi_s, a_f, (double)s_fluid.rho);
+                                    if (zId_f >= 0 && zId_f <= 2) {
+                                        double p0_f = 0.0, r0_f = 0.0, p0_w = 0.0, r0_w = 0.0;
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_f, zId_f, p0_f, r0_f);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_w, zId_f, p0_w, r0_w);
+                                        p_base += (RealType)(p0_w - p0_f);
+                                    } else {
+                                        p_base += (RealType)0.5 * n_out * s_fluid.rho * g_dir * (RealType)this->cellSize;
+                                    }
+                                } else {
+                                    p_base += (RealType)0.5 * n_out * s_fluid.rho * g_dir * (RealType)this->cellSize;
+                                }
+                            }
+                            RealType p_wall = p_base;
+                            if (v_rel > (RealType)0.0) {
+                                RealType rho_f = std::max((RealType)1e-6, s_fluid.rho);
+                                RealType p_f = std::max((RealType)1.0e-7, p_base);
+                                RealType c_f = std::sqrt(gamma_r * p_f / rho_f);
+                                if constexpr (IsMultiMaterial) {
+                                    if (this->is_water_tait_val) {
+                                        c_f = MultiMat::getMixtureSoundSpeedTait<RealType>(
+                                            p_base, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
+                                            this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
+                                    } else {
+                                        c_f = MultiMat::getMixtureSoundSpeed<RealType>(
+                                            p_base, rho_f, s_fluid.alpha1, s_fluid.alpha2, s_fluid.arho1, s_fluid.arho2,
+                                            gamma_r, currentMaterials.products, currentMaterials.unreacted);
+                                    }
+                                    c_f = std::max((RealType)1.0, c_f);
+                                } else if (this->is_water_tait_val) {
+                                    CellState3D<IsMultiMaterial> s_tmp{};
+                                    s_tmp.rho = rho_f;
+                                    c_f = (RealType)getSoundSpeed3D<IsMultiMaterial>(
+                                        (double)p_base, (double)rho_f, s_tmp, (double)gamma,
+                                        currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
+                                }
+                                RealType b_sh = (RealType)0.25 * (gamma_r + (RealType)1.0) * v_rel;
+                                RealType w_s = b_sh + std::sqrt(b_sh * b_sh + c_f * c_f);
+                                p_wall = p_base + rho_f * w_s * v_rel;
+                            }
+                            Flux3DT<RealType, IsMultiMaterial> flx{};
+                            flx.rhoux = (dir == 0) ? p_wall : (RealType)0.0;
+                            flx.rhouy = (dir == 1) ? p_wall : (RealType)0.0;
+                            flx.rhouz = (dir == 2) ? p_wall : (RealType)0.0;
+                            constexpr int NC = Blast::FluxRegister3D<IsMultiMaterial>::NUM_COMP;
+                            double flx_buf[NC];
+                            pack_flux_comp(flx, flx_buf);
+                            child_flux_reg->writeFineSubfaceSlot(face_idx, fu, fv, flx_buf);
+                        };
+                        if (gx == G)          write_solid_subface(0, gy - G, gz - G, 0, gx - 1, gy, gz, (RealType)1.0);
+                        if (gx == nx - G - 1) write_solid_subface(1, gy - G, gz - G, 0, gx + 1, gy, gz, (RealType)(-1.0));
+                        if (gy == G)          write_solid_subface(2, gx - G, gz - G, 1, gx, gy - 1, gz, (RealType)1.0);
+                        if (gy == ny - G - 1) write_solid_subface(3, gx - G, gz - G, 1, gx, gy + 1, gz, (RealType)(-1.0));
+                        if (gz == G)          write_solid_subface(4, gx - G, gy - G, 2, gx, gy, gz - 1, (RealType)1.0);
+                        if (gz == nz - G - 1) write_solid_subface(5, gx - G, gy - G, 2, gx, gy, gz + 1, (RealType)(-1.0));
                     }
                 }
             }
@@ -1286,6 +1770,7 @@ template <typename RealType, bool IsMultiMaterial>
 void CFDSolver3DImpl<RealType, IsMultiMaterial>::applyProgrammedBurn(double dt) {
     if constexpr (IsMultiMaterial) {
         int n_active = (int)active_tile_indices.size();
+        const int G = patch_ghost_margin;
         #pragma omp parallel for schedule(guided)
         for (int a = 0; a < n_active; ++a) {
             int t_idx = active_tile_indices[a];
@@ -1295,14 +1780,18 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::applyProgrammedBurn(double dt) 
             auto& u = U_pool[t_idx];
             for (int k = 0; k < TILE_SIZE_3D; ++k) {
                 int gz = tz * TILE_SIZE_3D + k;
+                if (G > 0 && (gz < G || gz >= nz - G)) continue;
                 RealType z_c = (RealType)zmin + ((RealType)gz + (RealType)0.5) * (RealType)cellSize;
                 for (int j = 0; j < TILE_SIZE_3D; ++j) {
                     int gy = ty * TILE_SIZE_3D + j;
+                    if (G > 0 && (gy < G || gy >= ny - G)) continue;
                     RealType y_c = (RealType)ymin + ((RealType)gy + (RealType)0.5) * (RealType)cellSize;
                     for (int i = 0; i < TILE_SIZE_3D; ++i) {
                         int gx = tx * TILE_SIZE_3D + i;
-                        RealType x_c = (RealType)xmin + ((RealType)gx + (RealType)0.5) * (RealType)cellSize;
+                        if (G > 0 && (gx < G || gx >= nx - G)) continue;
                         int c_idx = i + j * TILE_SIZE_3D + k * TILE_SIZE_3D * TILE_SIZE_3D;
+                        if (!covered_cells_mask.empty() && covered_cells_mask[static_cast<size_t>(t_idx) * TILE_CELLS_3D + c_idx]) continue;
+                        RealType x_c = (RealType)xmin + ((RealType)gx + (RealType)0.5) * (RealType)cellSize;
 
                         RealType tmp_alpha1 = u.alpha1[c_idx];
                         RealType tmp_alpha2 = u.alpha2[c_idx];
@@ -1414,14 +1903,27 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updatePrimitiveFromConservative
     const double strat_gam_soil  = (stratified_params.soil_gamma > 0.0)   ? stratified_params.soil_gamma   : 4.0;
     const double strat_pcav_soil = (stratified_params.soil_p_cav != 0.0)  ? stratified_params.soil_p_cav  : -1.0e5;
 
+    const int G = patch_ghost_margin;
+    const double z_dom_lo = patch_touches_domain_bc[4]
+        ? (zmin + (static_cast<double>(G) + 0.5) * cellSize) : -1.0e30;
+    const double z_dom_hi = patch_touches_domain_bc[5]
+        ? (zmin + (static_cast<double>(nz - G) - 0.5) * cellSize) : 1.0e30;
     #pragma omp parallel for schedule(guided)
     for (int a = 0; a < n_active; ++a) {
         int t = active_tile_indices[a];
+        int tx_tile = t % n_tiles_x;
+        int ty_tile = (t / n_tiles_x) % n_tiles_y;
         auto& s = states_pool[t];
         auto& u = U_pool[t];
         // Tile z-index for per-cell z-coordinate computation in stratified fallback.
         int tz_tile = t / (n_tiles_x * n_tiles_y);
         for (int i = 0; i < TILE_CELLS_3D; ++i) {
+            if (G > 0) {
+                int gx_c = tx_tile * 8 + (i & 7);
+                int gy_c = ty_tile * 8 + ((i >> 3) & 7);
+                int gz_c = tz_tile * 8 + (i >> 6);
+                if (gx_c < G || gx_c >= nx - G || gy_c < G || gy_c >= ny - G || gz_c < G || gz_c >= nz - G) continue;
+            }
             RealType u_rho = u.rho[i];
             RealType u_rhoux = u.rhoux[i];
             RealType u_rhouy = u.rhouy[i];
@@ -1464,21 +1966,18 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updatePrimitiveFromConservative
                         s.arho1[i] = (s.arho1[i] / sum) * s.rho[i];
                         s.arho2[i] = (s.arho2[i] / sum) * s.rho[i];
                     }
-                    int tz = t / (n_tiles_x * n_tiles_y);
                     int k = i / (TILE_SIZE_3D * TILE_SIZE_3D);
-                    int gz = tz * TILE_SIZE_3D + k;
-                    RealType z_c = (RealType)zmin + ((RealType)gz + (RealType)0.5) * (RealType)cellSize;
+                    int gz = tz_tile * TILE_SIZE_3D + k;
+                    const double z_c = zmin + (static_cast<double>(gz) + 0.5) * cellSize;
+                    const double z_cls = std::clamp(z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
                     bool is_water = false;
                     bool is_soil = false;
-                    RealType a_he = (RealType)0.0;
-                    if constexpr (IsMultiMaterial) {
-                        a_he = s.alpha1[i] + s.alpha2[i];
-                    }
+                    RealType a_he = s.alpha1[i] + s.alpha2[i];
                     if (a_he < (RealType)0.5) {
-                        if (this->stratified_params.enabled) {
-                            if (s.rho[i] > (RealType)1600.0 || (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.seabed_surface_z && s.rho[i] > (RealType)500.0)) {
+                        if (strat_en) {
+                            if (s.rho[i] > (RealType)1600.0 || (z_cls < strat_seabed_z && s.rho[i] > (RealType)500.0)) {
                                 is_soil = true;
-                            } else if (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.water_surface_z) {
+                            } else if (z_cls <= strat_water_z) {
                                 if (!(a_he > (RealType)0.02 && s.rho[i] < (RealType)100.0)) {
                                     is_water = true;
                                 }
@@ -1493,19 +1992,23 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updatePrimitiveFromConservative
                     }
                     RealType p_val;
                     if (is_water) {
-                        p_val = MultiMat::getMixturePressureTait<RealType>(e_int, s.rho[i], s.alpha1[i], s.alpha2[i], s.arho1[i], s.arho2[i], this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
+                        if ((double)a_he < 1.0e-8 && this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                            p_val = (RealType)DetailTait64::pressureIsentropicExact(
+                                (double)s.rho[i], this->tait_water_params.B, this->tait_water_params.gamma,
+                                this->tait_water_params.rho0, this->tait_water_params.p_cav, this->tait_water_params.p0);
+                        } else {
+                            p_val = MultiMat::getMixturePressureTait<RealType>(e_int, s.rho[i], s.alpha1[i], s.alpha2[i], s.arho1[i], s.arho2[i], this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
+                        }
                     } else if (is_soil) {
-                        RealType gamma_soil = (RealType)(this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0);
-                        RealType rho0_soil = (RealType)(this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0);
-                        RealType c0_soil = (RealType)(this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0);
-                        RealType B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
-                        RealType p0_soil = (RealType)this->stratified_params.p_atm;
-                        RealType p_cav_soil = (RealType)(this->stratified_params.soil_p_cav != 0.0 ? this->stratified_params.soil_p_cav : -1.0e5);
-                        p_val = (RealType)Blast::TaitEOSWater::compute_pressure_isentropic((double)s.rho[i], (double)B_soil, (double)gamma_soil, (double)rho0_soil, (double)p_cav_soil, (double)p0_soil);
+                        RealType B_soil = (RealType)((strat_rho_soil * strat_c0_soil * strat_c0_soil) / strat_gam_soil);
+                        p_val = (RealType)DetailTait64::pressureIsentropicExact((double)s.rho[i], (double)B_soil, strat_gam_soil, strat_rho_soil, strat_pcav_soil, strat_p_atm_r);
                     } else {
                         p_val = MultiMat::getMixturePressure(e_int, s.rho[i], s.alpha1[i], s.alpha2[i], s.arho1[i], s.arho2[i], gamma_r, currentMaterials.products, currentMaterials.unreacted);
                     }
-                    if (std::isnan(p_val) || std::isinf(p_val) || p_val < (RealType)1e-8) {
+                    const RealType p_floor_chk = is_water
+                        ? (RealType)this->tait_water_params.p_cav
+                        : (is_soil ? (RealType)strat_pcav_soil : (RealType)1e-8);
+                    if (std::isnan(p_val) || std::isinf(p_val) || p_val < p_floor_chk) {
                         bad = true;
                     } else {
                         s.p[i] = p_val;
@@ -1515,18 +2018,53 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updatePrimitiveFromConservative
                         u.arho2[i] = s.arho2[i];
                     }
                 } else {
-                    RealType p_val;
-                    if (this->is_water_tait_val) {
-                        CellState3D<IsMultiMaterial> s_tmp{};
-                        s_tmp.rho = s.rho[i];
-                        p_val = (RealType)getPressure3D<IsMultiMaterial>((double)e_int, (double)s.rho[i], s_tmp, (double)gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
+                    if (strat_en) [[unlikely]] {
+                        auto recover_strat_single = [&]() __attribute__((noinline)) {
+                            int k = i / (TILE_SIZE_3D * TILE_SIZE_3D);
+                            int gz = tz_tile * TILE_SIZE_3D + k;
+                            const double z_c = zmin + (static_cast<double>(gz) + 0.5) * cellSize;
+                            const double z_cls = std::clamp(z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                            RealType p_val;
+                            RealType p_floor_chk = (RealType)1e-8;
+                            if (s.rho[i] > (RealType)1600.0 || (z_cls < strat_seabed_z && s.rho[i] > (RealType)500.0)) {
+                                double B_soil = (strat_rho_soil * strat_c0_soil * strat_c0_soil) / strat_gam_soil;
+                                p_val = (RealType)DetailTait64::pressureIsentropicExact((double)s.rho[i], B_soil, strat_gam_soil, strat_rho_soil, strat_pcav_soil, strat_p_atm_r);
+                                p_floor_chk = (RealType)strat_pcav_soil;
+                            } else if (z_cls <= strat_water_z || s.rho[i] >= (RealType)300.0) {
+                                if (this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                                    p_val = (RealType)DetailTait64::pressureIsentropicExact(
+                                        (double)s.rho[i], this->tait_water_params.B, this->tait_water_params.gamma,
+                                        this->tait_water_params.rho0, this->tait_water_params.p_cav, this->tait_water_params.p0);
+                                } else {
+                                    CellState3D<IsMultiMaterial> s_tmp{};
+                                    s_tmp.rho = s.rho[i];
+                                    p_val = (RealType)getPressure3D<IsMultiMaterial>((double)e_int, (double)s.rho[i], s_tmp, (double)gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
+                                }
+                                p_floor_chk = (RealType)this->tait_water_params.p_cav;
+                            } else {
+                                p_val = e_int * (gamma_r - (RealType)1.0);
+                            }
+                            if (std::isnan(p_val) || std::isinf(p_val) || p_val < p_floor_chk) {
+                                bad = true;
+                            } else {
+                                s.p[i] = p_val;
+                            }
+                        };
+                        recover_strat_single();
                     } else {
-                        p_val = e_int * (gamma_r - (RealType)1.0);
-                    }
-                    if (std::isnan(p_val) || std::isinf(p_val) || (!this->is_water_tait_val && p_val < (RealType)1e-8)) {
-                        bad = true;
-                    } else {
-                        s.p[i] = p_val;
+                        RealType p_val;
+                        if (this->is_water_tait_val) {
+                            CellState3D<IsMultiMaterial> s_tmp{};
+                            s_tmp.rho = s.rho[i];
+                            p_val = (RealType)getPressure3D<IsMultiMaterial>((double)e_int, (double)s.rho[i], s_tmp, (double)gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
+                        } else {
+                            p_val = e_int * (gamma_r - (RealType)1.0);
+                        }
+                        if (std::isnan(p_val) || std::isinf(p_val) || (!this->is_water_tait_val && p_val < (RealType)1e-8)) {
+                            bad = true;
+                        } else {
+                            s.p[i] = p_val;
+                        }
                     }
                 }
             }
@@ -1537,33 +2075,28 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::updatePrimitiveFromConservative
                 double rec_rho = ambient_rho;
                 double rec_p   = ambient_p;
                 if (strat_en) {
-                    // Compute cell z-coordinate
                     int k_local = i / (TILE_SIZE_3D * TILE_SIZE_3D);
                     int gz_cell = tz_tile * TILE_SIZE_3D + k_local;
                     double z_c  = zmin + (gz_cell + 0.5) * cellSize;
                     if (z_c < strat_seabed_z) {
-                        // Soil zone: Tait isentropic EOS at geostatic pressure
-                        double p_bed = 0.0, rho_bed_unused = 0.0, e_bed_unused = 0.0;
-                        Blast::TaitEOSWater::compute_hydrostatic_state(
+                        double p_bed = 0.0, rho_bed_unused = 0.0;
+                        DetailTait64::hydrostaticStateExact(
                             strat_seabed_z, strat_water_z, strat_g_mag, strat_p_atm_r,
-                            p_bed, rho_bed_unused, e_bed_unused, strat_tait_B, strat_tait_g, strat_tait_r0);
-                        double sig_v = 0.0, u_pw = 0.0, sig_h = 0.0;
-                        Blast::TaitEOSWater::compute_geostatic_stress(
-                            z_c, strat_seabed_z, p_bed, strat_rho_soil, strat_tait_r0, strat_g_mag,
-                            stratified_params.k0_earth_pressure, sig_v, u_pw, sig_h);
-                        rec_p = std::max(sig_v, strat_p_atm_r);
+                            p_bed, rho_bed_unused, strat_tait_B, strat_tait_g, strat_tait_r0);
                         double B_soil = (strat_rho_soil * strat_c0_soil * strat_c0_soil) / strat_gam_soil;
-                        rec_rho = (double)Blast::TaitEOSWater::compute_density_isentropic(
-                            rec_p, B_soil, strat_gam_soil, strat_rho_soil, strat_p_atm_r);
+                        DetailTait64::soilHydrostaticStateExact(
+                            z_c, strat_seabed_z, p_bed, strat_g_mag, strat_p_atm_r,
+                            rec_p, rec_rho, B_soil, strat_gam_soil, strat_rho_soil, strat_pcav_soil);
                     } else if (z_c <= strat_water_z) {
-                        // Water zone: Tait EOS hydrostatic state
-                        double p_h = 0.0, e_h = 0.0;
-                        Blast::TaitEOSWater::compute_hydrostatic_state(
+                        double p_h = 0.0;
+                        DetailTait64::hydrostaticStateExact(
                             z_c, strat_water_z, strat_g_mag, strat_p_atm_r,
-                            p_h, rec_rho, e_h, strat_tait_B, strat_tait_g, strat_tait_r0);
+                            p_h, rec_rho, strat_tait_B, strat_tait_g, strat_tait_r0);
                         rec_p = p_h;
+                    } else {
+                        rec_p = std::max(1.0, strat_p_atm_r - stratified_params.air_rho * strat_g_mag * (z_c - strat_water_z));
+                        rec_rho = stratified_params.air_rho;
                     }
-                    // Air zone: falls through to ambient_rho / ambient_p
                 }
                 s.rho[i] = (RealType)rec_rho;
                 s.ux[i]  = 0.0;
@@ -1637,19 +2170,12 @@ template <typename RealType, bool IsMultiMaterial>
 PhysicalFlux3D<RealType, IsMultiMaterial> getPhysicalFlux(
     const typename CFDSolver3DImpl<RealType, IsMultiMaterial>::template CellState3DT<RealType, IsMultiMaterial>& s, int dir, RealType gamma_val, 
     const MultiMat::JWLParams& products, const MultiMat::JWLParams& unreacted,
-    bool is_water = false, const Blast::TaitEOSParams* tait = nullptr) {
+    bool is_water = false, const Blast::TaitEOSParams* tait = nullptr,
+    const Blast::Stratified3DParams* strat = nullptr,
+    double z_eval = 0.0, double z_dom_lo = 0.0, double z_dom_hi = 0.0) {
     PhysicalFlux3D<RealType, IsMultiMaterial> f;
-    RealType ke = (RealType)0.5 * s.rho * (s.ux*s.ux + s.uy*s.uy + s.uz*s.uz);
-    RealType total_E;
-    if constexpr (IsMultiMaterial) {
-        total_E = (RealType)MultiMat::getMixtureEnergy((double)s.p, (double)s.rho, (double)s.alpha1, (double)s.alpha2, (double)s.arho1, (double)s.arho2, (double)gamma_val, products, unreacted) + ke;
-    } else if (is_water && tait) {
-        CellState3D<IsMultiMaterial> s_tmp{};
-        s_tmp.rho = s.rho;
-        total_E = (RealType)getEnergy3D<IsMultiMaterial>((double)s.p, (double)s.rho, s_tmp, (double)gamma_val, products, unreacted, true, tait) + ke;
-    } else {
-        total_E = s.p / (gamma_val - (RealType)1.0) + ke;
-    }
+    RealType total_E = evalTotalEnergyConsistent3D<RealType, IsMultiMaterial>(
+        s, gamma_val, products, unreacted, is_water, tait, strat, z_eval, z_dom_lo, z_dom_hi);
 
     if (dir == 0) { // X
         f.rho = s.rho * s.ux;
@@ -1727,7 +2253,9 @@ void computeTimeDerivative(
         dW_dt.arho1 = -(sC.ux * d_x.arho1 + sC.arho1 * d_x.ux +
                         sC.uy * d_y.arho1 + sC.arho1 * d_y.uy +
                         sC.uz * d_z.arho1 + sC.arho1 * d_z.uz);
-        dW_dt.arho2 = dW_dt.rho - dW_dt.arho1;
+        dW_dt.arho2 = -(sC.ux * d_x.arho2 + sC.arho2 * d_x.ux +
+                        sC.uy * d_y.arho2 + sC.arho2 * d_y.uy +
+                        sC.uz * d_z.arho2 + sC.arho2 * d_z.uz);
     } else {
         dW_dt.alpha1 = 0; dW_dt.alpha2 = 0; dW_dt.arho1 = 0; dW_dt.arho2 = 0;
     }
@@ -1735,16 +2263,41 @@ void computeTimeDerivative(
 
 template <typename RealType, bool IsMultiMaterial>
 void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
-    int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
-    if (states_pred.size() != (size_t)total_tiles) states_pred.resize(total_tiles);
-    if (dW_dt_pool.size() != (size_t)total_tiles) dW_dt_pool.resize(total_tiles);
-    if (spaceTimeScheme == SpaceTimeScheme3D::ADER_3 && states_int.size() != (size_t)total_tiles) states_int.resize(total_tiles);
+    const double z_dom_lo = patch_touches_domain_bc[4]
+        ? (zmin + (static_cast<double>(patch_ghost_margin) + 0.5) * cellSize) : -1.0e30;
+    const double z_dom_hi = patch_touches_domain_bc[5]
+        ? (zmin + (static_cast<double>(nz - patch_ghost_margin) - 0.5) * cellSize) : 1.0e30;
 
     auto copy_primitive_to_U = [&]() {
         int n_active = (int)active_tile_indices.size();
+        if constexpr (!IsMultiMaterial) {
+            if (this->stratified_params.enabled) {
+                #pragma omp parallel for schedule(guided)
+                for (int a = 0; a < n_active; ++a) {
+                    int t = active_tile_indices[a];
+                    int tz_c = t / (n_tiles_x * n_tiles_y);
+                    auto& s = states_pool[t];
+                    auto& u = U_pool[t];
+                    for (int i = 0; i < TILE_CELLS_3D; ++i) {
+                        u.rho[i] = s.rho[i];
+                        u.rhoux[i] = s.rho[i] * s.ux[i];
+                        u.rhouy[i] = s.rho[i] * s.uy[i];
+                        u.rhouz[i] = s.rho[i] * s.uz[i];
+                        CellState3DT<RealType, false> s_cell{};
+                        s_cell.rho = s.rho[i]; s_cell.ux = s.ux[i]; s_cell.uy = s.uy[i]; s_cell.uz = s.uz[i]; s_cell.p = s.p[i];
+                        const double z_cell = zmin + (static_cast<double>(tz_c * 8 + (i >> 6)) + 0.5) * cellSize;
+                        u.E[i] = evalStratifiedSingleMatEnergy3D<RealType>(
+                            s_cell, (RealType)gamma, currentMaterials.products, currentMaterials.unreacted,
+                            &this->tait_water_params, this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                    }
+                }
+                return;
+            }
+        }
         #pragma omp parallel for schedule(guided)
         for (int a = 0; a < n_active; ++a) {
             int t = active_tile_indices[a];
+            int tz_c = t / (n_tiles_x * n_tiles_y);
             auto& s = states_pool[t];
             auto& u = U_pool[t];
             for (int i = 0; i < TILE_CELLS_3D; ++i) {
@@ -1752,18 +2305,24 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                 u.rhoux[i] = s.rho[i] * s.ux[i];
                 u.rhouy[i] = s.rho[i] * s.uy[i];
                 u.rhouz[i] = s.rho[i] * s.uz[i];
-                RealType ke = (RealType)0.5 * s.rho[i] * (s.ux[i]*s.ux[i] + s.uy[i]*s.uy[i] + s.uz[i]*s.uz[i]);
-                RealType total_E;
-                if constexpr (IsMultiMaterial) {
-                    total_E = (RealType)MultiMat::getMixtureEnergy((double)s.p[i], (double)s.rho[i], (double)s.alpha1[i], (double)s.alpha2[i], (double)s.arho1[i], (double)s.arho2[i], gamma, currentMaterials.products, currentMaterials.unreacted) + ke;
-                } else if (this->is_water_tait_val) {
-                    CellState3D<IsMultiMaterial> s_tmp{};
-                    s_tmp.rho = s.rho[i];
-                    total_E = (RealType)getEnergy3D<IsMultiMaterial>((double)s.p[i], (double)s.rho[i], s_tmp, gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params) + ke;
-                } else {
-                    total_E = s.p[i] / (gamma - (RealType)1.0) + ke;
+                if constexpr (!IsMultiMaterial) {
+                    if (!this->is_water_tait_val) {
+                        RealType ke = (RealType)0.5 * s.rho[i] * (s.ux[i]*s.ux[i] + s.uy[i]*s.uy[i] + s.uz[i]*s.uz[i]);
+                        u.E[i] = (RealType)(s.p[i] / (gamma - (RealType)1.0) + ke);
+                        continue;
+                    }
                 }
-                u.E[i] = total_E;
+                CellState3DT<RealType, IsMultiMaterial> s_cell{};
+                s_cell.rho = s.rho[i]; s_cell.ux = s.ux[i]; s_cell.uy = s.uy[i]; s_cell.uz = s.uz[i]; s_cell.p = s.p[i];
+                if constexpr (IsMultiMaterial) {
+                    s_cell.alpha1 = s.alpha1[i]; s_cell.alpha2 = s.alpha2[i];
+                    s_cell.arho1 = s.arho1[i]; s_cell.arho2 = s.arho2[i];
+                }
+                const double z_cell = zmin + (static_cast<double>(tz_c * 8 + (i >> 6)) + 0.5) * cellSize;
+                u.E[i] = evalTotalEnergyConsistent3D<RealType, IsMultiMaterial>(
+                    s_cell, (RealType)gamma, currentMaterials.products, currentMaterials.unreacted,
+                    this->is_water_tait_val, &this->tait_water_params, &this->stratified_params,
+                    z_cell, z_dom_lo, z_dom_hi);
                 if constexpr (IsMultiMaterial) {
                     u.alpha1[i] = s.alpha1[i]; u.alpha2[i] = s.alpha2[i];
                     u.arho1[i] = s.arho1[i]; u.arho2[i] = s.arho2[i];
@@ -1843,15 +2402,13 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         }
                         bool is_water = false;
                         bool is_soil = false;
-                        RealType a_he = (RealType)0.0;
-                        if constexpr (IsMultiMaterial) {
-                            a_he = out_s.alpha1 + out_s.alpha2;
-                        }
+                        RealType a_he = out_s.alpha1 + out_s.alpha2;
                         if (a_he < (RealType)0.5) {
                             if (this->stratified_params.enabled) {
-                                if (out_s.rho > (RealType)1600.0 || (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.seabed_surface_z && out_s.rho > (RealType)500.0)) {
+                                const double z_cls = std::clamp((double)z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                                if (out_s.rho > (RealType)1600.0 || (z_cls < this->stratified_params.seabed_surface_z && out_s.rho > (RealType)500.0)) {
                                     is_soil = true;
-                                } else if (z_c > (RealType)0.0 && z_c <= (RealType)this->stratified_params.water_surface_z) {
+                                } else if (z_cls <= this->stratified_params.water_surface_z) {
                                     if (!(a_he > (RealType)0.02 && out_s.rho < (RealType)100.0)) {
                                         is_water = true;
                                     }
@@ -1866,7 +2423,13 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         }
                         RealType p_val;
                         if (is_water) {
-                            p_val = MultiMat::getMixturePressureTait<RealType>(e_int, out_s.rho, out_s.alpha1, out_s.alpha2, out_s.arho1, out_s.arho2, this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
+                            if ((double)a_he < 1.0e-8 && this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                                p_val = (RealType)DetailTait64::pressureIsentropicExact(
+                                    (double)out_s.rho, this->tait_water_params.B, this->tait_water_params.gamma,
+                                    this->tait_water_params.rho0, this->tait_water_params.p_cav, this->tait_water_params.p0);
+                            } else {
+                                p_val = MultiMat::getMixturePressureTait<RealType>(e_int, out_s.rho, out_s.alpha1, out_s.alpha2, out_s.arho1, out_s.arho2, this->tait_water_params, currentMaterials.products, currentMaterials.unreacted);
+                            }
                         } else if (is_soil) {
                             RealType gamma_soil = (RealType)(this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0);
                             RealType rho0_soil = (RealType)(this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0);
@@ -1874,11 +2437,15 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             RealType B_soil = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
                             RealType p0_soil = (RealType)this->stratified_params.p_atm;
                             RealType p_cav_soil = (RealType)(this->stratified_params.soil_p_cav != 0.0 ? this->stratified_params.soil_p_cav : -1.0e5);
-                            p_val = (RealType)Blast::TaitEOSWater::compute_pressure_isentropic((double)out_s.rho, (double)B_soil, (double)gamma_soil, (double)rho0_soil, (double)p_cav_soil, (double)p0_soil);
+                            p_val = (RealType)DetailTait64::pressureIsentropicExact((double)out_s.rho, (double)B_soil, (double)gamma_soil, (double)rho0_soil, (double)p_cav_soil, (double)p0_soil);
                         } else {
                             p_val = MultiMat::getMixturePressure(e_int, out_s.rho, out_s.alpha1, out_s.alpha2, out_s.arho1, out_s.arho2, gamma_r, currentMaterials.products, currentMaterials.unreacted);
                         }
-                        if (std::isnan(p_val) || std::isinf(p_val) || p_val < (RealType)1e-8) {
+                        const RealType p_floor_chk = is_water
+                            ? (RealType)this->tait_water_params.p_cav
+                            : (is_soil ? (RealType)(this->stratified_params.soil_p_cav != 0.0 ? this->stratified_params.soil_p_cav : -1.0e5)
+                                       : (RealType)1e-8);
+                        if (std::isnan(p_val) || std::isinf(p_val) || p_val < p_floor_chk) {
                             bad = true;
                         } else {
                             out_s.p = p_val;
@@ -1887,6 +2454,34 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             u_arho1 = out_s.arho1;
                             u_arho2 = out_s.arho2;
                         }
+                    } else if (this->stratified_params.enabled) {
+                        const double z_cls = std::clamp((double)z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                        RealType p_val;
+                        RealType p_floor_chk = (RealType)1e-8;
+                        if (out_s.rho > (RealType)1600.0 || (z_cls < this->stratified_params.seabed_surface_z && out_s.rho > (RealType)500.0)) {
+                            double gs = this->stratified_params.soil_gamma > 0.0 ? this->stratified_params.soil_gamma : 4.0;
+                            double r0s = this->stratified_params.soil_density > 0.0 ? this->stratified_params.soil_density : 2000.0;
+                            double c0s = this->stratified_params.soil_c0 > 0.0 ? this->stratified_params.soil_c0 : 2500.0;
+                            double Bs = (r0s * c0s * c0s) / gs;
+                            double pcs = this->stratified_params.soil_p_cav != 0.0 ? this->stratified_params.soil_p_cav : -1.0e5;
+                            p_val = (RealType)DetailTait64::pressureIsentropicExact((double)out_s.rho, Bs, gs, r0s, pcs, this->stratified_params.p_atm);
+                            p_floor_chk = (RealType)pcs;
+                        } else if (z_cls <= this->stratified_params.water_surface_z || out_s.rho >= (RealType)300.0) {
+                            if (this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                                p_val = (RealType)DetailTait64::pressureIsentropicExact(
+                                    (double)out_s.rho, this->tait_water_params.B, this->tait_water_params.gamma,
+                                    this->tait_water_params.rho0, this->tait_water_params.p_cav, this->tait_water_params.p0);
+                            } else {
+                                CellState3D<IsMultiMaterial> s_tmp{};
+                                s_tmp.rho = out_s.rho;
+                                p_val = (RealType)getPressure3D<IsMultiMaterial>((double)e_int, (double)out_s.rho, s_tmp, (double)gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params);
+                            }
+                            p_floor_chk = (RealType)this->tait_water_params.p_cav;
+                        } else {
+                            p_val = e_int * (gamma_r - (RealType)1.0);
+                        }
+                        if (std::isnan(p_val) || std::isinf(p_val) || p_val < p_floor_chk) bad = true;
+                        else out_s.p = p_val;
                     } else if (this->is_water_tait_val) {
                         CellState3D<IsMultiMaterial> s_tmp{};
                         s_tmp.rho = out_s.rho;
@@ -1921,10 +2516,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
 
             for (int k = 0; k < TILE_SIZE_3D; ++k) {
                 int gz = tz * TILE_SIZE_3D + k;
+                if (gz >= nz) continue;
+                const double z_cell = zmin + (static_cast<double>(gz) + 0.5) * cellSize;
                 for (int j = 0; j < TILE_SIZE_3D; ++j) {
                     int gy = ty * TILE_SIZE_3D + j;
+                    if (gy >= ny) continue;
                     for (int i = 0; i < TILE_SIZE_3D; ++i) {
                         int gx = tx * TILE_SIZE_3D + i;
+                        if (gx >= nx) continue;
                         int idx = i + j * TILE_SIZE_3D + k * TILE_SIZE_3D * TILE_SIZE_3D;
                         
                         bool is_boundary = false;
@@ -1943,19 +2542,58 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         auto sZ_D = sample_func(gx, gy, gz - 1, gx, gy, gz, 2);
                         auto sZ_U = sample_func(gx, gy, gz + 1, gx, gy, gz, 2);
                         
-                        auto W_xL = reconstruct<RealType, IsMultiMaterial>(sX_L, sC, sX_R, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto W_xR = reconstruct<RealType, IsMultiMaterial>(sX_L, sC, sX_R, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto W_yB = reconstruct<RealType, IsMultiMaterial>(sY_B, sC, sY_T, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto W_yT = reconstruct<RealType, IsMultiMaterial>(sY_B, sC, sY_T, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto W_zD = reconstruct<RealType, IsMultiMaterial>(sZ_D, sC, sZ_U, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto W_zU = reconstruct<RealType, IsMultiMaterial>(sZ_D, sC, sZ_U, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
+                        auto W_xL = reconstruct<RealType, IsMultiMaterial>(sX_L, sC, sX_R, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto W_xR = reconstruct<RealType, IsMultiMaterial>(sX_L, sC, sX_R, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto W_yB = reconstruct<RealType, IsMultiMaterial>(sY_B, sC, sY_T, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto W_yT = reconstruct<RealType, IsMultiMaterial>(sY_B, sC, sY_T, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto W_zD = reconstruct<RealType, IsMultiMaterial>(sZ_D, sC, sZ_U, (RealType)-0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto W_zU = reconstruct<RealType, IsMultiMaterial>(sZ_D, sC, sZ_U, (RealType)0.5, spatialOrder, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        if (this->stratified_params.enabled) {
+                            double aD = 0.0, aC = 0.0, aU = 0.0;
+                            if constexpr (IsMultiMaterial) {
+                                aD = (double)(sZ_D.alpha1 + sZ_D.alpha2);
+                                aC = (double)(sC.alpha1   + sC.alpha2);
+                                aU = (double)(sZ_U.alpha1 + sZ_U.alpha2);
+                            }
+                            const double z_D = zmin + (static_cast<double>(gz - 1) + 0.5) * cellSize;
+                            const double z_U = zmin + (static_cast<double>(gz + 1) + 0.5) * cellSize;
+                            const int zId_D = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_D,    z_dom_lo, z_dom_hi, aD, (double)sZ_D.rho);
+                            const int zId_C = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_cell, z_dom_lo, z_dom_hi, aC, (double)sC.rho);
+                            const int zId_U = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_U,    z_dom_lo, z_dom_hi, aU, (double)sZ_U.rho);
+                            if (zId_C >= 0 && zId_C <= 2 && zId_D >= 0 && zId_D <= 2 && zId_U >= 0 && zId_U <= 2) {
+                                double p0_D = 0.0, r0_D = 0.0, p0_C = 0.0, r0_C = 0.0, p0_U = 0.0, r0_U = 0.0;
+                                double p0_fD = 0.0, r0_fD = 0.0, p0_fU = 0.0, r0_fU = 0.0;
+                                DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_D,                    zId_D, p0_D,  r0_D);
+                                DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_cell,                 zId_C, p0_C,  r0_C);
+                                DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_U,                    zId_U, p0_U,  r0_U);
+                                DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_cell - 0.5 * cellSize, zId_C, p0_fD, r0_fD);
+                                DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_cell + 0.5 * cellSize, zId_C, p0_fU, r0_fU);
+                                const double dp_D = (double)sZ_D.p - p0_D;
+                                const double dp_C = (double)sC.p   - p0_C;
+                                const double dp_U = (double)sZ_U.p - p0_U;
+                                const double slp_p = (spatialOrder >= 2) ? minmod<double>(dp_C - dp_D, dp_U - dp_C) : 0.0;
+                                const double slp_r = (spatialOrder >= 2 && zId_D == zId_C && zId_U == zId_C)
+                                    ? minmod<double>((double)sC.rho - r0_C - ((double)sZ_D.rho - r0_D),
+                                                     (double)sZ_U.rho - r0_U - ((double)sC.rho - r0_C))
+                                    : 0.0;
+                                const double p_fl = (zId_C == 0) ? 1.0e-7
+                                    : (zId_C == 1 ? (this->is_water_tait_val ? this->tait_water_params.p_cav : Blast::TaitEOSWater::P_CAV)
+                                                  : (this->stratified_params.soil_p_cav != 0.0 ? this->stratified_params.soil_p_cav : -1.0e5));
+                                W_zD.p = (RealType)std::max(p_fl, p0_fD + (dp_C - 0.5 * slp_p));
+                                W_zU.p = (RealType)std::max(p_fl, p0_fU + (dp_C + 0.5 * slp_p));
+                                if (aC < 1.0e-6) {
+                                    W_zD.rho = (RealType)std::max(1.0e-7, r0_fD + ((double)sC.rho - r0_C - 0.5 * slp_r));
+                                    W_zU.rho = (RealType)std::max(1.0e-7, r0_fU + ((double)sC.rho - r0_C + 0.5 * slp_r));
+                                }
+                            }
+                        }
                         
-                        auto F_L = getPhysicalFlux<RealType, IsMultiMaterial>(W_xL, 0, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto F_R = getPhysicalFlux<RealType, IsMultiMaterial>(W_xR, 0, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto G_B = getPhysicalFlux<RealType, IsMultiMaterial>(W_yB, 1, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto G_T = getPhysicalFlux<RealType, IsMultiMaterial>(W_yT, 1, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto H_D = getPhysicalFlux<RealType, IsMultiMaterial>(W_zD, 2, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
-                        auto H_U = getPhysicalFlux<RealType, IsMultiMaterial>(W_zU, 2, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params);
+                        auto F_L = getPhysicalFlux<RealType, IsMultiMaterial>(W_xL, 0, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto F_R = getPhysicalFlux<RealType, IsMultiMaterial>(W_xR, 0, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto G_B = getPhysicalFlux<RealType, IsMultiMaterial>(W_yB, 1, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto G_T = getPhysicalFlux<RealType, IsMultiMaterial>(W_yT, 1, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto H_D = getPhysicalFlux<RealType, IsMultiMaterial>(W_zD, 2, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
+                        auto H_U = getPhysicalFlux<RealType, IsMultiMaterial>(W_zU, 2, gamma_r, currentMaterials.products, currentMaterials.unreacted, this->is_water_tait_val, &this->tait_water_params, &this->stratified_params, z_cell, z_dom_lo, z_dom_hi);
                         
                         RealType dt_dx = (RealType)(0.5 * dt * invDx);
                         
@@ -1963,29 +2601,23 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         RealType u_rhoux = sC.rho * sC.ux;
                         RealType u_rhouy = sC.rho * sC.uy;
                         RealType u_rhouz = sC.rho * sC.uz;
-                        RealType ke = (RealType)0.5 * sC.rho * (sC.ux*sC.ux + sC.uy*sC.uy + sC.uz*sC.uz);
-                        RealType u_E;
-                        if constexpr (IsMultiMaterial) {
-                            u_E = MultiMat::getMixtureEnergy(sC.p, sC.rho, sC.alpha1, sC.alpha2, sC.arho1, sC.arho2, gamma_r, currentMaterials.products, currentMaterials.unreacted) + ke;
-                        } else if (this->is_water_tait_val) {
-                            CellState3D<IsMultiMaterial> s_tmp{};
-                            s_tmp.rho = sC.rho;
-                            u_E = (RealType)getEnergy3D<IsMultiMaterial>((double)sC.p, (double)sC.rho, s_tmp, gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params) + ke;
-                        } else {
-                            u_E = sC.p / (gamma_r - (RealType)1.0) + ke;
-                        }
+                        RealType u_E = evalTotalEnergyConsistent3D<RealType, IsMultiMaterial>(
+                            sC, gamma_r, currentMaterials.products, currentMaterials.unreacted,
+                            this->is_water_tait_val, &this->tait_water_params, &this->stratified_params,
+                            z_cell, z_dom_lo, z_dom_hi);
                         
                         u_rho -= dt_dx * (F_R.rho - F_L.rho + G_T.rho - G_B.rho + H_U.rho - H_D.rho);
                         u_rhoux -= dt_dx * (F_R.rhoux - F_L.rhoux + G_T.rhoux - G_B.rhoux + H_U.rhoux - H_D.rhoux);
                         u_rhouy -= dt_dx * (F_R.rhouy - F_L.rhouy + G_T.rhouy - G_B.rhouy + H_U.rhouy - H_D.rhouy);
                         u_rhouz -= dt_dx * (F_R.rhouz - F_L.rhouz + G_T.rhouz - G_B.rhouz + H_U.rhouz - H_D.rhouz);
                         u_E -= dt_dx * (F_R.E - F_L.E + G_T.E - G_B.E + H_U.E - H_D.E);
-                        if (this->gravity_x != 0.0 || this->gravity_y != 0.0 || this->gravity_z != 0.0) {
+                        RealType g_z_mh = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
+                        if (this->gravity_x != 0.0 || this->gravity_y != 0.0 || g_z_mh != (RealType)0.0) {
                             RealType half_dt = (RealType)(0.5 * dt);
                             u_rhoux += half_dt * sC.rho * (RealType)this->gravity_x;
                             u_rhouy += half_dt * sC.rho * (RealType)this->gravity_y;
-                            u_rhouz += half_dt * sC.rho * (RealType)this->gravity_z;
-                            u_E     += half_dt * (sC.rho * sC.ux * (RealType)this->gravity_x + sC.rho * sC.uy * (RealType)this->gravity_y + sC.rho * sC.uz * (RealType)this->gravity_z);
+                            u_rhouz += half_dt * sC.rho * g_z_mh;
+                            u_E     += half_dt * (sC.rho * sC.ux * (RealType)this->gravity_x + sC.rho * sC.uy * (RealType)this->gravity_y + sC.rho * sC.uz * g_z_mh);
                         }
                         
                         RealType u_alpha1 = 0, u_alpha2 = 0, u_arho1 = 0, u_arho2 = 0;
@@ -1999,11 +2631,11 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             u_alpha2 += dt_dx * sC.alpha2 * div_u;
                             
                             u_arho1 -= dt_dx * (F_R.arho1 - F_L.arho1 + G_T.arho1 - G_B.arho1 + H_U.arho1 - H_D.arho1);
-                            u_arho2 = u_rho - u_arho1;
+                            u_arho2 -= dt_dx * (F_R.arho2 - F_L.arho2 + G_T.arho2 - G_B.arho2 + H_U.arho2 - H_D.arho2);
                         }
                         
                         CellState3DT<RealType, IsMultiMaterial> pred_s;
-                        RealType z_c = (RealType)zmin + ((RealType)gz + (RealType)0.5) * (RealType)cellSize;
+                        RealType z_c = (RealType)z_cell;
                         cons_to_prim(u_rho, u_rhoux, u_rhouy, u_rhouz, u_E, u_alpha1, u_alpha2, u_arho1, u_arho2, pred_s, z_c);
                         
                         s_pred_tile.rho[idx] = pred_s.rho;
@@ -2028,9 +2660,6 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
 
     } else if (spaceTimeScheme == SpaceTimeScheme3D::ADER_2 || spaceTimeScheme == SpaceTimeScheme3D::ADER_3) {
         int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
-        if (states_pred.size() != (size_t)total_tiles) states_pred.resize(total_tiles);
-        if (dW_dt_pool.size() != (size_t)total_tiles) dW_dt_pool.resize(total_tiles);
-        if (states_int.size() != (size_t)total_tiles) states_int.resize(total_tiles);
         #pragma omp parallel for schedule(static)
         for (int t = 0; t < total_tiles; ++t) {
             states_pred[t] = states_pool[t];
@@ -2064,10 +2693,13 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
 
             for (int k = 0; k < TILE_SIZE_3D; ++k) {
                 int gz = tz * TILE_SIZE_3D + k;
+                if (gz >= nz) continue;
                 for (int j = 0; j < TILE_SIZE_3D; ++j) {
                     int gy = ty * TILE_SIZE_3D + j;
+                    if (gy >= ny) continue;
                     for (int i = 0; i < TILE_SIZE_3D; ++i) {
                         int gx = tx * TILE_SIZE_3D + i;
+                        if (gx >= nx) continue;
                         int idx = i + j * TILE_SIZE_3D + k * TILE_SIZE_3D * TILE_SIZE_3D;
                         
                         bool is_boundary = false;
@@ -2088,16 +2720,31 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         
                         auto is_solid_cell = [&](int x, int y, int z) -> bool {
                             if (geom_pool.empty()) return false;
-                            if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
-                            if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
-                            if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
-                            if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
-                            if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
-                            if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
-                            int t_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
-                            int c_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
-                            return geom_pool[t_idx].cells[c_idx].is_boundary;
+                            if (patch_ghost_margin > 0) {
+                                const int G_bc = patch_ghost_margin;
+                                if (patch_touches_domain_bc[0] && x < G_bc) return bcXmin == BCType3D::REFLECTIVE;
+                                if (patch_touches_domain_bc[1] && x >= nx - G_bc) return bcXmax == BCType3D::REFLECTIVE;
+                                if (patch_touches_domain_bc[2] && y < G_bc) return bcYmin == BCType3D::REFLECTIVE;
+                                if (patch_touches_domain_bc[3] && y >= ny - G_bc) return bcYmax == BCType3D::REFLECTIVE;
+                                if (patch_touches_domain_bc[4] && z < G_bc) return bcZmin == BCType3D::REFLECTIVE;
+                                if (patch_touches_domain_bc[5] && z >= nz - G_bc) return bcZmax == BCType3D::REFLECTIVE;
+                                if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return false;
+                            } else {
+                                if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
+                                if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
+                                if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
+                                if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
+                                if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
+                                if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
+                            }
+                            int st_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
+                            int sc_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
+                            return geom_pool[st_idx].cells[sc_idx].is_boundary;
                         };
+
+                        RealType g_x_eff = (RealType)this->gravity_x;
+                        RealType g_y_eff = (RealType)this->gravity_y;
+                        RealType g_z_eff = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
 
                         bool solid_x_L = !is_interior_tile && is_solid_cell(gx - 1, gy, gz);
                         bool solid_x_R = !is_interior_tile && is_solid_cell(gx + 1, gy, gz);
@@ -2112,12 +2759,8 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                         bool is_confined_z = solid_z_D && solid_z_U;
 
                         CellState3DT<RealType, IsMultiMaterial> d_x, d_y, d_z;
-                        if (is_confined_x) {
-                            d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = 0;
-                            d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
-                        } else if (solid_x_L || solid_x_R) {
-                            // Suppress ALL slopes near solid boundaries
-                            d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = 0;
+                        if (is_confined_x || solid_x_L || solid_x_R) {
+                            d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = sC.rho * g_x_eff;
                             d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
                         } else {
                             d_x.rho = slope(sX_L.rho, sC.rho, sX_R.rho);
@@ -2129,17 +2772,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                                 d_x.alpha1 = slope(sX_L.alpha1, sC.alpha1, sX_R.alpha1);
                                 d_x.alpha2 = slope(sX_L.alpha2, sC.alpha2, sX_R.alpha2);
                                 d_x.arho1 = slope(sX_L.arho1, sC.arho1, sX_R.arho1);
+                                d_x.arho2 = slope(sX_L.arho2, sC.arho2, sX_R.arho2);
                             } else {
                                 d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
                             }
                         }
 
-                        if (is_confined_y) {
-                            d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = 0;
-                            d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
-                        } else if (solid_y_B || solid_y_T) {
-                            // Suppress ALL slopes near solid boundaries
-                            d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = 0;
+                        if (is_confined_y || solid_y_B || solid_y_T) {
+                            d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = sC.rho * g_y_eff;
                             d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
                         } else {
                             d_y.rho = slope(sY_B.rho, sC.rho, sY_T.rho);
@@ -2151,17 +2791,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                                 d_y.alpha1 = slope(sY_B.alpha1, sC.alpha1, sY_T.alpha1);
                                 d_y.alpha2 = slope(sY_B.alpha2, sC.alpha2, sY_T.alpha2);
                                 d_y.arho1 = slope(sY_B.arho1, sC.arho1, sY_T.arho1);
+                                d_y.arho2 = slope(sY_B.arho2, sC.arho2, sY_T.arho2);
                             } else {
                                 d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
                             }
                         }
 
-                        if (is_confined_z) {
-                            d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = 0;
-                            d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
-                        } else if (solid_z_D || solid_z_U) {
-                            // Suppress ALL slopes near solid boundaries
-                            d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = 0;
+                        if (is_confined_z || solid_z_D || solid_z_U) {
+                            d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = sC.rho * g_z_eff;
                             d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
                         } else {
                             d_z.rho = slope(sZ_D.rho, sC.rho, sZ_U.rho);
@@ -2169,17 +2806,53 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             d_z.uy = slope(sZ_D.uy, sC.uy, sZ_U.uy);
                             d_z.uz = slope(sZ_D.uz, sC.uz, sZ_U.uz);
                             d_z.p = slope(sZ_D.p, sC.p, sZ_U.p);
+                            if (this->stratified_params.enabled) {
+                                const double z_D = this->zmin + ((double)(gz - 1) + 0.5) * this->cellSize;
+                                const double z_C = this->zmin + ((double)gz       + 0.5) * this->cellSize;
+                                const double z_U = this->zmin + ((double)(gz + 1) + 0.5) * this->cellSize;
+                                double aD = 0.0, aC = 0.0, aU = 0.0;
+                                if constexpr (IsMultiMaterial) {
+                                    aD = (double)(sZ_D.alpha1 + sZ_D.alpha2);
+                                    aC = (double)(sC.alpha1   + sC.alpha2);
+                                    aU = (double)(sZ_U.alpha1 + sZ_U.alpha2);
+                                }
+                                const int zId_D = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_D, z_dom_lo, z_dom_hi, aD, (double)sZ_D.rho);
+                                const int zId_C = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_C, z_dom_lo, z_dom_hi, aC, (double)sC.rho);
+                                const int zId_U = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_U, z_dom_lo, z_dom_hi, aU, (double)sZ_U.rho);
+                                if (zId_C >= 0 && zId_C <= 2 && zId_D >= 0 && zId_D <= 2 && zId_U >= 0 && zId_U <= 2) {
+                                    double p0_D = 0.0, r0_D = 0.0, p0_C = 0.0, r0_C = 0.0, p0_U = 0.0, r0_U = 0.0;
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_D, zId_D, p0_D, r0_D);
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C, zId_C, p0_C, r0_C);
+                                    DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_U, zId_U, p0_U, r0_U);
+                                    if (zId_C == zId_D && zId_C == zId_U) {
+                                        d_z.rho = slope((RealType)((double)sZ_D.rho - r0_D),
+                                                        (RealType)((double)sC.rho   - r0_C),
+                                                        (RealType)((double)sZ_U.rho - r0_U))
+                                                  + (RealType)((r0_U - r0_D) * 0.5 * (double)invDx);
+                                    } else {
+                                        double p0_Cm = 0.0, r0_Cm = 0.0, p0_Cp = 0.0, r0_Cp = 0.0;
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C - 0.5 * this->cellSize, zId_C, p0_Cm, r0_Cm);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C + 0.5 * this->cellSize, zId_C, p0_Cp, r0_Cp);
+                                        d_z.rho = (RealType)((r0_Cp - r0_Cm) * (double)invDx);
+                                    }
+                                    d_z.p = slope((RealType)((double)sZ_D.p - p0_D),
+                                                  (RealType)((double)sC.p   - p0_C),
+                                                  (RealType)((double)sZ_U.p - p0_U))
+                                            + sC.rho * g_z_eff;
+                                }
+                            }
                             if constexpr (IsMultiMaterial) {
                                 d_z.alpha1 = slope(sZ_D.alpha1, sC.alpha1, sZ_U.alpha1);
                                 d_z.alpha2 = slope(sZ_D.alpha2, sC.alpha2, sZ_U.alpha2);
                                 d_z.arho1 = slope(sZ_D.arho1, sC.arho1, sZ_U.arho1);
+                                d_z.arho2 = slope(sZ_D.arho2, sC.arho2, sZ_U.arho2);
                             } else {
                                 d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
                             }
                         }
                         
                         CellState3DT<RealType, IsMultiMaterial> dW_dt;
-                        computeTimeDerivative<RealType, IsMultiMaterial>(sC, d_x, d_y, d_z, gamma_r, dW_dt, (RealType)this->gravity_x, (RealType)this->gravity_y, (RealType)this->gravity_z);
+                        computeTimeDerivative<RealType, IsMultiMaterial>(sC, d_x, d_y, d_z, gamma_r, dW_dt, g_x_eff, g_y_eff, g_z_eff);
                         
                         // Store the first time derivative
                         dW_dt_tile.rho[idx] = dW_dt.rho;
@@ -2194,17 +2867,17 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             dW_dt_tile.arho2[idx] = dW_dt.arho2;
                         }
                         
-                        // Predict midpoint state W^{n+1/2}
-                        s_pred_tile.rho[idx] = sC.rho + (RealType)0.5 * (RealType)dt * dW_dt.rho;
+                        // Predict midpoint state W^{n+1/2} with scale-isolated vacuum/partition-of-unity bounds
+                        s_pred_tile.rho[idx] = std::max((RealType)1.0e-7, sC.rho + (RealType)0.5 * (RealType)dt * dW_dt.rho);
                         s_pred_tile.ux[idx] = sC.ux + (RealType)0.5 * (RealType)dt * dW_dt.ux;
                         s_pred_tile.uy[idx] = sC.uy + (RealType)0.5 * (RealType)dt * dW_dt.uy;
                         s_pred_tile.uz[idx] = sC.uz + (RealType)0.5 * (RealType)dt * dW_dt.uz;
                         s_pred_tile.p[idx] = sC.p + (RealType)0.5 * (RealType)dt * dW_dt.p;
                         if constexpr (IsMultiMaterial) {
-                            s_pred_tile.alpha1[idx] = sC.alpha1 + (RealType)0.5 * (RealType)dt * dW_dt.alpha1;
-                            s_pred_tile.alpha2[idx] = sC.alpha2 + (RealType)0.5 * (RealType)dt * dW_dt.alpha2;
-                            s_pred_tile.arho1[idx] = sC.arho1 + (RealType)0.5 * (RealType)dt * dW_dt.arho1;
-                            s_pred_tile.arho2[idx] = sC.arho2 + (RealType)0.5 * (RealType)dt * dW_dt.arho2;
+                            s_pred_tile.alpha1[idx] = std::clamp(sC.alpha1 + (RealType)0.5 * (RealType)dt * dW_dt.alpha1, (RealType)0.0, (RealType)1.0);
+                            s_pred_tile.alpha2[idx] = std::clamp(sC.alpha2 + (RealType)0.5 * (RealType)dt * dW_dt.alpha2, (RealType)0.0, (RealType)1.0 - s_pred_tile.alpha1[idx]);
+                            s_pred_tile.arho1[idx] = std::clamp(sC.arho1 + (RealType)0.5 * (RealType)dt * dW_dt.arho1, (RealType)0.0, s_pred_tile.rho[idx]);
+                            s_pred_tile.arho2[idx] = std::clamp(sC.arho2 + (RealType)0.5 * (RealType)dt * dW_dt.arho2, (RealType)0.0, s_pred_tile.rho[idx] - s_pred_tile.arho1[idx]);
                         }
                     }
                 }
@@ -2259,10 +2932,13 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
 
                 for (int k = 0; k < TILE_SIZE_3D; ++k) {
                     int gz = tz * TILE_SIZE_3D + k;
+                    if (gz >= nz) continue;
                     for (int j = 0; j < TILE_SIZE_3D; ++j) {
                         int gy = ty * TILE_SIZE_3D + j;
+                        if (gy >= ny) continue;
                         for (int i = 0; i < TILE_SIZE_3D; ++i) {
                             int gx = tx * TILE_SIZE_3D + i;
+                            if (gx >= nx) continue;
                             int idx = i + j * TILE_SIZE_3D + k * TILE_SIZE_3D * TILE_SIZE_3D;
                             
                             bool is_boundary = false;
@@ -2283,16 +2959,31 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             
                             auto is_solid_cell = [&](int x, int y, int z) -> bool {
                                 if (geom_pool.empty()) return false;
-                                if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
-                                if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
-                                if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
-                                if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
-                                if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
-                                if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
-                                int t_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
-                                int c_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
-                                return geom_pool[t_idx].cells[c_idx].is_boundary;
+                                if (patch_ghost_margin > 0) {
+                                    const int G_bc = patch_ghost_margin;
+                                    if (patch_touches_domain_bc[0] && x < G_bc) return bcXmin == BCType3D::REFLECTIVE;
+                                    if (patch_touches_domain_bc[1] && x >= nx - G_bc) return bcXmax == BCType3D::REFLECTIVE;
+                                    if (patch_touches_domain_bc[2] && y < G_bc) return bcYmin == BCType3D::REFLECTIVE;
+                                    if (patch_touches_domain_bc[3] && y >= ny - G_bc) return bcYmax == BCType3D::REFLECTIVE;
+                                    if (patch_touches_domain_bc[4] && z < G_bc) return bcZmin == BCType3D::REFLECTIVE;
+                                    if (patch_touches_domain_bc[5] && z >= nz - G_bc) return bcZmax == BCType3D::REFLECTIVE;
+                                    if (x < 0 || x >= nx || y < 0 || y >= ny || z < 0 || z >= nz) return false;
+                                } else {
+                                    if (x < 0) return bcXmin == BCType3D::REFLECTIVE;
+                                    if (x >= nx) return bcXmax == BCType3D::REFLECTIVE;
+                                    if (y < 0) return bcYmin == BCType3D::REFLECTIVE;
+                                    if (y >= ny) return bcYmax == BCType3D::REFLECTIVE;
+                                    if (z < 0) return bcZmin == BCType3D::REFLECTIVE;
+                                    if (z >= nz) return bcZmax == BCType3D::REFLECTIVE;
+                                }
+                                int st_idx = (x >> 3) + (y >> 3) * n_tiles_x + (z >> 3) * n_tiles_x * n_tiles_y;
+                                int sc_idx = (x & 7) + (y & 7) * 8 + (z & 7) * 64;
+                                return geom_pool[st_idx].cells[sc_idx].is_boundary;
                             };
+
+                            RealType g_x_eff = (RealType)this->gravity_x;
+                            RealType g_y_eff = (RealType)this->gravity_y;
+                            RealType g_z_eff = (RealType)(this->stratified_params.enabled ? this->stratified_params.gravity_z : this->gravity_z);
 
                             bool solid_x_L = !is_interior_tile && is_solid_cell(gx - 1, gy, gz);
                             bool solid_x_R = !is_interior_tile && is_solid_cell(gx + 1, gy, gz);
@@ -2307,12 +2998,8 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                             bool is_confined_z = solid_z_D && solid_z_U;
 
                             CellState3DT<RealType, IsMultiMaterial> d_x, d_y, d_z;
-                            if (is_confined_x) {
-                                d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = 0;
-                                d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
-                            } else if (solid_x_L || solid_x_R) {
-                                // Suppress ALL slopes near solid boundaries
-                                d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = 0;
+                            if (is_confined_x || solid_x_L || solid_x_R) {
+                                d_x.rho = 0; d_x.ux = 0; d_x.uy = 0; d_x.uz = 0; d_x.p = sC.rho * g_x_eff;
                                 d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
                             } else {
                                 d_x.rho = slope(sX_L.rho, sC.rho, sX_R.rho);
@@ -2324,17 +3011,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                                     d_x.alpha1 = slope(sX_L.alpha1, sC.alpha1, sX_R.alpha1);
                                     d_x.alpha2 = slope(sX_L.alpha2, sC.alpha2, sX_R.alpha2);
                                     d_x.arho1 = slope(sX_L.arho1, sC.arho1, sX_R.arho1);
+                                    d_x.arho2 = slope(sX_L.arho2, sC.arho2, sX_R.arho2);
                                 } else {
                                     d_x.alpha1 = 0; d_x.alpha2 = 0; d_x.arho1 = 0; d_x.arho2 = 0;
                                 }
                             }
 
-                            if (is_confined_y) {
-                                d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = 0;
-                                d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
-                            } else if (solid_y_B || solid_y_T) {
-                                // Suppress ALL slopes near solid boundaries
-                                d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = 0;
+                            if (is_confined_y || solid_y_B || solid_y_T) {
+                                d_y.rho = 0; d_y.ux = 0; d_y.uy = 0; d_y.uz = 0; d_y.p = sC.rho * g_y_eff;
                                 d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
                             } else {
                                 d_y.rho = slope(sY_B.rho, sC.rho, sY_T.rho);
@@ -2346,17 +3030,14 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                                     d_y.alpha1 = slope(sY_B.alpha1, sC.alpha1, sY_T.alpha1);
                                     d_y.alpha2 = slope(sY_B.alpha2, sC.alpha2, sY_T.alpha2);
                                     d_y.arho1 = slope(sY_B.arho1, sC.arho1, sY_T.arho1);
+                                    d_y.arho2 = slope(sY_B.arho2, sC.arho2, sY_T.arho2);
                                 } else {
                                     d_y.alpha1 = 0; d_y.alpha2 = 0; d_y.arho1 = 0; d_y.arho2 = 0;
                                 }
                             }
 
-                            if (is_confined_z) {
-                                d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = 0;
-                                d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
-                            } else if (solid_z_D || solid_z_U) {
-                                // Suppress ALL slopes near solid boundaries
-                                d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = 0;
+                            if (is_confined_z || solid_z_D || solid_z_U) {
+                                d_z.rho = 0; d_z.ux = 0; d_z.uy = 0; d_z.uz = 0; d_z.p = sC.rho * g_z_eff;
                                 d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
                             } else {
                                 d_z.rho = slope(sZ_D.rho, sC.rho, sZ_U.rho);
@@ -2364,54 +3045,93 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
                                 d_z.uy = slope(sZ_D.uy, sC.uy, sZ_U.uy);
                                 d_z.uz = slope(sZ_D.uz, sC.uz, sZ_U.uz);
                                 d_z.p = slope(sZ_D.p, sC.p, sZ_U.p);
+                                if (this->stratified_params.enabled) {
+                                    const double z_D = this->zmin + ((double)(gz - 1) + 0.5) * this->cellSize;
+                                    const double z_C = this->zmin + ((double)gz       + 0.5) * this->cellSize;
+                                    const double z_U = this->zmin + ((double)(gz + 1) + 0.5) * this->cellSize;
+                                    double aD = 0.0, aC = 0.0, aU = 0.0;
+                                    if constexpr (IsMultiMaterial) {
+                                        aD = (double)(sZ_D.alpha1 + sZ_D.alpha2);
+                                        aC = (double)(sC.alpha1   + sC.alpha2);
+                                        aU = (double)(sZ_U.alpha1 + sZ_U.alpha2);
+                                    }
+                                    const int zId_D = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_D, z_dom_lo, z_dom_hi, aD, (double)sZ_D.rho);
+                                    const int zId_C = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_C, z_dom_lo, z_dom_hi, aC, (double)sC.rho);
+                                    const int zId_U = DetailTait64::classifyStratifiedZoneExact(this->stratified_params, z_U, z_dom_lo, z_dom_hi, aU, (double)sZ_U.rho);
+                                    if (zId_C >= 0 && zId_C <= 2 && zId_D >= 0 && zId_D <= 2 && zId_U >= 0 && zId_U <= 2) {
+                                        double p0_D = 0.0, r0_D = 0.0, p0_C = 0.0, r0_C = 0.0, p0_U = 0.0, r0_U = 0.0;
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_D, zId_D, p0_D, r0_D);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C, zId_C, p0_C, r0_C);
+                                        DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_U, zId_U, p0_U, r0_U);
+                                        if (zId_C == zId_D && zId_C == zId_U) {
+                                            d_z.rho = slope((RealType)((double)sZ_D.rho - r0_D),
+                                                            (RealType)((double)sC.rho   - r0_C),
+                                                            (RealType)((double)sZ_U.rho - r0_U))
+                                                      + (RealType)((r0_U - r0_D) * 0.5 * (double)invDx);
+                                        } else {
+                                            double p0_Cm = 0.0, r0_Cm = 0.0, p0_Cp = 0.0, r0_Cp = 0.0;
+                                            DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C - 0.5 * this->cellSize, zId_C, p0_Cm, r0_Cm);
+                                            DetailTait64::evalStratifiedZoneRefExact(this->stratified_params, this->gravity_z, z_C + 0.5 * this->cellSize, zId_C, p0_Cp, r0_Cp);
+                                            d_z.rho = (RealType)((r0_Cp - r0_Cm) * (double)invDx);
+                                        }
+                                        d_z.p = slope((RealType)((double)sZ_D.p - p0_D),
+                                                      (RealType)((double)sC.p   - p0_C),
+                                                      (RealType)((double)sZ_U.p - p0_U))
+                                                + sC.rho * g_z_eff;
+                                    }
+                                }
                                 if constexpr (IsMultiMaterial) {
                                     d_z.alpha1 = slope(sZ_D.alpha1, sC.alpha1, sZ_U.alpha1);
                                     d_z.alpha2 = slope(sZ_D.alpha2, sC.alpha2, sZ_U.alpha2);
                                     d_z.arho1 = slope(sZ_D.arho1, sC.arho1, sZ_U.arho1);
+                                    d_z.arho2 = slope(sZ_D.arho2, sC.arho2, sZ_U.arho2);
                                 } else {
                                     d_z.alpha1 = 0; d_z.alpha2 = 0; d_z.arho1 = 0; d_z.arho2 = 0;
                                 }
                             }
                             
                             CellState3DT<RealType, IsMultiMaterial> dW_dt_mid;
-                            computeTimeDerivative<RealType, IsMultiMaterial>(sC, d_x, d_y, d_z, gamma_r, dW_dt_mid, (RealType)this->gravity_x, (RealType)this->gravity_y, (RealType)this->gravity_z);
+                            computeTimeDerivative<RealType, IsMultiMaterial>(sC, d_x, d_y, d_z, gamma_r, dW_dt_mid, g_x_eff, g_y_eff, g_z_eff);
                             
                             // states_pred contains the original state W^n because of the swap!
                             auto& s_orig = states_pred[t];
                             auto& dW_dt_orig = dW_dt_pool[t];
                             
-                            s_int_tile.rho[idx] = s_orig.rho[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.rho[idx] + (RealType)(2.0/3.0) * dW_dt_mid.rho);
-                            s_int_tile.ux[idx] = s_orig.ux[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.ux[idx] + (RealType)(2.0/3.0) * dW_dt_mid.ux);
-                            s_int_tile.uy[idx] = s_orig.uy[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.uy[idx] + (RealType)(2.0/3.0) * dW_dt_mid.uy);
-                            s_int_tile.uz[idx] = s_orig.uz[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.uz[idx] + (RealType)(2.0/3.0) * dW_dt_mid.uz);
-                            s_int_tile.p[idx] = s_orig.p[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.p[idx] + (RealType)(2.0/3.0) * dW_dt_mid.p);
+                            s_int_tile.rho[idx] = std::max((RealType)1.0e-7, s_orig.rho[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.rho[idx] + (RealType)(1.0/3.0) * dW_dt_mid.rho));
+                            s_int_tile.ux[idx] = s_orig.ux[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.ux[idx] + (RealType)(1.0/3.0) * dW_dt_mid.ux);
+                            s_int_tile.uy[idx] = s_orig.uy[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.uy[idx] + (RealType)(1.0/3.0) * dW_dt_mid.uy);
+                            s_int_tile.uz[idx] = s_orig.uz[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.uz[idx] + (RealType)(1.0/3.0) * dW_dt_mid.uz);
+                            s_int_tile.p[idx] = s_orig.p[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.p[idx] + (RealType)(1.0/3.0) * dW_dt_mid.p);
                             if constexpr (IsMultiMaterial) {
-                                s_int_tile.alpha1[idx] = s_orig.alpha1[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.alpha1[idx] + (RealType)(2.0/3.0) * dW_dt_mid.alpha1);
-                                s_int_tile.alpha2[idx] = s_orig.alpha2[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.alpha2[idx] + (RealType)(2.0/3.0) * dW_dt_mid.alpha2);
-                                s_int_tile.arho1[idx] = s_orig.arho1[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.arho1[idx] + (RealType)(2.0/3.0) * dW_dt_mid.arho1);
-                                s_int_tile.arho2[idx] = s_orig.arho2[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.arho2[idx] + (RealType)(2.0/3.0) * dW_dt_mid.arho2);
+                                s_int_tile.alpha1[idx] = std::clamp(s_orig.alpha1[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.alpha1[idx] + (RealType)(1.0/3.0) * dW_dt_mid.alpha1), (RealType)0.0, (RealType)1.0);
+                                s_int_tile.alpha2[idx] = std::clamp(s_orig.alpha2[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.alpha2[idx] + (RealType)(1.0/3.0) * dW_dt_mid.alpha2), (RealType)0.0, (RealType)1.0 - s_int_tile.alpha1[idx]);
+                                s_int_tile.arho1[idx] = std::clamp(s_orig.arho1[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.arho1[idx] + (RealType)(1.0/3.0) * dW_dt_mid.arho1), (RealType)0.0, s_int_tile.rho[idx]);
+                                s_int_tile.arho2[idx] = std::clamp(s_orig.arho2[idx] + (RealType)dt * ((RealType)(1.0/6.0) * dW_dt_orig.arho2[idx] + (RealType)(1.0/3.0) * dW_dt_mid.arho2), (RealType)0.0, s_int_tile.rho[idx] - s_int_tile.arho1[idx]);
                             }
                         }
                     }
                 }
             }
             
-            // Copy integrated states to states_pred so local states_int destruction does not leave dangling pointers
+            // Swap states_pool (currently W^{n+1/2}) and states_pred (currently W^n),
+            // then copy states_int (W_{int}) into states_pred so states_pool=W^n and states_pred=W_{int}.
+            std::swap(states_pool, states_pred);
             #pragma omp parallel for schedule(static)
-            for (int t = 0; t < total_tiles; ++t) {
-                const auto& si = states_int[t];
-                auto& sp = states_pred[t];
-                for (int c = 0; c < TILE_CELLS_3D; ++c) {
-                    sp.rho[c] = si.rho[c];
-                    sp.ux[c]  = si.ux[c];
-                    sp.uy[c]  = si.uy[c];
-                    sp.uz[c]  = si.uz[c];
-                    sp.p[c]   = si.p[c];
+            for (int a = 0; a < n_active; ++a) {
+                int tile_idx = active_tile_indices[a];
+                const auto& src = states_int[tile_idx];
+                auto& dst = states_pred[tile_idx];
+                for (int c = 0; c < TILE_SIZE_3D * TILE_SIZE_3D * TILE_SIZE_3D; ++c) {
+                    dst.rho[c] = src.rho[c];
+                    dst.ux[c]  = src.ux[c];
+                    dst.uy[c]  = src.uy[c];
+                    dst.uz[c]  = src.uz[c];
+                    dst.p[c]   = src.p[c];
                     if constexpr (IsMultiMaterial) {
-                        sp.alpha1[c] = si.alpha1[c];
-                        sp.alpha2[c] = si.alpha2[c];
-                        sp.arho1[c]  = si.arho1[c];
-                        sp.arho2[c]  = si.arho2[c];
+                        dst.alpha1[c] = src.alpha1[c];
+                        dst.alpha2[c] = src.alpha2[c];
+                        dst.arho1[c]  = src.arho1[c];
+                        dst.arho2[c]  = src.arho2[c];
                     }
                 }
             }
@@ -2432,19 +3152,23 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
         RealType gz = (RealType)this->gravity_z;
         RealType dt_r = (RealType)dt;
         int n_act = (int)active_tile_indices.size();
-        // For stratified (ocean/seabed) media, soil cells must NOT receive the generic
-        // gravity impulse. The soil EOS is a stiff Tait model initialised to geostatic
-        // equilibrium, so any net rhouz impulse injected into a nearly-incompressible
-        // soil cell is NOT balanced by a matching hydrostatic pressure gradient from the
-        // flux divergence — the two operators are applied separately (operator splitting).
-        // The resulting spurious velocity accumulation at the seabed/water interface is
-        // what drives both the instability and the blue-line colormap artifact.
-        //
+        const int G_grav = patch_ghost_margin;
         #pragma omp parallel for schedule(guided)
         for (int a = 0; a < n_act; ++a) {
             int t = active_tile_indices[a];
+            int tx_g = t % n_tiles_x;
+            int ty_g = (t / n_tiles_x) % n_tiles_y;
+            int tz_g = t / (n_tiles_x * n_tiles_y);
             auto& u = U_pool[t];
             for (int i = 0; i < TILE_CELLS_3D; ++i) {
+                if (G_grav > 0) {
+                    int gx_c = tx_g * 8 + (i & 7);
+                    int gy_c = ty_g * 8 + ((i >> 3) & 7);
+                    int gz_c = tz_g * 8 + (i >> 6);
+                    if (gx_c < G_grav || gx_c >= nx - G_grav ||
+                        gy_c < G_grav || gy_c >= ny - G_grav ||
+                        gz_c < G_grav || gz_c >= nz - G_grav) continue;
+                }
                 u.rhoux[i] += dt_r * u.rho[i] * gx;
                 u.rhouy[i] += dt_r * u.rho[i] * gy;
                 u.rhouz[i] += dt_r * u.rho[i] * gz;
@@ -2457,11 +3181,23 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::step(double dt) {
     applyBC();
 
     int n_active = (int)active_tile_indices.size();
+    const int G_pk = patch_ghost_margin;
     #pragma omp parallel for schedule(guided)
     for (int a = 0; a < n_active; ++a) {
         int t = active_tile_indices[a];
+        int tx_p = t % n_tiles_x;
+        int ty_p = (t / n_tiles_x) % n_tiles_y;
+        int tz_p = t / (n_tiles_x * n_tiles_y);
         auto& tile = states_pool[t];
         for (int i = 0; i < TILE_CELLS_3D; ++i) {
+            if (G_pk > 0) {
+                int gx_c = tx_p * 8 + (i & 7);
+                int gy_c = ty_p * 8 + ((i >> 3) & 7);
+                int gz_c = tz_p * 8 + (i >> 6);
+                if (gx_c < G_pk || gx_c >= nx - G_pk ||
+                    gy_c < G_pk || gy_c >= ny - G_pk ||
+                    gz_c < G_pk || gz_c >= nz - G_pk) continue;
+            }
             RealType op = tile.p[i] - (RealType)ambient_p;
             if (op < (RealType)0.0) op = (RealType)0.0;
             if (op > tile.peak_overpressure[i]) {
@@ -2487,12 +3223,23 @@ double CFDSolver3DImpl<RealType, IsMultiMaterial>::computeStepSize(double cfl) c
     int n_active = (int)active_tile_indices.size();
     if (n_active == 0) return 1e-6;
     RealType max_s = (RealType)1e-6;
+    const int G = patch_ghost_margin;
 
     #pragma omp parallel for reduction(max:max_s) schedule(guided)
     for (int a = 0; a < n_active; ++a) {
         int t = active_tile_indices[a];
+        int tx = t % n_tiles_x;
+        int ty = (t / n_tiles_x) % n_tiles_y;
+        int tz = t / (n_tiles_x * n_tiles_y);
         const auto& tile = states_pool[t];
         for (int i = 0; i < TILE_CELLS_3D; ++i) {
+            if (G > 0 || !covered_cells_mask.empty()) {
+                int gx = tx * 8 + (i & 7);
+                int gy = ty * 8 + ((i >> 3) & 7);
+                int gz = tz * 8 + (i >> 6);
+                if (gx < G || gx >= nx - G || gy < G || gy >= ny - G || gz < G || gz >= nz - G) continue;
+                if (!covered_cells_mask.empty() && covered_cells_mask[static_cast<size_t>(t) * TILE_CELLS_3D + i]) continue;
+            }
             if (!geom_pool.empty() && geom_pool[t].cells[i].is_boundary) continue;
             using std::abs;
             using std::sqrt;
@@ -3392,6 +4139,10 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setCellStateIdeal(int gx, int g
 template <typename RealType, bool IsMultiMaterial>
 void CFDSolver3DImpl<RealType, IsMultiMaterial>::commitStates() {
     updateActiveRegions();
+    if (this->stratified_params.enabled) {
+        syncConservativeFromPrimitiveAll();
+        return;
+    }
     
     #pragma omp parallel for
     for (int t = 0; t < (int)states_pool.size(); ++t) {
@@ -3644,6 +4395,7 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setGeometry(const std::string& 
         terminate_flag,
         progress_callback
     );
+    has_loaded_geometry = true;
 }
 
 template <typename RealType, bool IsMultiMaterial>
@@ -3662,6 +4414,7 @@ void CFDSolver3DImpl<RealType, IsMultiMaterial>::setGeometryTriangles(const std:
         terminate_flag,
         progress_callback
     );
+    has_loaded_geometry = true;
 }
 
 template <typename RealType, bool IsMultiMaterial>
@@ -3669,18 +4422,225 @@ std::pair<double, double> CFDSolver3DImpl<RealType, IsMultiMaterial>::getConserv
     double total_mass = 0.0;
     double total_energy = 0.0;
     double cell_vol = cellSize * cellSize * cellSize;
+    const int G = patch_ghost_margin;
 
     int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
     #pragma omp parallel for reduction(+:total_mass,total_energy)
     for (int t = 0; t < total_tiles; ++t) {
+        int tx = t % n_tiles_x;
+        int ty = (t / n_tiles_x) % n_tiles_y;
+        int tz = t / (n_tiles_x * n_tiles_y);
         const auto& tile = U_pool[t];
         for (int c = 0; c < TILE_CELLS_3D; ++c) {
+            if (G > 0 || !covered_cells_mask.empty()) {
+                int gx = tx * 8 + (c & 7);
+                int gy = ty * 8 + ((c >> 3) & 7);
+                int gz = tz * 8 + (c >> 6);
+                if (gx < G || gx >= nx - G || gy < G || gy >= ny - G || gz < G || gz >= nz - G) continue;
+                if (!covered_cells_mask.empty() && covered_cells_mask[static_cast<size_t>(t) * TILE_CELLS_3D + c]) continue;
+            }
             if (!geom_pool.empty() && geom_pool[t].cells[c].is_boundary) continue;
             total_mass += tile.rho[c] * cell_vol;
             total_energy += tile.E[c] * cell_vol;
         }
     }
     return {total_mass, total_energy};
+}
+
+template <typename RealType, bool IsMultiMaterial>
+CFDFluidLedger3D CFDSolver3DImpl<RealType, IsMultiMaterial>::getFluidLedger() const {
+    CFDFluidLedger3D ledger{};
+    ledger.valid = true;
+    const double cell_vol = cellSize * cellSize * cellSize;
+    const int G = patch_ghost_margin;
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+
+    double m_sum = 0.0, px_sum = 0.0, py_sum = 0.0, pz_sum = 0.0, e_sum = 0.0, jwl_sum = 0.0;
+    long long f_cells = 0;
+
+    #pragma omp parallel for reduction(+:m_sum,px_sum,py_sum,pz_sum,e_sum,jwl_sum,f_cells)
+    for (int t = 0; t < total_tiles; ++t) {
+        int tx = t % n_tiles_x;
+        int ty = (t / n_tiles_x) % n_tiles_y;
+        int tz = t / (n_tiles_x * n_tiles_y);
+        const auto& u = U_pool[t];
+        for (int c = 0; c < TILE_CELLS_3D; ++c) {
+            int gx = tx * 8 + (c & 7);
+            int gy = ty * 8 + ((c >> 3) & 7);
+            int gz = tz * 8 + (c >> 6);
+            if (gx < G || gx >= nx - G || gy < G || gy >= ny - G || gz < G || gz >= nz - G) continue;
+            if (!covered_cells_mask.empty() && covered_cells_mask[static_cast<size_t>(t) * TILE_CELLS_3D + c]) continue;
+            if (!geom_pool.empty() && geom_pool[t].cells[c].is_boundary) continue;
+
+            m_sum  += static_cast<double>(u.rho[c])   * cell_vol;
+            px_sum += static_cast<double>(u.rhoux[c]) * cell_vol;
+            py_sum += static_cast<double>(u.rhouy[c]) * cell_vol;
+            pz_sum += static_cast<double>(u.rhouz[c]) * cell_vol;
+            e_sum  += static_cast<double>(u.E[c])     * cell_vol;
+            if constexpr (IsMultiMaterial) {
+                jwl_sum += static_cast<double>(u.arho1[c]) * cell_vol;
+            }
+            ++f_cells;
+        }
+    }
+
+    ledger.mass = m_sum;
+    ledger.momentum[0] = px_sum;
+    ledger.momentum[1] = py_sum;
+    ledger.momentum[2] = pz_sum;
+    ledger.energy = e_sum;
+    ledger.jwl_mass = jwl_sum;
+    ledger.fluid_cells = f_cells;
+    ledger.fluid_volume = static_cast<double>(f_cells) * cell_vol;
+    return ledger;
+}
+
+template <typename RealType, bool IsMultiMaterial>
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::configureNestedPatchRole(
+    int ghost_margin,
+    const std::array<bool, 6>& touches_bc,
+    const std::vector<uint8_t>& perm_covered_tiles,
+    const std::vector<uint8_t>& covered_cells
+) {
+    if (ghost_margin < 0) {
+        updateActiveRegions();
+        return;
+    }
+    patch_ghost_margin = ghost_margin;
+    patch_touches_domain_bc = touches_bc;
+    permanently_covered_tiles = perm_covered_tiles;
+    covered_cells_mask = covered_cells;
+    rebuildActiveTileIndexFromFlags();
+}
+
+template <typename RealType, bool IsMultiMaterial>
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::setCoarseFluxCaptures(const std::vector<CoarseFaceCaptureEntry>& entries) {
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    coarse_capture_tile_offsets.assign(static_cast<size_t>(total_tiles + 1), 0);
+    coarse_capture_entries.clear();
+    if (entries.empty()) return;
+
+    std::vector<std::vector<CoarseFaceCaptureEntry>> buckets(static_cast<size_t>(total_tiles));
+    for (const auto& e : entries) {
+        if (e.gx < 0 || e.gx >= nx || e.gy < 0 || e.gy >= ny || e.gz < 0 || e.gz >= nz) continue;
+        int t_idx = (e.gx >> 3) + (e.gy >> 3) * n_tiles_x + (e.gz >> 3) * n_tiles_x * n_tiles_y;
+        buckets[static_cast<size_t>(t_idx)].push_back(e);
+    }
+
+    int running = 0;
+    for (int t = 0; t < total_tiles; ++t) {
+        coarse_capture_tile_offsets[static_cast<size_t>(t)] = running;
+        for (const auto& e : buckets[static_cast<size_t>(t)]) {
+            coarse_capture_entries.push_back(e);
+            ++running;
+        }
+    }
+    coarse_capture_tile_offsets[static_cast<size_t>(total_tiles)] = running;
+}
+
+template <typename RealType, bool IsMultiMaterial>
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::syncConservativeFromPrimitiveAll() {
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    const double z_dom_lo = patch_touches_domain_bc[4]
+        ? (zmin + (static_cast<double>(patch_ghost_margin) + 0.5) * cellSize) : -1.0e30;
+    const double z_dom_hi = patch_touches_domain_bc[5]
+        ? (zmin + (static_cast<double>(nz - patch_ghost_margin) - 0.5) * cellSize) : 1.0e30;
+    #pragma omp parallel for schedule(static)
+    for (int t = 0; t < total_tiles; ++t) {
+        const auto& s = states_pool[t];
+        auto& u = U_pool[t];
+        int tz = t / (n_tiles_x * n_tiles_y);
+        for (int i = 0; i < TILE_CELLS_3D; ++i) {
+            u.rho[i]   = s.rho[i];
+            u.rhoux[i] = s.rho[i] * s.ux[i];
+            u.rhouy[i] = s.rho[i] * s.uy[i];
+            u.rhouz[i] = s.rho[i] * s.uz[i];
+            RealType ke = (RealType)0.5 * s.rho[i] * (s.ux[i]*s.ux[i] + s.uy[i]*s.uy[i] + s.uz[i]*s.uz[i]);
+            RealType total_E;
+            if constexpr (IsMultiMaterial) {
+                int k_loc = i >> 6;
+                int gz_cell = tz * 8 + k_loc;
+                double z_c = zmin + (gz_cell + 0.5) * cellSize;
+                double z_cls = std::clamp(z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                double a_he = (double)s.alpha1[i] + (double)s.alpha2[i];
+                bool is_water = false;
+                bool is_soil = false;
+                if (a_he < 0.5) {
+                    if (this->stratified_params.enabled) {
+                        if (s.rho[i] > (RealType)1600.0 || (z_cls < this->stratified_params.seabed_surface_z && s.rho[i] > (RealType)500.0)) {
+                            is_soil = true;
+                        } else if (z_cls <= this->stratified_params.water_surface_z) {
+                            if (!(a_he > 0.02 && s.rho[i] < (RealType)100.0)) is_water = true;
+                        } else if (s.rho[i] >= (RealType)300.0) {
+                            is_water = true;
+                        }
+                    } else if (this->is_water_tait_val) {
+                        if (!(a_he > 0.02 && s.rho[i] < (RealType)100.0)) is_water = true;
+                    }
+                }
+                if (is_water) {
+                    if (a_he < 1.0e-8 && this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                        total_E = (RealType)((double)s.rho[i] * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho[i], this->tait_water_params.B, this->tait_water_params.gamma, this->tait_water_params.rho0)) + ke;
+                    } else {
+                        total_E = MultiMat::getMixtureEnergyTait<RealType>(s.p[i], s.rho[i], s.alpha1[i], s.alpha2[i], s.arho1[i], s.arho2[i], this->tait_water_params, currentMaterials.products, currentMaterials.unreacted) + ke;
+                    }
+                } else if (is_soil) {
+                    double gamma_soil = (this->stratified_params.soil_gamma > 0.0) ? this->stratified_params.soil_gamma : 4.0;
+                    double rho0_soil  = (this->stratified_params.soil_density > 0.0) ? this->stratified_params.soil_density : 2000.0;
+                    double c0_soil    = (this->stratified_params.soil_c0 > 0.0) ? this->stratified_params.soil_c0 : 2500.0;
+                    double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+                    total_E = (RealType)((double)s.rho[i] * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho[i], B_soil, gamma_soil, rho0_soil)) + ke;
+                } else {
+                    total_E = (RealType)MultiMat::getMixtureEnergy((double)s.p[i], (double)s.rho[i], (double)s.alpha1[i], (double)s.alpha2[i], (double)s.arho1[i], (double)s.arho2[i], gamma, currentMaterials.products, currentMaterials.unreacted) + ke;
+                }
+                u.alpha1[i] = s.alpha1[i]; u.alpha2[i] = s.alpha2[i];
+                u.arho1[i]  = s.arho1[i];  u.arho2[i]  = s.arho2[i];
+            } else if (this->stratified_params.enabled) {
+                int k_loc = i >> 6;
+                int gz_cell = tz * 8 + k_loc;
+                double z_c = zmin + (gz_cell + 0.5) * cellSize;
+                double z_cls = std::clamp(z_c, z_dom_lo, std::max(z_dom_lo, z_dom_hi));
+                if (s.rho[i] > (RealType)1600.0 || (z_cls < this->stratified_params.seabed_surface_z && s.rho[i] > (RealType)500.0)) {
+                    double gamma_soil = (this->stratified_params.soil_gamma > 0.0) ? this->stratified_params.soil_gamma : 4.0;
+                    double rho0_soil  = (this->stratified_params.soil_density > 0.0) ? this->stratified_params.soil_density : 2000.0;
+                    double c0_soil    = (this->stratified_params.soil_c0 > 0.0) ? this->stratified_params.soil_c0 : 2500.0;
+                    double B_soil     = (rho0_soil * c0_soil * c0_soil) / gamma_soil;
+                    total_E = (RealType)((double)s.rho[i] * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho[i], B_soil, gamma_soil, rho0_soil)) + ke;
+                } else if (z_cls <= this->stratified_params.water_surface_z || s.rho[i] >= (RealType)300.0) {
+                    if (this->tait_water_params.variant == Blast::TaitVariant::Isentropic) {
+                        total_E = (RealType)((double)s.rho[i] * Blast::TaitEOSWater::compute_energy_isentropic((double)s.rho[i], this->tait_water_params.B, this->tait_water_params.gamma, this->tait_water_params.rho0)) + ke;
+                    } else {
+                        CellState3D<IsMultiMaterial> s_tmp{};
+                        s_tmp.rho = s.rho[i];
+                        total_E = (RealType)getEnergy3D<IsMultiMaterial>((double)s.p[i], (double)s.rho[i], s_tmp, gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params) + ke;
+                    }
+                } else {
+                    total_E = s.p[i] / ((RealType)gamma - (RealType)1.0) + ke;
+                }
+            } else if (this->is_water_tait_val) {
+                CellState3D<IsMultiMaterial> s_tmp{};
+                s_tmp.rho = s.rho[i];
+                total_E = (RealType)getEnergy3D<IsMultiMaterial>((double)s.p[i], (double)s.rho[i], s_tmp, gamma, currentMaterials.products, currentMaterials.unreacted, true, &this->tait_water_params) + ke;
+            } else {
+                total_E = s.p[i] / ((RealType)gamma - (RealType)1.0) + ke;
+            }
+            u.E[i] = total_E;
+        }
+    }
+}
+
+template <typename RealType, bool IsMultiMaterial>
+void CFDSolver3DImpl<RealType, IsMultiMaterial>::syncPrimitiveFromConservativeAll() {
+    // Temporarily activate all uncovered tiles, recover primitives via EOS, then restore active flags
+    std::vector<int> saved_indices = active_tile_indices;
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    active_tile_indices.clear();
+    for (int t = 0; t < total_tiles; ++t) {
+        if (!permanently_covered_tiles.empty() && permanently_covered_tiles[t]) continue;
+        active_tile_indices.push_back(t);
+    }
+    updatePrimitiveFromConservative();
+    active_tile_indices.swap(saved_indices);
 }
 
 template class CFDSolver3DImpl<float, false>;

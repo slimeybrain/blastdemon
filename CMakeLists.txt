@@ -54,6 +54,23 @@ if(CCACHE_PROGRAM)
 endif()
 
 
+# Workstation-safe build controls (prevents RAM/swap exhaustion during heavy CUDA template builds)
+option(BLAST_SAFE_BUILD "Cap nvcc internal threads and Ninja CUDA/link job pools for workstation responsiveness" OFF)
+set(BLAST_CUDA_POOL_SIZE "2" CACHE STRING "Max concurrent heavy nvcc compilations in Ninja")
+set(BLAST_LINK_POOL_SIZE "2" CACHE STRING "Max concurrent heavy executable link jobs in Ninja")
+set(BLAST_NVCC_THREADS "4" CACHE STRING "Internal nvcc --threads / --split-compile count")
+
+if(BLAST_SAFE_BUILD OR (DEFINED ENV{BLAST_SAFE_BUILD} AND "$ENV{BLAST_SAFE_BUILD}" STREQUAL "ON"))
+    set(_EFF_CUDA_POOL 1)
+    set(_EFF_LINK_POOL 1)
+    set(_EFF_NVCC_THREADS 2)
+    message(STATUS "BLAST_SAFE_BUILD enabled: cuda_compile=${_EFF_CUDA_POOL}, cxx_link=${_EFF_LINK_POOL}, nvcc_threads=${_EFF_NVCC_THREADS}")
+else()
+    set(_EFF_CUDA_POOL "${BLAST_CUDA_POOL_SIZE}")
+    set(_EFF_LINK_POOL "${BLAST_LINK_POOL_SIZE}")
+    set(_EFF_NVCC_THREADS "${BLAST_NVCC_THREADS}")
+endif()
+
 # Apply strict compiler warnings and high optimizations
 if(MSVC)
     add_compile_options(/W4 /O2)
@@ -66,14 +83,18 @@ else()
         $<$<BOOL:${CCACHE_PROGRAM}>:$<$<COMPILE_LANGUAGE:CXX>:-fpch-preprocess>>
         $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CONFIG:>>:-O3>
         $<$<COMPILE_LANGUAGE:CUDA>:-march=native>
-        $<$<COMPILE_LANGUAGE:CUDA>:--threads=0>
-        $<$<COMPILE_LANGUAGE:CUDA>:--split-compile=0>
+        $<$<COMPILE_LANGUAGE:CUDA>:--threads=${_EFF_NVCC_THREADS}>
+        $<$<COMPILE_LANGUAGE:CUDA>:--split-compile=${_EFF_NVCC_THREADS}>
         $<$<COMPILE_LANGUAGE:CUDA>:--diag-suppress=177,550,2190,20012>
     )
 endif()
 
-# Cap concurrent heavy nvcc compilations when using Ninja to prevent OOM while keeping C++ fully parallel
-set_property(GLOBAL PROPERTY JOB_POOLS cuda_compile=4)
+# Cap concurrent heavy nvcc compilations and static CUDA link jobs when using Ninja to prevent OOM
+set_property(GLOBAL PROPERTY JOB_POOLS
+    cuda_compile=${_EFF_CUDA_POOL}
+    cxx_link=${_EFF_LINK_POOL}
+)
+set(CMAKE_JOB_POOL_LINK cxx_link)
 
 # OpenMP for CPU solver parallelism
 find_package(OpenMP)
@@ -135,6 +156,11 @@ add_library(BlastSolverCore STATIC
     # 3D Solver
     backend/BlastSolver/ImmersedBoundary.cpp
     backend/BlastSolver/cfd_solver_3d.cpp
+    backend/BlastSolver/nested_cfd_solver_3d.cpp
+    backend/BlastSolver/nested_cfd_patch_kernels_3d.cu
+    backend/BlastSolver/nested_cfd_patch_step_3d.cu
+    backend/BlastSolver/nested_cfd_kernels_3d.cu
+    backend/BlastSolver/nested_cfd_solver_3d_cuda.cu
     backend/BlastSolver/cfd_solver_3d_cuda_f32_single.cu
     backend/BlastSolver/cfd_solver_3d_cuda_f32_multi.cu
     backend/BlastSolver/cfd_solver_3d_cuda_f64_single.cu
@@ -251,6 +277,8 @@ add_executable(blast_verify
     backend/BlastSolver/verification/vv_lee_tarver.cpp
     backend/BlastSolver/verification/vv_mat_audit.cpp
     backend/BlastSolver/verification/vv_fem_coupling_fixes.cpp
+    backend/BlastSolver/verification/vv_nested_submesh.cpp
+    backend/BlastSolver/verification/vv_mpm_gimp.cpp
 )
 target_include_directories(blast_verify PRIVATE
     backend/BlastSolver
@@ -342,6 +370,9 @@ if(BUILD_TESTS)
     add_test_executable_if_exists(test_phase_tracking_adaptive backend/BlastSolver/test_phase_tracking_adaptive.cu)
     add_test_executable_if_exists(test_detonator_delay_diag backend/BlastSolver/test_detonator_delay_diag.cpp)
 endif()
+
+# BlastPost - Standalone CUDA/OpenMP VTU Post-Processing & MPM Surface Reconstruction CLI
+add_subdirectory(backend/BlastPost)
 
 # Living Theory Manual sync & audit targets
 find_package(Python3 COMPONENTS Interpreter QUIET)

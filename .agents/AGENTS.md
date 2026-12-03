@@ -51,9 +51,9 @@
 ## 8. Automatic Broker Management Directive (ABSOLUTE RULE)
 - **Do NOT automatically start or restart the Broker:** Under no circumstances should the agent launch, start, or restart the `./Broker` daemon automatically in the background. The Broker process is managed manually by the user in their own terminal.
 
-## 9. 3D AMR and Subgrid Removal Directive (ABSOLUTE RULE)
-- **3D AMR and 3D Subgrids/Submeshes have been completely removed:** All dynamic 3D AMR, static 3D nested subgrids, submeshes, restriction, prolongated ghost fills, and multi-mesh 3D hierarchy code have been completely purged from the backend C++ solver and frontend UI.
-- **3D Uniform Grid Only:** All 3D simulation models execute strictly on standard single-block uniform grids. Do NOT attempt to reintroduce 3D AMR or 3D subgrid concepts.
+## 9. Static Nested 3D Finite Volume Submesh Directive (ABSOLUTE RULE)
+- **Dynamic 3D AMR Remains Prohibited:** Dynamic runtime 3D adaptive mesh regridding/clustering remains disabled; do NOT introduce runtime topological block creation/destruction inside `step()`.
+- **Static Cell-Aligned Nested 3D Submeshes Permitted (Pure 3D CFD):** Static hierarchical 3D finite volume submeshes (`SubMesh3D`, arbitrary `N` levels, abutting `gap == 0` or disjoint `gap >= 2` sibling regions, integer refinement ratios `R ∈ {2, 4}`) are authorized ONLY when strictly reusing the production `8×8×8` SoA tiled `CFDSolver3DImpl` / `CFDSolver3DCuda` patch engines, 64-bit integer index snapping, 10-component FP64 Berger-Colella flux refluxing, `O(dt^2)` space-time halo prolongation, per-patch `GeometryTile3D` ownership, and fluid-weighted conservative restriction.
 - **1D/2D Unchanged:** 1D and 2D solvers retain their existing AMR/subgrid features as-is.
 
 ## 10. Architectural Consistency (ABSOLUTE RULE)
@@ -152,4 +152,7 @@
 
 ## 23. Mandatory Living Theory Manual Synchronization
 - **Zero Theory Drift:** Whenever a solver scheme, element formulation, constitutive model, EOS, FSI/DAA coupler, or UI node parameter is added or modified, the canonical [THEORY_MANUAL.md](file:///home/chris/antigrav/blastdemon/THEORY_MANUAL.md) MUST be updated and verified by running `python3 scripts/update_theory_manual.py --update --check` (zero dangling citations, zero raw LaTeX, all node types and SVG figures synchronized).
+
+## 24. Mandatory Living BlastPost User Guide Synchronization
+- **Zero CLI / Documentation Drift:** Whenever a subcommand, CLI option, quality preset, default parameter, clipping/filtering behavior, or output format in `backend/BlastPost/` is added, renamed, or modified, the canonical [BLASTPOST_USER_GUIDE.md](file:///home/chris/antigrav/blastdemon/BLASTPOST_USER_GUIDE.md) MUST be updated and verified by running `python3 scripts/check_blastpost_guide.py` (all subcommands, CLI flags, and quality presets documented; zero raw LaTeX).
 

@@ -1,0 +1,3070 @@
+{
+  "schema_version": 1,
+  "snap_tol": 1e-09,
+  "cases": [
+    {
+      "name": "single_l1_r2_centered",
+      "description": "Single centered Level 1 submesh with R=2 aligned to coarse faces.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.4,
+          "xmax": 1.2,
+          "ymin": 0.4,
+          "ymax": 1.2,
+          "zmin": 0.4,
+          "zmax": 1.2,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 16,
+              "j0": 0,
+              "j1": 16,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 16,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 1.6,
+            "ymin_int": 0.0,
+            "ymax_int": 1.6,
+            "zmin_int": 0.0,
+            "zmax_int": 1.6,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_A",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 8,
+              "i1": 24,
+              "j0": 8,
+              "j1": 24,
+              "k0": 8,
+              "k1": 24
+            },
+            "nx_int": 16,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.4,
+            "xmax_int": 1.2000000000000002,
+            "ymin_int": 0.4,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.4,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "single_l1_r4_boundary_flush",
+      "description": "Single Level 1 submesh with R=4 flush against Xmin, Ymin, and Zmin domain boundaries.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.05,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 4,
+          "xmin": 0.0,
+          "xmax": 0.4,
+          "ymin": 0.0,
+          "ymax": 0.35,
+          "zmin": 0.0,
+          "zmax": 0.5,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 16,
+              "j0": 0,
+              "j1": 16,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 16,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.0,
+            "xmax_int": 0.8,
+            "ymin_int": 0.0,
+            "ymax_int": 0.8,
+            "zmin_int": 0.0,
+            "zmax_int": 0.8,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_A",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 4,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 0,
+              "i1": 32,
+              "j0": 0,
+              "j1": 28,
+              "k0": 0,
+              "k1": 40
+            },
+            "nx_int": 32,
+            "ny_int": 28,
+            "nz_int": 40,
+            "dx": 0.0125,
+            "xmin_int": 0.0,
+            "xmax_int": 0.4,
+            "ymin_int": 0.0,
+            "ymax_int": 0.35000000000000003,
+            "zmin_int": 0.0,
+            "zmax_int": 0.5,
+            "touches_domain_bc": [
+              true,
+              false,
+              true,
+              false,
+              true,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "single_l1_outward_snap",
+      "description": "Mid-cell requested bounds expand outward to enclosing coarse cell boundaries.",
+      "root": {
+        "nx": 20,
+        "ny": 20,
+        "nz": 20,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_snap",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.34,
+          "xmax": 0.86,
+          "ymin": 0.51,
+          "ymax": 1.09,
+          "zmin": 0.25,
+          "zmax": 0.92,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 20,
+              "j0": 0,
+              "j1": 20,
+              "k0": 0,
+              "k1": 20
+            },
+            "nx_int": 20,
+            "ny_int": 20,
+            "nz_int": 20,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.0,
+            "ymin_int": 0.0,
+            "ymax_int": 2.0,
+            "zmin_int": 0.0,
+            "zmax_int": 2.0,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_snap",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 6,
+              "i1": 18,
+              "j0": 10,
+              "j1": 22,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 12,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.30000000000000004,
+            "xmax_int": 0.9,
+            "ymin_int": 0.5,
+            "ymax_int": 1.1,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ieee754_decimal_boundary",
+      "description": "Exact IEEE-754 binary64 decimal boundary values (0.3/0.1, 0.6/0.1, 0.7/0.1) must not expand outward.",
+      "root": {
+        "nx": 12,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_dec",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.3,
+          "xmax": 0.7,
+          "ymin": 0.1,
+          "ymax": 0.6,
+          "zmin": 0.2,
+          "zmax": 0.8,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 12,
+              "j0": 0,
+              "j1": 12,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 12,
+            "ny_int": 12,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 1.2000000000000002,
+            "ymin_int": 0.0,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_dec",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 6,
+              "i1": 14,
+              "j0": 2,
+              "j1": 12,
+              "k0": 4,
+              "k1": 16
+            },
+            "nx_int": 8,
+            "ny_int": 10,
+            "nz_int": 12,
+            "dx": 0.05,
+            "xmin_int": 0.30000000000000004,
+            "xmax_int": 0.7000000000000001,
+            "ymin_int": 0.1,
+            "ymax_int": 0.6000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 0.8,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative_origin_spanning_zero",
+      "description": "Negative root origin (xmin=-1.2, ymin=-0.8, zmin=-0.4) with submesh spanning zero.",
+      "root": {
+        "nx": 48,
+        "ny": 32,
+        "nz": 16,
+        "dx": 0.05,
+        "xmin": -1.2,
+        "ymin": -0.8,
+        "zmin": -0.4
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_neg",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": -0.35,
+          "xmax": 0.25,
+          "ymin": -0.25,
+          "ymax": 0.25,
+          "zmin": -0.15,
+          "zmax": 0.15,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 48,
+              "j0": 0,
+              "j1": 32,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 48,
+            "ny_int": 32,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": -1.2,
+            "xmax_int": 1.2000000000000004,
+            "ymin_int": -0.8,
+            "ymax_int": 0.8,
+            "zmin_int": -0.4,
+            "zmax_int": 0.4,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_neg",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 34,
+              "i1": 58,
+              "j0": 22,
+              "j1": 42,
+              "k0": 10,
+              "k1": 22
+            },
+            "nx_int": 24,
+            "ny_int": 20,
+            "nz_int": 12,
+            "dx": 0.025,
+            "xmin_int": -0.34999999999999987,
+            "xmax_int": 0.2500000000000002,
+            "ymin_int": -0.25,
+            "ymax_int": 0.25,
+            "zmin_int": -0.15000000000000002,
+            "zmax_int": 0.15000000000000002,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative_origin_ieee754_decimal",
+      "description": "Negative origin (-0.3, -0.6, -0.3) with dx=0.1 and decimal boundary intervals.",
+      "root": {
+        "nx": 12,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": -0.3,
+        "ymin": -0.6,
+        "zmin": -0.3
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_neg_dec",
+          "parent_id": "root",
+          "refinement_ratio": 4,
+          "xmin": 0.0,
+          "xmax": 0.5,
+          "ymin": -0.3,
+          "ymax": 0.3,
+          "zmin": -0.1,
+          "zmax": 0.4,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 12,
+              "j0": 0,
+              "j1": 12,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 12,
+            "ny_int": 12,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": -0.3,
+            "xmax_int": 0.9000000000000001,
+            "ymin_int": -0.6,
+            "ymax_int": 0.6000000000000002,
+            "zmin_int": -0.3,
+            "zmax_int": 0.9000000000000001,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_neg_dec",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 4,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 12,
+              "i1": 32,
+              "j0": 12,
+              "j1": 36,
+              "k0": 8,
+              "k1": 28
+            },
+            "nx_int": 20,
+            "ny_int": 24,
+            "nz_int": 20,
+            "dx": 0.025,
+            "xmin_int": 5.551115123125783e-17,
+            "xmax_int": 0.5,
+            "ymin_int": -0.29999999999999993,
+            "ymax_int": 0.30000000000000004,
+            "zmin_int": -0.09999999999999998,
+            "zmax_int": 0.4000000000000001,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "deep_l5_chain",
+      "description": "5-level nested hierarchy chain L0 -> L1 -> L2 -> L3 -> L4 -> L5 with R=2 at each level.",
+      "root": {
+        "nx": 64,
+        "ny": 64,
+        "nz": 64,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.0,
+          "xmax": 5.4,
+          "ymin": 1.0,
+          "ymax": 5.4,
+          "zmin": 1.0,
+          "zmax": 5.4,
+          "visible": true
+        },
+        {
+          "id": "L2",
+          "parent_id": "L1",
+          "refinement_ratio": 2,
+          "xmin": 1.5,
+          "xmax": 4.9,
+          "ymin": 1.5,
+          "ymax": 4.9,
+          "zmin": 1.5,
+          "zmax": 4.9,
+          "visible": true
+        },
+        {
+          "id": "L3",
+          "parent_id": "L2",
+          "refinement_ratio": 2,
+          "xmin": 2.0,
+          "xmax": 4.4,
+          "ymin": 2.0,
+          "ymax": 4.4,
+          "zmin": 2.0,
+          "zmax": 4.4,
+          "visible": true
+        },
+        {
+          "id": "L4",
+          "parent_id": "L3",
+          "refinement_ratio": 2,
+          "xmin": 2.5,
+          "xmax": 3.9,
+          "ymin": 2.5,
+          "ymax": 3.9,
+          "zmin": 2.5,
+          "zmax": 3.9,
+          "visible": true
+        },
+        {
+          "id": "L5",
+          "parent_id": "L4",
+          "refinement_ratio": 2,
+          "xmin": 2.9,
+          "xmax": 3.5,
+          "ymin": 2.9,
+          "ymax": 3.5,
+          "zmin": 2.9,
+          "zmax": 3.5,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 5,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 64,
+              "j0": 0,
+              "j1": 64,
+              "k0": 0,
+              "k1": 64
+            },
+            "nx_int": 64,
+            "ny_int": 64,
+            "nz_int": 64,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 6.4,
+            "ymin_int": 0.0,
+            "ymax_int": 6.4,
+            "zmin_int": 0.0,
+            "zmax_int": 6.4,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 20,
+              "i1": 108,
+              "j0": 20,
+              "j1": 108,
+              "k0": 20,
+              "k1": 108
+            },
+            "nx_int": 88,
+            "ny_int": 88,
+            "nz_int": 88,
+            "dx": 0.05,
+            "xmin_int": 1.0,
+            "xmax_int": 5.4,
+            "ymin_int": 1.0,
+            "ymax_int": 5.4,
+            "zmin_int": 1.0,
+            "zmax_int": 5.4,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L2",
+            "parent_id": "L1",
+            "patch_index": 2,
+            "parent_patch_index": 1,
+            "level": 2,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 60,
+              "i1": 196,
+              "j0": 60,
+              "j1": 196,
+              "k0": 60,
+              "k1": 196
+            },
+            "nx_int": 136,
+            "ny_int": 136,
+            "nz_int": 136,
+            "dx": 0.025,
+            "xmin_int": 1.5,
+            "xmax_int": 4.9,
+            "ymin_int": 1.5,
+            "ymax_int": 4.9,
+            "zmin_int": 1.5,
+            "zmax_int": 4.9,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L3",
+            "parent_id": "L2",
+            "patch_index": 3,
+            "parent_patch_index": 2,
+            "level": 3,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 8,
+            "global_box": {
+              "i0": 160,
+              "i1": 352,
+              "j0": 160,
+              "j1": 352,
+              "k0": 160,
+              "k1": 352
+            },
+            "nx_int": 192,
+            "ny_int": 192,
+            "nz_int": 192,
+            "dx": 0.0125,
+            "xmin_int": 2.0,
+            "xmax_int": 4.4,
+            "ymin_int": 2.0,
+            "ymax_int": 4.4,
+            "zmin_int": 2.0,
+            "zmax_int": 4.4,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L4",
+            "parent_id": "L3",
+            "patch_index": 4,
+            "parent_patch_index": 3,
+            "level": 4,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 16,
+            "global_box": {
+              "i0": 400,
+              "i1": 624,
+              "j0": 400,
+              "j1": 624,
+              "k0": 400,
+              "k1": 624
+            },
+            "nx_int": 224,
+            "ny_int": 224,
+            "nz_int": 224,
+            "dx": 0.00625,
+            "xmin_int": 2.5,
+            "xmax_int": 3.9000000000000004,
+            "ymin_int": 2.5,
+            "ymax_int": 3.9000000000000004,
+            "zmin_int": 2.5,
+            "zmax_int": 3.9000000000000004,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L5",
+            "parent_id": "L4",
+            "patch_index": 5,
+            "parent_patch_index": 4,
+            "level": 5,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 32,
+            "global_box": {
+              "i0": 928,
+              "i1": 1120,
+              "j0": 928,
+              "j1": 1120,
+              "k0": 928,
+              "k1": 1120
+            },
+            "nx_int": 192,
+            "ny_int": 192,
+            "nz_int": 192,
+            "dx": 0.003125,
+            "xmin_int": 2.9000000000000004,
+            "xmax_int": 3.5,
+            "ymin_int": 2.9000000000000004,
+            "ymax_int": 3.5,
+            "zmin_int": 2.9000000000000004,
+            "zmax_int": 3.5,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "deep_l5_mixed_ratios_out_of_order",
+      "description": "5-level hierarchy with mixed R={2,4} (cumulative R=64) and out-of-order input spec declaration.",
+      "root": {
+        "nx": 64,
+        "ny": 64,
+        "nz": 64,
+        "dx": 0.1,
+        "xmin": -3.2,
+        "ymin": -3.2,
+        "zmin": -3.2
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L5",
+          "parent_id": "L4",
+          "refinement_ratio": 2,
+          "xmin": -0.1,
+          "xmax": 0.1,
+          "ymin": -0.1,
+          "ymax": 0.1,
+          "zmin": -0.1,
+          "zmax": 0.1,
+          "visible": true
+        },
+        {
+          "id": "L3",
+          "parent_id": "L2",
+          "refinement_ratio": 2,
+          "xmin": -0.4,
+          "xmax": 0.4,
+          "ymin": -0.4,
+          "ymax": 0.4,
+          "zmin": -0.4,
+          "zmax": 0.4,
+          "visible": true
+        },
+        {
+          "id": "L1",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": -2.0,
+          "xmax": 2.0,
+          "ymin": -2.0,
+          "ymax": 2.0,
+          "zmin": -2.0,
+          "zmax": 2.0,
+          "visible": true
+        },
+        {
+          "id": "L4",
+          "parent_id": "L3",
+          "refinement_ratio": 2,
+          "xmin": -0.2,
+          "xmax": 0.2,
+          "ymin": -0.2,
+          "ymax": 0.2,
+          "zmin": -0.2,
+          "zmax": 0.2,
+          "visible": true
+        },
+        {
+          "id": "L2",
+          "parent_id": "L1",
+          "refinement_ratio": 4,
+          "xmin": -1.0,
+          "xmax": 1.0,
+          "ymin": -1.0,
+          "ymax": 1.0,
+          "zmin": -1.0,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 5,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 64,
+              "j0": 0,
+              "j1": 64,
+              "k0": 0,
+              "k1": 64
+            },
+            "nx_int": 64,
+            "ny_int": 64,
+            "nz_int": 64,
+            "dx": 0.1,
+            "xmin_int": -3.2,
+            "xmax_int": 3.2,
+            "ymin_int": -3.2,
+            "ymax_int": 3.2,
+            "zmin_int": -3.2,
+            "zmax_int": 3.2,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 24,
+              "i1": 104,
+              "j0": 24,
+              "j1": 104,
+              "k0": 24,
+              "k1": 104
+            },
+            "nx_int": 80,
+            "ny_int": 80,
+            "nz_int": 80,
+            "dx": 0.05,
+            "xmin_int": -2.0,
+            "xmax_int": 2.0,
+            "ymin_int": -2.0,
+            "ymax_int": 2.0,
+            "zmin_int": -2.0,
+            "zmax_int": 2.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L2",
+            "parent_id": "L1",
+            "patch_index": 2,
+            "parent_patch_index": 1,
+            "level": 2,
+            "refinement_ratio": 4,
+            "cumulative_ratio": 8,
+            "global_box": {
+              "i0": 176,
+              "i1": 336,
+              "j0": 176,
+              "j1": 336,
+              "k0": 176,
+              "k1": 336
+            },
+            "nx_int": 160,
+            "ny_int": 160,
+            "nz_int": 160,
+            "dx": 0.0125,
+            "xmin_int": -1.0,
+            "xmax_int": 1.0,
+            "ymin_int": -1.0,
+            "ymax_int": 1.0,
+            "zmin_int": -1.0,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L3",
+            "parent_id": "L2",
+            "patch_index": 3,
+            "parent_patch_index": 2,
+            "level": 3,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 16,
+            "global_box": {
+              "i0": 448,
+              "i1": 576,
+              "j0": 448,
+              "j1": 576,
+              "k0": 448,
+              "k1": 576
+            },
+            "nx_int": 128,
+            "ny_int": 128,
+            "nz_int": 128,
+            "dx": 0.00625,
+            "xmin_int": -0.3999999999999999,
+            "xmax_int": 0.3999999999999999,
+            "ymin_int": -0.3999999999999999,
+            "ymax_int": 0.3999999999999999,
+            "zmin_int": -0.3999999999999999,
+            "zmax_int": 0.3999999999999999,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L4",
+            "parent_id": "L3",
+            "patch_index": 4,
+            "parent_patch_index": 3,
+            "level": 4,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 32,
+            "global_box": {
+              "i0": 960,
+              "i1": 1088,
+              "j0": 960,
+              "j1": 1088,
+              "k0": 960,
+              "k1": 1088
+            },
+            "nx_int": 128,
+            "ny_int": 128,
+            "nz_int": 128,
+            "dx": 0.003125,
+            "xmin_int": -0.20000000000000018,
+            "xmax_int": 0.20000000000000018,
+            "ymin_int": -0.20000000000000018,
+            "ymax_int": 0.20000000000000018,
+            "zmin_int": -0.20000000000000018,
+            "zmax_int": 0.20000000000000018,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L5",
+            "parent_id": "L4",
+            "patch_index": 5,
+            "parent_patch_index": 4,
+            "level": 5,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 64,
+            "global_box": {
+              "i0": 1984,
+              "i1": 2112,
+              "j0": 1984,
+              "j1": 2112,
+              "k0": 1984,
+              "k1": 2112
+            },
+            "nx_int": 128,
+            "ny_int": 128,
+            "nz_int": 128,
+            "dx": 0.0015625,
+            "xmin_int": -0.10000000000000009,
+            "xmax_int": 0.10000000000000009,
+            "ymin_int": -0.10000000000000009,
+            "ymax_int": 0.10000000000000009,
+            "zmin_int": -0.10000000000000009,
+            "zmax_int": 0.10000000000000009,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "l_shaped_abutting_siblings",
+      "description": "L-shaped pair of abutting L1 siblings sharing a face at x=0.6 (gap == 0).",
+      "root": {
+        "nx": 20,
+        "ny": 20,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_arm_x",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.6,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_arm_y",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.6,
+          "xmax": 1.4,
+          "ymin": 0.2,
+          "ymax": 0.7,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 20,
+              "j0": 0,
+              "j1": 20,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 20,
+            "ny_int": 20,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.0,
+            "ymin_int": 0.0,
+            "ymax_int": 2.0,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_arm_x",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 12,
+              "j0": 4,
+              "j1": 28,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 8,
+            "ny_int": 24,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 0.6000000000000001,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_arm_y",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 12,
+              "i1": 28,
+              "j0": 4,
+              "j1": 14,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 16,
+            "ny_int": 10,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.6000000000000001,
+            "xmax_int": 1.4000000000000001,
+            "ymin_int": 0.2,
+            "ymax_int": 0.7000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "t_shaped_abutting_siblings",
+      "description": "T-shaped triplet of abutting L1 siblings with zero gap at internal junctions.",
+      "root": {
+        "nx": 24,
+        "ny": 24,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_left",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.8,
+          "ymin": 1.2,
+          "ymax": 1.7,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_mid",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.8,
+          "xmax": 1.4,
+          "ymin": 1.2,
+          "ymax": 1.7,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_right",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.4,
+          "xmax": 2.0,
+          "ymin": 1.2,
+          "ymax": 1.7,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_stem",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.8,
+          "xmax": 1.4,
+          "ymin": 0.4,
+          "ymax": 1.2,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 24,
+              "j0": 0,
+              "j1": 24,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 24,
+            "ny_int": 24,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.4000000000000004,
+            "ymin_int": 0.0,
+            "ymax_int": 2.4000000000000004,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_left",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 16,
+              "j0": 24,
+              "j1": 34,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 10,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 0.8,
+            "ymin_int": 1.2000000000000002,
+            "ymax_int": 1.7000000000000002,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_mid",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 16,
+              "i1": 28,
+              "j0": 24,
+              "j1": 34,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 10,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.8,
+            "xmax_int": 1.4000000000000001,
+            "ymin_int": 1.2000000000000002,
+            "ymax_int": 1.7000000000000002,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_right",
+            "parent_id": "root",
+            "patch_index": 3,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 28,
+              "i1": 40,
+              "j0": 24,
+              "j1": 34,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 10,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 1.4000000000000001,
+            "xmax_int": 2.0,
+            "ymin_int": 1.2000000000000002,
+            "ymax_int": 1.7000000000000002,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_stem",
+            "parent_id": "root",
+            "patch_index": 4,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 16,
+              "i1": 28,
+              "j0": 8,
+              "j1": 24,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.8,
+            "xmax_int": 1.4000000000000001,
+            "ymin_int": 0.4,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "u_shaped_abutting_siblings",
+      "description": "U-shaped corridor of 3 abutting L1 siblings enclosing a 4-cell interior pocket.",
+      "root": {
+        "nx": 24,
+        "ny": 24,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_base",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.4,
+          "xmax": 1.6,
+          "ymin": 0.4,
+          "ymax": 0.8,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_left_wall",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.4,
+          "xmax": 0.8,
+          "ymin": 0.8,
+          "ymax": 1.6,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_right_wall",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.2,
+          "xmax": 1.6,
+          "ymin": 0.8,
+          "ymax": 1.6,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 24,
+              "j0": 0,
+              "j1": 24,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 24,
+            "ny_int": 24,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.4000000000000004,
+            "ymin_int": 0.0,
+            "ymax_int": 2.4000000000000004,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_base",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 8,
+              "i1": 32,
+              "j0": 8,
+              "j1": 16,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 24,
+            "ny_int": 8,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.4,
+            "xmax_int": 1.6,
+            "ymin_int": 0.4,
+            "ymax_int": 0.8,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_left_wall",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 8,
+              "i1": 16,
+              "j0": 16,
+              "j1": 32,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 8,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.4,
+            "xmax_int": 0.8,
+            "ymin_int": 0.8,
+            "ymax_int": 1.6,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_right_wall",
+            "parent_id": "root",
+            "patch_index": 3,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 24,
+              "i1": 32,
+              "j0": 16,
+              "j1": 32,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 8,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 1.2000000000000002,
+            "xmax_int": 1.6,
+            "ymin_int": 0.8,
+            "ymax_int": 1.6,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "abutting_cousins_across_l1_seam",
+      "description": "Two abutting L2 cousin patches belonging to adjacent abutting L1 parents meet flush at x=1.0.",
+      "root": {
+        "nx": 20,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 1.0,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.4,
+          "visible": true
+        },
+        {
+          "id": "L1_B",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.0,
+          "xmax": 1.8,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.4,
+          "visible": true
+        },
+        {
+          "id": "L2_A",
+          "parent_id": "L1_A",
+          "refinement_ratio": 2,
+          "xmin": 0.5,
+          "xmax": 1.0,
+          "ymin": 0.4,
+          "ymax": 1.2,
+          "zmin": 0.4,
+          "zmax": 1.2,
+          "visible": true
+        },
+        {
+          "id": "L2_B",
+          "parent_id": "L1_B",
+          "refinement_ratio": 2,
+          "xmin": 1.0,
+          "xmax": 1.5,
+          "ymin": 0.4,
+          "ymax": 1.2,
+          "zmin": 0.4,
+          "zmax": 1.2,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 2,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 20,
+              "j0": 0,
+              "j1": 16,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 20,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.0,
+            "ymin_int": 0.0,
+            "ymax_int": 1.6,
+            "zmin_int": 0.0,
+            "zmax_int": 1.6,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_A",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 20,
+              "j0": 4,
+              "j1": 28,
+              "k0": 4,
+              "k1": 28
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 24,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 1.0,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.4000000000000001,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_B",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 20,
+              "i1": 36,
+              "j0": 4,
+              "j1": 28,
+              "k0": 4,
+              "k1": 28
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 24,
+            "dx": 0.05,
+            "xmin_int": 1.0,
+            "xmax_int": 1.8,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.4000000000000001,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L2_A",
+            "parent_id": "L1_A",
+            "patch_index": 3,
+            "parent_patch_index": 1,
+            "level": 2,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 20,
+              "i1": 40,
+              "j0": 16,
+              "j1": 48,
+              "k0": 16,
+              "k1": 48
+            },
+            "nx_int": 20,
+            "ny_int": 32,
+            "nz_int": 32,
+            "dx": 0.025,
+            "xmin_int": 0.5,
+            "xmax_int": 1.0,
+            "ymin_int": 0.4,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.4,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L2_B",
+            "parent_id": "L1_B",
+            "patch_index": 4,
+            "parent_patch_index": 2,
+            "level": 2,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 40,
+              "i1": 60,
+              "j0": 16,
+              "j1": 48,
+              "k0": 16,
+              "k1": 48
+            },
+            "nx_int": 20,
+            "ny_int": 32,
+            "nz_int": 32,
+            "dx": 0.025,
+            "xmin_int": 1.0,
+            "xmax_int": 1.5,
+            "ymin_int": 0.4,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.4,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "union_nested_l2_straddling_seam",
+      "description": "Single L2 patch declared under L1_A straddles across the abutting L1_A|L1_B seam using union proper nesting.",
+      "root": {
+        "nx": 20,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 1.0,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.4,
+          "visible": true
+        },
+        {
+          "id": "L1_B",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.0,
+          "xmax": 1.8,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.4,
+          "visible": true
+        },
+        {
+          "id": "L2_seam",
+          "parent_id": "L1_A",
+          "refinement_ratio": 2,
+          "xmin": 0.6,
+          "xmax": 1.4,
+          "ymin": 0.4,
+          "ymax": 1.2,
+          "zmin": 0.4,
+          "zmax": 1.2,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 2,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 20,
+              "j0": 0,
+              "j1": 16,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 20,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.0,
+            "ymin_int": 0.0,
+            "ymax_int": 1.6,
+            "zmin_int": 0.0,
+            "zmax_int": 1.6,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_A",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 20,
+              "j0": 4,
+              "j1": 28,
+              "k0": 4,
+              "k1": 28
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 24,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 1.0,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.4000000000000001,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_B",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 20,
+              "i1": 36,
+              "j0": 4,
+              "j1": 28,
+              "k0": 4,
+              "k1": 28
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 24,
+            "dx": 0.05,
+            "xmin_int": 1.0,
+            "xmax_int": 1.8,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.2,
+            "zmax_int": 1.4000000000000001,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L2_seam",
+            "parent_id": "L1_A",
+            "patch_index": 3,
+            "parent_patch_index": 1,
+            "level": 2,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 24,
+              "i1": 56,
+              "j0": 16,
+              "j1": 48,
+              "k0": 16,
+              "k1": 48
+            },
+            "nx_int": 32,
+            "ny_int": 32,
+            "nz_int": 32,
+            "dx": 0.025,
+            "xmin_int": 0.6000000000000001,
+            "xmax_int": 1.4000000000000001,
+            "ymin_int": 0.4,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.4,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "disjoint_multiple_nests_gap2",
+      "description": "Two disjoint L1 patches separated by exactly 2 coarse parent cells.",
+      "root": {
+        "nx": 20,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_left",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.7,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_right",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.9,
+          "xmax": 1.5,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 20,
+              "j0": 0,
+              "j1": 12,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 20,
+            "ny_int": 12,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.0,
+            "ymin_int": 0.0,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_left",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 14,
+              "j0": 4,
+              "j1": 20,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 10,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 0.7000000000000001,
+            "ymin_int": 0.2,
+            "ymax_int": 1.0,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_right",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 18,
+              "i1": 30,
+              "j0": 4,
+              "j1": 20,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.9,
+            "xmax_int": 1.5,
+            "ymin_int": 0.2,
+            "ymax_int": 1.0,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "disjoint_mixed_ratios_r2_r4",
+      "description": "Two disjoint L1 patches (gap == 3 parent cells) with distinct refinement ratios R=2 and R=4.",
+      "root": {
+        "nx": 24,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_r2",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.8,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_r4",
+          "parent_id": "root",
+          "refinement_ratio": 4,
+          "xmin": 1.1,
+          "xmax": 1.8,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 1,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 24,
+              "j0": 0,
+              "j1": 12,
+              "k0": 0,
+              "k1": 12
+            },
+            "nx_int": 24,
+            "ny_int": 12,
+            "nz_int": 12,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 2.4000000000000004,
+            "ymin_int": 0.0,
+            "ymax_int": 1.2000000000000002,
+            "zmin_int": 0.0,
+            "zmax_int": 1.2000000000000002,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_r2",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 4,
+              "i1": 16,
+              "j0": 4,
+              "j1": 20,
+              "k0": 4,
+              "k1": 20
+            },
+            "nx_int": 12,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.2,
+            "xmax_int": 0.8,
+            "ymin_int": 0.2,
+            "ymax_int": 1.0,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "id": "L1_r4",
+            "parent_id": "root",
+            "patch_index": 2,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 4,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 44,
+              "i1": 72,
+              "j0": 8,
+              "j1": 40,
+              "k0": 8,
+              "k1": 40
+            },
+            "nx_int": 28,
+            "ny_int": 32,
+            "nz_int": 32,
+            "dx": 0.025,
+            "xmin_int": 1.1,
+            "xmax_int": 1.8,
+            "ymin_int": 0.2,
+            "ymax_int": 1.0,
+            "zmin_int": 0.2,
+            "zmax_int": 1.0,
+            "touches_domain_bc": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "l2_flush_domain_bc",
+      "description": "L2 submesh flush with Xmin and Zmin domain boundaries inherits touches_domain_bc=true from L1 parent.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_bc",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.0,
+          "xmax": 0.8,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.0,
+          "zmax": 0.8,
+          "visible": true
+        },
+        {
+          "id": "L2_bc",
+          "parent_id": "L1_bc",
+          "refinement_ratio": 2,
+          "xmin": 0.0,
+          "xmax": 0.4,
+          "ymin": 0.4,
+          "ymax": 1.0,
+          "zmin": 0.0,
+          "zmax": 0.4,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": true,
+        "max_level": 2,
+        "patches": [
+          {
+            "id": "root",
+            "parent_id": "",
+            "patch_index": 0,
+            "parent_patch_index": -1,
+            "level": 0,
+            "refinement_ratio": 1,
+            "cumulative_ratio": 1,
+            "global_box": {
+              "i0": 0,
+              "i1": 16,
+              "j0": 0,
+              "j1": 16,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 16,
+            "ny_int": 16,
+            "nz_int": 16,
+            "dx": 0.1,
+            "xmin_int": 0.0,
+            "xmax_int": 1.6,
+            "ymin_int": 0.0,
+            "ymax_int": 1.6,
+            "zmin_int": 0.0,
+            "zmax_int": 1.6,
+            "touches_domain_bc": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              true
+            ]
+          },
+          {
+            "id": "L1_bc",
+            "parent_id": "root",
+            "patch_index": 1,
+            "parent_patch_index": 0,
+            "level": 1,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 2,
+            "global_box": {
+              "i0": 0,
+              "i1": 16,
+              "j0": 4,
+              "j1": 28,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 16,
+            "dx": 0.05,
+            "xmin_int": 0.0,
+            "xmax_int": 0.8,
+            "ymin_int": 0.2,
+            "ymax_int": 1.4000000000000001,
+            "zmin_int": 0.0,
+            "zmax_int": 0.8,
+            "touches_domain_bc": [
+              true,
+              false,
+              false,
+              false,
+              true,
+              false
+            ]
+          },
+          {
+            "id": "L2_bc",
+            "parent_id": "L1_bc",
+            "patch_index": 2,
+            "parent_patch_index": 1,
+            "level": 2,
+            "refinement_ratio": 2,
+            "cumulative_ratio": 4,
+            "global_box": {
+              "i0": 0,
+              "i1": 16,
+              "j0": 16,
+              "j1": 40,
+              "k0": 0,
+              "k1": 16
+            },
+            "nx_int": 16,
+            "ny_int": 24,
+            "nz_int": 16,
+            "dx": 0.025,
+            "xmin_int": 0.0,
+            "xmax_int": 0.4,
+            "ymin_int": 0.4,
+            "ymax_int": 1.0,
+            "zmin_int": 0.0,
+            "zmax_int": 0.4,
+            "touches_domain_bc": [
+              true,
+              false,
+              false,
+              false,
+              true,
+              false
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_gap1_coarse_sliver",
+      "description": "Reject two L1 siblings separated by a 1-parent-cell coarse sliver along X.",
+      "root": {
+        "nx": 20,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.7,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_B",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.8,
+          "xmax": 1.4,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "sliver"
+      }
+    },
+    {
+      "name": "invalid_overlapping_siblings",
+      "description": "Reject two L1 siblings with overlapping interior cells.",
+      "root": {
+        "nx": 20,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.9,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_B",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.8,
+          "xmax": 1.5,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "overlapping"
+      }
+    },
+    {
+      "name": "invalid_abutting_ratio_mismatch",
+      "description": "Reject abutting siblings with mismatched refinement ratios (R=2 vs R=4).",
+      "root": {
+        "nx": 20,
+        "ny": 12,
+        "nz": 12,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 0.8,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "L1_B",
+          "parent_id": "root",
+          "refinement_ratio": 4,
+          "xmin": 0.8,
+          "xmax": 1.4,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "identical cumulative refinement ratio"
+      }
+    },
+    {
+      "name": "invalid_cyclic_parent_id",
+      "description": "Reject cyclic parent_id dependency A -> B -> A.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "A",
+          "parent_id": "B",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 1.0,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        },
+        {
+          "id": "B",
+          "parent_id": "A",
+          "refinement_ratio": 2,
+          "xmin": 0.3,
+          "xmax": 0.9,
+          "ymin": 0.3,
+          "ymax": 0.9,
+          "zmin": 0.3,
+          "zmax": 0.9,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "Cyclic"
+      }
+    },
+    {
+      "name": "invalid_unknown_parent_id",
+      "description": "Reject submesh referencing a nonexistent parent_id.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_orphan",
+          "parent_id": "missing_parent",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 1.0,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "unknown parent_id"
+      }
+    },
+    {
+      "name": "invalid_ratio_3",
+      "description": "Reject unsupported integer refinement ratio R=3 (must be 2 or 4).",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_r3",
+          "parent_id": "root",
+          "refinement_ratio": 3,
+          "xmin": 0.2,
+          "xmax": 1.0,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "refinement_ratio=3"
+      }
+    },
+    {
+      "name": "invalid_lt4_parent_cells",
+      "description": "Reject submesh snapping to fewer than 4 parent cells along an axis.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_thin",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.4,
+          "xmax": 0.7,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "4x4x4"
+      }
+    },
+    {
+      "name": "invalid_proper_nesting_l2",
+      "description": "Reject L2 child with only 1 parent cell margin inside an isolated L1 patch (requires >= 2).",
+      "root": {
+        "nx": 20,
+        "ny": 20,
+        "nz": 20,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_A",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 0.2,
+          "xmax": 1.4,
+          "ymin": 0.2,
+          "ymax": 1.4,
+          "zmin": 0.2,
+          "zmax": 1.4,
+          "visible": true
+        },
+        {
+          "id": "L2_bad",
+          "parent_id": "L1_A",
+          "refinement_ratio": 2,
+          "xmin": 0.25,
+          "xmax": 1.0,
+          "ymin": 0.4,
+          "ymax": 1.0,
+          "zmin": 0.4,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "proper nesting"
+      }
+    },
+    {
+      "name": "invalid_out_of_domain",
+      "description": "Reject submesh extending outside root domain bounds.",
+      "root": {
+        "nx": 16,
+        "ny": 16,
+        "nz": 16,
+        "dx": 0.1,
+        "xmin": 0.0,
+        "ymin": 0.0,
+        "zmin": 0.0
+      },
+      "ghost_margin": 2,
+      "specs": [
+        {
+          "id": "L1_oob",
+          "parent_id": "root",
+          "refinement_ratio": 2,
+          "xmin": 1.0,
+          "xmax": 1.7,
+          "ymin": 0.2,
+          "ymax": 1.0,
+          "zmin": 0.2,
+          "zmax": 1.0,
+          "visible": true
+        }
+      ],
+      "expected": {
+        "valid": false,
+        "max_level": 0,
+        "patches": [],
+        "expected_error_substring": "outside the root domain"
+      }
+    }
+  ]
+}

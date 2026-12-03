@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 490" width="860" height="490">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+    .title { font-size: 15px; font-weight: 600; fill: #f0f6fc; }
+    .subtitle { font-size: 11px; fill: #8b949e; }
+    .axis-label { font-size: 12px; fill: #8b949e; }
+    .tick { font-size: 10px; fill: #8b949e; }
+    .metric { font-size: 10.5px; fill: #e6edf3; }
+    .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 4,4; }
+    .axis-line { stroke: #484f58; stroke-width: 1.5; }
+    .corridor-yellow { fill: rgba(210, 153, 34, 0.18); }
+    .corridor-green { fill: rgba(46, 160, 67, 0.30); }
+  </style>
+  <rect width="860" height="490" fill="#0d1117" rx="8"/>
+  <text x="430" y="26" text-anchor="middle" class="title">VV-SUB-08: Nested CUDA (40^3 + L1 + L2) vs Uniform Fine CUDA (160^3) Local Blast Gauge</text>
+  <text x="430" y="45" text-anchor="middle" class="subtitle">Domain [0,4]^3m, dx_L2=dx_fine=0.025m, Gauge (2.2375, 2.0125, 2.0125)m, ADER-2 FP32 Single-Material</text>
+  <line x1="82" y1="426" x2="824" y2="426" class="grid"/>
+  <text x="74" y="430" text-anchor="end" class="tick">-16</text>
+  <line x1="82" y1="354" x2="824" y2="354" class="grid"/>
+  <text x="74" y="358" text-anchor="end" class="tick">57</text>
+  <line x1="82" y1="283" x2="824" y2="283" class="grid"/>
+  <text x="74" y="287" text-anchor="end" class="tick">130</text>
+  <line x1="82" y1="211" x2="824" y2="211" class="grid"/>
+  <text x="74" y="215" text-anchor="end" class="tick">204</text>
+  <line x1="82" y1="140" x2="824" y2="140" class="grid"/>
+  <text x="74" y="144" text-anchor="end" class="tick">277</text>
+  <line x1="82" y1="68" x2="824" y2="68" class="grid"/>
+  <text x="74" y="72" text-anchor="end" class="tick">350</text>
+  <line x1="82" y1="68" x2="82" y2="426" class="grid"/>
+  <text x="82" y="444" text-anchor="middle" class="tick">0</text>
+  <line x1="206" y1="68" x2="206" y2="426" class="grid"/>
+  <text x="206" y="444" text-anchor="middle" class="tick">29</text>
+  <line x1="329" y1="68" x2="329" y2="426" class="grid"/>
+  <text x="329" y="444" text-anchor="middle" class="tick">58</text>
+  <line x1="453" y1="68" x2="453" y2="426" class="grid"/>
+  <text x="453" y="444" text-anchor="middle" class="tick">88</text>
+  <line x1="577" y1="68" x2="577" y2="426" class="grid"/>
+  <text x="577" y="444" text-anchor="middle" class="tick">117</text>
+  <line x1="700" y1="68" x2="700" y2="426" class="grid"/>
+  <text x="700" y="444" text-anchor="middle" class="tick">146</text>
+  <line x1="824" y1="68" x2="824" y2="426" class="grid"/>
+  <text x="824" y="444" text-anchor="middle" class="tick">175</text>
+  <path class="corridor-yellow" d="M 82 410 L 91 410 L 99 410 L 108 410 L 116 410 L 124 410 L 132 410 L 141 410 L 149 410 L 156 410 L 164 410 L 172 410 L 179 410 L 187 410 L 194 409 L 202 409 L 209 409 L 216 409 L 224 408 L 231 408 L 238 407 L 245 407 L 252 406 L 259 405 L 267 404 L 274 403 L 281 402 L 288 400 L 295 399 L 302 397 L 309 395 L 316 393 L 323 390 L 330 388 L 337 384 L 344 380 L 351 376 L 358 371 L 365 365 L 372 358 L 379 351 L 386 343 L 393 334 L 400 324 L 407 314 L 414 303 L 421 292 L 428 280 L 435 269 L 442 257 L 449 245 L 456 234 L 463 223 L 470 212 L 477 201 L 484 191 L 491 182 L 498 173 L 504 164 L 511 157 L 518 149 L 525 143 L 532 137 L 539 132 L 546 127 L 553 122 L 560 119 L 567 116 L 574 113 L 581 110 L 588 108 L 595 107 L 602 105 L 609 104 L 616 104 L 623 103 L 630 103 L 637 103 L 644 104 L 651 105 L 658 105 L 665 106 L 672 107 L 679 108 L 686 110 L 693 111 L 700 113 L 707 114 L 714 116 L 721 118 L 728 120 L 735 122 L 742 124 L 749 126 L 757 128 L 764 131 L 771 133 L 778 136 L 785 138 L 792 141 L 799 144 L 806 147 L 814 150 L 821 153 L 824 154 L 824 178 L 821 177 L 814 174 L 806 172 L 799 169 L 792 167 L 785 164 L 778 162 L 771 159 L 764 157 L 757 155 L 749 153 L 742 151 L 735 149 L 728 147 L 721 146 L 714 144 L 707 142 L 700 141 L 693 140 L 686 138 L 679 137 L 672 136 L 665 135 L 658 134 L 651 134 L 644 133 L 637 133 L 630 133 L 623 133 L 616 133 L 609 134 L 602 134 L 595 136 L 588 137 L 581 139 L 574 141 L 567 144 L 560 147 L 553 150 L 546 154 L 539 158 L 532 163 L 525 168 L 518 174 L 511 181 L 504 188 L 498 195 L 491 203 L 484 212 L 477 221 L 470 231 L 463 240 L 456 251 L 449 261 L 442 272 L 435 282 L 428 293 L 421 303 L 414 313 L 407 323 L 400 332 L 393 341 L 386 349 L 379 356 L 372 363 L 365 369 L 358 374 L 351 379 L 344 383 L 337 387 L 330 390 L 323 392 L 316 395 L 309 397 L 302 398 L 295 400 L 288 401 L 281 403 L 274 404 L 267 405 L 259 406 L 252 406 L 245 407 L 238 408 L 231 408 L 224 408 L 216 409 L 209 409 L 202 409 L 194 410 L 187 410 L 179 410 L 172 410 L 164 410 L 156 410 L 149 410 L 141 410 L 132 410 L 124 410 L 116 410 L 108 410 L 99 410 L 91 410 L 82 410 Z"/>
+  <path class="corridor-green" d="M 82 410 L 91 410 L 99 410 L 108 410 L 116 410 L 124 410 L 132 410 L 141 410 L 149 410 L 156 410 L 164 410 L 172 410 L 179 410 L 187 410 L 194 410 L 202 409 L 209 409 L 216 409 L 224 408 L 231 408 L 238 407 L 245 407 L 252 406 L 259 405 L 267 404 L 274 403 L 281 402 L 288 401 L 295 399 L 302 398 L 309 396 L 316 394 L 323 391 L 330 389 L 337 385 L 344 382 L 351 377 L 358 372 L 365 366 L 372 360 L 379 353 L 386 345 L 393 337 L 400 327 L 407 318 L 414 307 L 421 296 L 428 285 L 435 274 L 442 263 L 449 252 L 456 241 L 463 230 L 470 219 L 477 209 L 484 199 L 491 190 L 498 182 L 504 174 L 511 166 L 518 159 L 525 153 L 532 147 L 539 142 L 546 138 L 553 133 L 560 130 L 567 127 L 574 124 L 581 122 L 588 120 L 595 118 L 602 117 L 609 116 L 616 115 L 623 115 L 630 115 L 637 115 L 644 116 L 651 116 L 658 117 L 665 118 L 672 119 L 679 120 L 686 121 L 693 122 L 700 124 L 707 125 L 714 127 L 721 129 L 728 131 L 735 133 L 742 135 L 749 137 L 757 139 L 764 141 L 771 144 L 778 146 L 785 149 L 792 151 L 799 154 L 806 157 L 814 159 L 821 162 L 824 164 L 824 169 L 821 167 L 814 164 L 806 162 L 799 159 L 792 156 L 785 154 L 778 151 L 771 149 L 764 147 L 757 144 L 749 142 L 742 140 L 735 138 L 728 136 L 721 134 L 714 133 L 707 131 L 700 130 L 693 128 L 686 127 L 679 126 L 672 125 L 665 124 L 658 123 L 651 122 L 644 121 L 637 121 L 630 121 L 623 121 L 616 121 L 609 122 L 602 123 L 595 124 L 588 126 L 581 128 L 574 130 L 567 132 L 560 135 L 553 139 L 546 143 L 539 147 L 532 153 L 525 158 L 518 164 L 511 171 L 504 178 L 498 186 L 491 195 L 484 204 L 477 213 L 470 223 L 463 233 L 456 244 L 449 255 L 442 266 L 435 277 L 428 288 L 421 299 L 414 309 L 407 319 L 400 329 L 393 338 L 386 346 L 379 354 L 372 361 L 365 367 L 358 373 L 351 378 L 344 382 L 337 386 L 330 389 L 323 392 L 316 394 L 309 396 L 302 398 L 295 399 L 288 401 L 281 402 L 274 403 L 267 404 L 259 405 L 252 406 L 245 407 L 238 407 L 231 408 L 224 408 L 216 409 L 209 409 L 202 409 L 194 410 L 187 410 L 179 410 L 172 410 L 164 410 L 156 410 L 149 410 L 141 410 L 132 410 L 124 410 L 116 410 L 108 410 L 99 410 L 91 410 L 82 410 Z"/>
+  <path fill="none" stroke="#58a6ff" stroke-width="2.5" d="M 82 410 L 91 410 L 99 410 L 108 410 L 116 410 L 124 410 L 132 410 L 141 410 L 149 410 L 156 410 L 164 410 L 172 410 L 179 410 L 187 410 L 194 410 L 202 409 L 209 409 L 216 409 L 224 408 L 231 408 L 238 407 L 245 407 L 252 406 L 259 405 L 267 404 L 274 403 L 281 402 L 288 401 L 295 399 L 302 398 L 309 396 L 316 394 L 323 391 L 330 389 L 337 386 L 344 382 L 351 377 L 358 373 L 365 367 L 372 361 L 379 353 L 386 346 L 393 337 L 400 328 L 407 318 L 414 308 L 421 298 L 428 287 L 435 275 L 442 264 L 449 253 L 456 242 L 463 232 L 470 221 L 477 211 L 484 202 L 491 193 L 498 184 L 504 176 L 511 169 L 518 162 L 525 156 L 532 150 L 539 145 L 546 140 L 553 136 L 560 133 L 567 130 L 574 127 L 581 125 L 588 123 L 595 121 L 602 120 L 609 119 L 616 118 L 623 118 L 630 118 L 637 118 L 644 119 L 651 119 L 658 120 L 665 121 L 672 122 L 679 123 L 686 124 L 693 125 L 700 127 L 707 128 L 714 130 L 721 132 L 728 133 L 735 135 L 742 137 L 749 140 L 757 142 L 764 144 L 771 146 L 778 149 L 785 151 L 792 154 L 799 156 L 806 159 L 814 162 L 821 165 L 824 166 "/>
+  <path fill="none" stroke="#f0883e" stroke-width="2.2" stroke-dasharray="6,3" d="M 82 410 L 116 410 L 149 410 L 181 410 L 211 409 L 240 407 L 269 404 L 297 399 L 325 391 L 353 376 L 381 351 L 409 315 L 437 272 L 465 228 L 493 190 L 521 160 L 548 139 L 576 126 L 604 120 L 632 118 L 660 120 L 688 124 L 716 130 L 744 138 L 773 147 L 801 157 L 824 166 "/>
+  <circle cx="82" cy="410" r="3.5" fill="#f0883e"/>
+  <circle cx="116" cy="410" r="3.5" fill="#f0883e"/>
+  <circle cx="149" cy="410" r="3.5" fill="#f0883e"/>
+  <circle cx="181" cy="410" r="3.5" fill="#f0883e"/>
+  <circle cx="211" cy="409" r="3.5" fill="#f0883e"/>
+  <circle cx="240" cy="407" r="3.5" fill="#f0883e"/>
+  <circle cx="269" cy="404" r="3.5" fill="#f0883e"/>
+  <circle cx="297" cy="399" r="3.5" fill="#f0883e"/>
+  <circle cx="325" cy="391" r="3.5" fill="#f0883e"/>
+  <circle cx="353" cy="376" r="3.5" fill="#f0883e"/>
+  <circle cx="381" cy="351" r="3.5" fill="#f0883e"/>
+  <circle cx="409" cy="315" r="3.5" fill="#f0883e"/>
+  <circle cx="437" cy="272" r="3.5" fill="#f0883e"/>
+  <circle cx="465" cy="228" r="3.5" fill="#f0883e"/>
+  <circle cx="493" cy="190" r="3.5" fill="#f0883e"/>
+  <circle cx="521" cy="160" r="3.5" fill="#f0883e"/>
+  <circle cx="548" cy="139" r="3.5" fill="#f0883e"/>
+  <circle cx="576" cy="126" r="3.5" fill="#f0883e"/>
+  <circle cx="604" cy="120" r="3.5" fill="#f0883e"/>
+  <circle cx="632" cy="118" r="3.5" fill="#f0883e"/>
+  <circle cx="660" cy="120" r="3.5" fill="#f0883e"/>
+  <circle cx="688" cy="124" r="3.5" fill="#f0883e"/>
+  <circle cx="716" cy="130" r="3.5" fill="#f0883e"/>
+  <circle cx="744" cy="138" r="3.5" fill="#f0883e"/>
+  <circle cx="773" cy="147" r="3.5" fill="#f0883e"/>
+  <circle cx="801" cy="157" r="3.5" fill="#f0883e"/>
+  <circle cx="824" cy="166" r="3.5" fill="#f0883e"/>
+  <line x1="82" y1="426" x2="824" y2="426" class="axis-line"/>
+  <line x1="82" y1="68" x2="82" y2="426" class="axis-line"/>
+  <text x="430" y="474" text-anchor="middle" class="axis-label">Physical Simulation Time t (us)</text>
+  <text x="22" y="245" text-anchor="middle" transform="rotate(-90 22 245)" class="axis-label">Gauge Overpressure dp(t) (kPa)</text>
+  <rect x="96" y="78" width="292" height="144" fill="#161b22" stroke="#30363d" rx="5"/>
+  <line x1="106" y1="96" x2="130" y2="96" stroke="#58a6ff" stroke-width="2.5"/>
+  <text x="138" y="100" font-size="10.5">Uniform Fine 160^3 (300.9 MB VRAM)</text>
+  <line x1="106" y1="114" x2="130" y2="114" stroke="#f0883e" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <circle cx="118" cy="114" r="3" fill="#f0883e"/>
+  <text x="138" y="118" font-size="10.5">Nested 40^3+L1+L2 (37.5 MB VRAM)</text>
+  <rect x="106" y="128" width="24" height="9" fill="rgba(46,160,67,0.5)"/>
+  <text x="138" y="136" font-size="10">Corridors: ±1.0% (green) / ±5.0% (yellow)</text>
+  <text x="108" y="156" class="metric">VRAM Reduction: 8.03x (gate &gt;= 5.0x)</text>
+  <text x="108" y="174" class="metric">Wall-Clock Speedup: 140.28x (gate &gt;= 4.0x)</text>
+  <text x="108" y="192" class="metric">Gauge Peak Error: 0.010% (gate &lt;= 1.50%)</text>
+  <text x="108" y="210" class="metric">64^3 specs={} Overhead: -3.10% (&lt; 1.00%)</text>
+</svg>

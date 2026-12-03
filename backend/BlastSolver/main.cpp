@@ -5,6 +5,7 @@
 #include <malloc.h>
 #endif
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <sstream>
@@ -267,6 +268,14 @@ inline Blast::MPMMaterialModel parseMPMMaterialModel(const std::string& mat_mode
 }
 
 inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
+    // Make silent compiled-in defaults visible: any key absent from `obj` is reported once at scope exit.
+    auto json_label_str = [&obj](const char* k) -> std::string {
+        return (obj.contains(k) && obj[k].is_string()) ? obj[k].get<std::string>() : std::string();
+    };
+    std::string default_label = json_label_str("material_name");
+    if (default_label.empty()) default_label = json_label_str("name");
+    if (default_label.empty()) default_label = json_label_str("preset");
+    JsonDefaultRecorder default_recorder("material '" + (default_label.empty() ? std::string("?") : default_label) + "'");
     Blast::MaterialTable3D mat;
     std::string mat_model_str = obj.value("material_model", "Hypoelastic");
     mat.material_model = parseMPMMaterialModel(mat_model_str);
@@ -596,14 +605,30 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     mat.directional_crack_band = get_json_bool(obj, "directional_crack_band", is_concrete);
     mat.nonlocal_radius = static_cast<float>(get_json_double(obj, "nonlocal_radius", is_concrete ? 0.05 : 0.0));
 
-    std::string ts_str = obj.value("transfer_scheme", "Default");
+    // Transfer scheme: the frontend resolves object > material > domain and sends an EXPLICIT scheme per object.
+    // 'Default' / absent means "inherit the solver (domain) scheme" (-1). Any other unrecognised string is a hard
+    // error - it must never silently become BSpline.
+    std::string ts_str = json_label_str("transfer_scheme");
+    if (ts_str.empty()) ts_str = "Default";
     int ts_val = -1;
-    if (ts_str == "Radial MLS" || ts_str == "RadialMLS") ts_val = 3;
+    if (ts_str == "Default") ts_val = -1;
+    else if (ts_str == "Radial MLS" || ts_str == "RadialMLS") ts_val = 3;
     else if (ts_str == "BSpline" || ts_str == "B-Spline") ts_val = 2;
     else if (ts_str == "Cubic BSpline" || ts_str == "CubicBSpline") ts_val = 4;
     else if (ts_str == "GIMP") ts_val = 1;
     else if (ts_str == "Standard") ts_val = 0;
+    else {
+        throw std::runtime_error("Unknown MPM transfer_scheme '" + ts_str + "' on " + default_label +
+                                 " (valid: Default, BSpline, Radial MLS, Cubic BSpline, GIMP, Standard)");
+    }
     mat.transfer_scheme = ts_val;
+    {
+        const std::string ts_src = json_label_str("transfer_scheme_source");
+        std::cerr << "[MPM-SCHEME] " << (default_label.empty() ? std::string("?") : default_label)
+                  << ": transfer_scheme=" << ts_str
+                  << (ts_val < 0 ? " (inherits solver/domain scheme)" : "")
+                  << (ts_src.empty() ? "" : " (resolved from " + ts_src + ")") << std::endl;
+    }
 
     // Realistic Fragmentation & Heterogeneity Parameters Parsing
     bool enable_het = get_json_bool(obj, "enable_heterogeneity", false);
@@ -2308,9 +2333,13 @@ static Blast::MPMTransferScheme parseTransferScheme(const std::string& str) {
         return Blast::MPMTransferScheme::RadialMLS;
     } else if (str == "Cubic BSpline" || str == "CubicBSpline") {
         return Blast::MPMTransferScheme::CubicBSpline;
-    } else {
+    } else if (str == "BSpline" || str == "B-Spline" || str == "Default" || str.empty()) {
+        // Domain-level 'Default'/empty is the solver default (BSpline) - the ONLY implicit mapping allowed.
         return Blast::MPMTransferScheme::BSpline;
     }
+    // Unknown strings must fail loudly, never silently become BSpline (this used to hide typos / stale values).
+    throw std::runtime_error("Unknown MPM domain transfer_scheme '" + str +
+                             "' (valid: BSpline, Radial MLS, Cubic BSpline, GIMP, Standard)");
 }
 
 static std::atomic<int> global_telemetry_interval_ms_1d{500};
@@ -5390,15 +5419,19 @@ void worker_fsi_3d_thread_func() {
             }
 
             // Step 3: Calculate coupled CFL stability timestep
+            // Advance MPM at its physical CFL timestep dt_mpm (capped at 16 * dt_cfd) and sub-cycle FV CFD
+            // below whenever dt_cfd < dt_mpm. When dt_mpm <= dt_cfd (standard supersonic / FSI regimes),
+            // this reduces identically to 1:1 lock-step coupling (1 CFD substep per MPM step).
             float dt_mpm = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->computeStepSize(cfl)
                          : (global_solver_mpm_3d ? global_solver_mpm_3d->computeStepSize(cfl) : 1.0e-4f);
             double dt_cfd = global_solver_3d ? global_solver_3d->computeStepSize(cfl) : 1.0e-4;
 
-            double dt_phys = std::min(static_cast<double>(dt_mpm), dt_cfd);
+            const double dt_mpm_d = static_cast<double>(dt_mpm);
+            double dt_phys = (dt_mpm_d <= dt_cfd) ? dt_mpm_d : std::min(dt_mpm_d, 16.0 * dt_cfd);
             double dt_common = dt_phys;
             if (global_step_3d.load() == 0 && step_count == 0) {
                 // Physical acoustic startup timestep without arbitrary 100ns suppression
-                dt_common = std::max(1.0e-11, 0.5 * dt_phys);
+                dt_common = std::max(1.0e-11, 0.5 * std::min(dt_mpm_d, dt_cfd));
             } else if (last_dt > 1.0e-11) {
                 dt_common = std::min(dt_phys, 1.5 * last_dt);
             } else {
@@ -5536,7 +5569,15 @@ void worker_fsi_3d_thread_func() {
             }
 
             if (global_solver_3d) {
-                global_solver_3d->step(dt_common);
+                double cfd_rem = dt_common;
+                int cfd_substeps = 0;
+                while (cfd_rem > 1.0e-13 && cfd_substeps < 64) {
+                    double dt_avail = (cfd_substeps == 0) ? dt_cfd : global_solver_3d->computeStepSize(cfl);
+                    double dt_sub = std::min(cfd_rem, std::max(dt_avail, 1.0e-12));
+                    global_solver_3d->step(dt_sub);
+                    cfd_rem -= dt_sub;
+                    ++cfd_substeps;
+                }
                 if (global_phase_particles_3d && global_phase_particles_3d->getParticleCount() > 0) {
                     step_phase_tracking_particles_3d(static_cast<float>(dt_common));
                 }
@@ -8311,6 +8352,7 @@ int main() {
                 }
             } else if (command == "STEP_MPM_3D" || command == "STEP_3D_MPM") {
                     if (!global_solver_mpm_3d && !global_solver_mpm_3d_cuda) continue;
+                    parse_vtk_config(msg);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_mpm_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_mpm_3d = msg.value("endtime", 1.0);
@@ -8328,6 +8370,7 @@ int main() {
 
                 } else if (command == "EXEC_ALL_MPM_3D") {
                     if (!global_solver_mpm_3d && !global_solver_mpm_3d_cuda) continue;
+                    parse_vtk_config(msg);
                     global_cfl_mpm_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_mpm_3d = msg.value("endtime", 1.0);
                     global_exec_until_end_mpm_3d = true;
@@ -8524,6 +8567,7 @@ int main() {
                         std::exit(1);
                     }
                 } else if (command == "STEP_FSI_2D" || command == "STEP_FSI") {
+                    parse_vtk_config(msg);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_fsi = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fsi = msg.value("endtime", 1.0);
@@ -8539,6 +8583,7 @@ int main() {
                         sim_fsi_paused = false;
                     }
                 } else if (command == "EXEC_ALL_FSI_2D" || command == "EXEC_ALL_FSI") {
+                    parse_vtk_config(msg);
                     global_cfl_fsi = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fsi = msg.value("endtime", 1.0);
                     global_exec_until_end_fsi = true;
@@ -9519,6 +9564,7 @@ int main() {
                 } else if (command == "STEP_FEM_3D") {
                     if (msg.contains("modelId")) global_model_id = msg["modelId"].get<std::string>();
                     else if (msg.contains("model_id")) global_model_id = msg["model_id"].get<std::string>();
+                    parse_vtk_config(msg);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_fem_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fem_3d = msg.value("endtime", 1.0);
@@ -9544,6 +9590,7 @@ int main() {
                 } else if (command == "EXEC_ALL_FEM_3D") {
                     if (msg.contains("modelId")) global_model_id = msg["modelId"].get<std::string>();
                     else if (msg.contains("model_id")) global_model_id = msg["model_id"].get<std::string>();
+                    parse_vtk_config(msg);
                     global_cfl_fem_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fem_3d = msg.value("endtime", 1.0);
                     if (msg.contains("refresh_rate")) {
@@ -9583,6 +9630,7 @@ int main() {
                     global_fem_solvers_cuda_double.clear();
                     std::exit(0);
                 } else if (command == "STEP_FSI_3D") {
+                    parse_vtk_config(msg);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_fsi_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fsi_3d = msg.value("endtime", 1.0);
@@ -9599,6 +9647,7 @@ int main() {
                     }
 
                 } else if (command == "EXEC_ALL_FSI_3D") {
+                    parse_vtk_config(msg);
                     global_cfl_fsi_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fsi_3d = msg.value("endtime", 1.0);
                     global_exec_until_end_fsi_3d = true;
@@ -9927,6 +9976,7 @@ int main() {
                         std::exit(1);
                     }
                 } else if (command == "STEP_FEM_FSI_3D") {
+                    parse_vtk_config(msg);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_fem_fsi_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fem_fsi_3d = msg.value("endtime", 1.0);
@@ -9942,6 +9992,7 @@ int main() {
                         sim_fem_fsi_3d_paused = false;
                     }
                 } else if (command == "EXEC_ALL_FEM_FSI_3D") {
+                    parse_vtk_config(msg);
                     global_cfl_fem_fsi_3d = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_fem_fsi_3d = msg.value("endtime", 1.0);
                     global_exec_until_end_fem_fsi_3d = true;

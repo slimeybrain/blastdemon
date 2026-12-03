@@ -5553,6 +5553,8 @@ CFDSolver3DCuda<RealType, IsMultiMaterial>::~CFDSolver3DCuda() {
     if (gauge_stream) cudaStreamDestroy((cudaStream_t)gauge_stream);
     if (step_done) cudaEventDestroy((cudaEvent_t)step_done);
     if (d_obstacle_faces) cudaFree(d_obstacle_faces);
+    if (temp_h_states) { delete[] temp_h_states; temp_h_states = nullptr; }
+    if (temp_h_active) { delete[] temp_h_active; temp_h_active = nullptr; }
 }
 
 template <typename RealType, bool IsMultiMaterial>
@@ -7477,60 +7479,6 @@ static __global__ void reduce_max_kernel(const RealType* data, int n, RealType* 
     if (tid == 0) result[0] = sdata[0];
 }
 
-template <typename RealType>
-static __global__ void compute_submesh_max_speed_kernel_3d(
-    int nx, int ny, int nz, RealType gamma, RealType level_scale,
-    const RealType* d_rho, const RealType* d_ux, const RealType* d_uy, const RealType* d_uz, const RealType* d_p,
-    RealType* d_max_s_buf
-) {
-    __shared__ RealType sdata[256];
-    int tid = threadIdx.x;
-    int total_cells = nx * ny * nz;
-
-    RealType max_s = (RealType)1e-6;
-    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < total_cells; i += blockDim.x * gridDim.x) {
-        RealType r = fmax((RealType)1e-8, d_rho[i]);
-        RealType u = d_ux[i];
-        RealType v = d_uy[i];
-        RealType w = d_uz[i];
-        RealType pr = fmax((RealType)1e-8, d_p[i]);
-        RealType cs = sqrt(gamma * pr / r);
-        RealType speed = (abs(u) + abs(v) + abs(w) + (RealType)3.0 * cs) * level_scale;
-        if (!isnan(speed) && !isinf(speed)) {
-            max_s = fmax(max_s, speed);
-        }
-    }
-    sdata[tid] = max_s;
-    __syncthreads();
-
-    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (tid < s) sdata[tid] = fmax(sdata[tid], sdata[tid + s]);
-        __syncthreads();
-    }
-
-    if (tid == 0) {
-        if constexpr (sizeof(RealType) == sizeof(float)) {
-            int* val_as_int = (int*)&d_max_s_buf[0];
-            int old = *val_as_int, assumed;
-            do {
-                assumed = old;
-                float old_val = __int_as_float(assumed);
-                if (old_val >= (float)sdata[0]) break;
-                old = atomicCAS(val_as_int, assumed, __float_as_int((float)sdata[0]));
-            } while (assumed != old);
-        } else {
-            unsigned long long int* val_as_ull = (unsigned long long int*)&d_max_s_buf[0];
-            unsigned long long int old = *val_as_ull, assumed;
-            do {
-                assumed = old;
-                double old_val = __longlong_as_double(assumed);
-                if (old_val >= (double)sdata[0]) break;
-                old = atomicCAS(val_as_ull, assumed, __double_as_longlong((double)sdata[0]));
-            } while (assumed != old);
-        }
-    }
-}
-
 template <typename RealType, bool IsMultiMaterial>
 double CFDSolver3DCuda<RealType, IsMultiMaterial>::computeStepSize(double cfl) const {
     ensure_paged_in();
@@ -8618,21 +8566,27 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::setCellStateMulti(int i, int j,
             tile->arho2[c_idx] = (RealType)s.arho2;
         }
     } else {
-        PrimitiveTile3D<RealType, IsMultiMaterial> h_tile;
-        CHECK_CUDA(cudaMemcpy(&h_tile, (PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states + t_idx, sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyDeviceToHost));
+        ensure_paged_in();
+        if (!temp_h_states) {
+            int ntz = (nz + 7) / 8;
+            size_t total_tiles = static_cast<size_t>(ntx) * nty * ntz;
+            temp_h_states = new PrimitiveTile3D<RealType, IsMultiMaterial>[total_tiles];
+            CHECK_CUDA(cudaMemcpy(temp_h_states, d_states, total_tiles * sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyDeviceToHost));
+        }
+        auto& h_tile = temp_h_states[t_idx];
         h_tile.rho[c_idx] = (RealType)s.rho; h_tile.ux[c_idx] = (RealType)s.ux; h_tile.uy[c_idx] = (RealType)s.uy; h_tile.uz[c_idx] = (RealType)s.uz;
         h_tile.p[c_idx] = (RealType)s.p;
+        h_tile.peak_overpressure[c_idx] = (RealType)0.0;
+        h_tile.running_impulse[c_idx] = (RealType)0.0;
+        h_tile.peak_impulse[c_idx] = (RealType)0.0;
         if constexpr (IsMultiMaterial) {
             h_tile.alpha1[c_idx] = (RealType)s.alpha1;
             h_tile.alpha2[c_idx] = (RealType)s.alpha2;
             h_tile.arho1[c_idx] = (RealType)s.arho1;
             h_tile.arho2[c_idx] = (RealType)s.arho2;
         }
-        CHECK_CUDA(cudaMemcpy((PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states + t_idx, &h_tile, sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyHostToDevice));
-
-        uint8_t active = 1;
-        CHECK_CUDA(cudaMemcpy((uint8_t*)d_active_tiles + t_idx, &active, 1, cudaMemcpyHostToDevice));
         states_pred_synced = false;
+        last_cached_tile_idx = -1;
     }
 }
 
@@ -8682,20 +8636,34 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::setCellStateIdeal(int i, int j,
         tile->uz[c_idx] = (RealType)s.uz;
         tile->p[c_idx] = (RealType)s.p;
     } else {
-        PrimitiveTile3D<RealType, IsMultiMaterial> h_tile;
-        CHECK_CUDA(cudaMemcpy(&h_tile, (PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states + t_idx, sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyDeviceToHost));
+        ensure_paged_in();
+        if (!temp_h_states) {
+            int ntz = (nz + 7) / 8;
+            size_t total_tiles = static_cast<size_t>(ntx) * nty * ntz;
+            temp_h_states = new PrimitiveTile3D<RealType, IsMultiMaterial>[total_tiles];
+            CHECK_CUDA(cudaMemcpy(temp_h_states, d_states, total_tiles * sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyDeviceToHost));
+        }
+        auto& h_tile = temp_h_states[t_idx];
         h_tile.rho[c_idx] = (RealType)s.rho; h_tile.ux[c_idx] = (RealType)s.ux; h_tile.uy[c_idx] = (RealType)s.uy; h_tile.uz[c_idx] = (RealType)s.uz;
         h_tile.p[c_idx] = (RealType)s.p;
-        CHECK_CUDA(cudaMemcpy((PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states + t_idx, &h_tile, sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyHostToDevice));
-
-        uint8_t active = 1;
-        CHECK_CUDA(cudaMemcpy((uint8_t*)d_active_tiles + t_idx, &active, 1, cudaMemcpyHostToDevice));
+        h_tile.peak_overpressure[c_idx] = (RealType)0.0;
+        h_tile.running_impulse[c_idx] = (RealType)0.0;
+        h_tile.peak_impulse[c_idx] = (RealType)0.0;
+        if constexpr (IsMultiMaterial) {
+            h_tile.alpha1[c_idx] = (RealType)0.0;
+            h_tile.alpha2[c_idx] = (RealType)0.0;
+            h_tile.arho1[c_idx] = (RealType)0.0;
+            h_tile.arho2[c_idx] = (RealType)0.0;
+        }
         states_pred_synced = false;
+        last_cached_tile_idx = -1;
     }
 }
 
 template <typename RealType, bool IsMultiMaterial>
 void CFDSolver3DCuda<RealType, IsMultiMaterial>::commitStates() {
+    ensure_paged_in();
+    bind_constants();
     int ntx = (nx + TILE_SIZE_3D - 1) / TILE_SIZE_3D;
     int nty = (ny + TILE_SIZE_3D - 1) / TILE_SIZE_3D;
     int ntz = (nz + TILE_SIZE_3D - 1) / TILE_SIZE_3D;
@@ -8710,13 +8678,23 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::commitStates() {
             }
         }
         CHECK_CUDA(cudaMemcpy(d_active_tiles, h_active_tiles.data(), total_tiles * sizeof(uint8_t), cudaMemcpyHostToDevice));
+    } else if (temp_h_states) {
+        CHECK_CUDA(cudaMemcpy(d_states, temp_h_states, static_cast<size_t>(total_tiles) * sizeof(PrimitiveTile3D<RealType, IsMultiMaterial>), cudaMemcpyHostToDevice));
+        delete[] temp_h_states;
+        temp_h_states = nullptr;
     }
 
     updateActiveRegions();
 
-    commit_states_kernel<RealType, IsMultiMaterial><<<h_num_active_tiles, 512>>>((PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states, (ConservativeTile3D<RealType, IsMultiMaterial>*)d_U, (const int*)d_active_tile_indices);
+    dim3 c_threads(TILE_SIZE_3D, TILE_SIZE_3D, TILE_SIZE_3D);
+    update_conservative_from_primitive_kernel_3d<RealType, IsMultiMaterial><<<total_tiles, c_threads>>>(
+        (const PrimitiveTile3D<RealType, IsMultiMaterial>*)d_states,
+        (ConservativeTile3D<RealType, IsMultiMaterial>*)d_U,
+        total_tiles, (RealType)gamma, currentMaterials.products, currentMaterials.unreacted
+    );
     CHECK_CUDA(cudaDeviceSynchronize());
     states_pred_synced = false;
+    last_cached_tile_idx = -1;
 }
 
 template <typename RealType, bool IsMultiMaterial>
@@ -11658,6 +11636,45 @@ static __global__ void __launch_bounds__(256) kernel_fsi_finalize_occupancy_gpu(
 // connected to a resolved cell is sub-cell occupancy-lattice noise inside a solid body and cannot be
 // advanced stably, so it is classed as solid. The predicate only reads cells with alpha_f >= FSI_ALPHA_CUT,
 // which this kernel never modifies, so it is race-free.
+// Topological zero-donor closure (invariant in space/time/material, strictly race-free):
+// A newly uncovered cell (alpha_f_prev <= 0, alpha_f > 0) can receive fluid mass in Pass B2
+// only if at least one cell in its 26-neighborhood already carried fluid (alpha_f_prev > 0).
+// If no neighbor had fluid, it is an enclosed interior void with zero fluid mass; opening it
+// would leave U = 0 -> realizability vacuum (rho_min, p_min) and collapse dt via c = sqrt(gamma*p/rho).
+// Reads only alpha_f_prev (never written here), so it is strictly race-free.
+template <typename RealType>
+static __global__ void __launch_bounds__(256) kernel_fsi_close_disconnected_voids_gpu(
+    FluidFractionTile3D<RealType>* fluid_frac,
+    int nx, int ny, int nz, int ntx, int nty
+) {
+    int gx = blockIdx.x * blockDim.x + threadIdx.x;
+    int gy = blockIdx.y * blockDim.y + threadIdx.y;
+    int gz = blockIdx.z * blockDim.z + threadIdx.z;
+    if (gx >= nx || gy >= ny || gz >= nz) return;
+    int t_idx = (gx >> 3) + (gy >> 3) * ntx + (gz >> 3) * ntx * nty;
+    int c_idx = (gx & 7) + (gy & 7) * 8 + (gz & 7) * 64;
+    if (!(fluid_frac[t_idx].alpha_f[c_idx] > (RealType)0.0)) return;
+    if (fluid_frac[t_idx].alpha_f_prev[c_idx] > (RealType)0.0) return;
+
+    for (int dk = -1; dk <= 1; ++dk) {
+        int nk = gz + dk;
+        if (nk < 0 || nk >= nz) continue;
+        for (int dj = -1; dj <= 1; ++dj) {
+            int nj = gy + dj;
+            if (nj < 0 || nj >= ny) continue;
+            for (int di = -1; di <= 1; ++di) {
+                if (di == 0 && dj == 0 && dk == 0) continue;
+                int ni = gx + di;
+                if (ni < 0 || ni >= nx) continue;
+                int nt = (ni >> 3) + (nj >> 3) * ntx + (nk >> 3) * ntx * nty;
+                int nc = (ni & 7) + (nj & 7) * 8 + (nk & 7) * 64;
+                if (fluid_frac[nt].alpha_f_prev[nc] > (RealType)0.0) return;
+            }
+        }
+    }
+    fluid_frac[t_idx].alpha_f[c_idx] = (RealType)0.0;
+}
+
 template <typename RealType>
 static __global__ void __launch_bounds__(256) kernel_fsi_classify_unresolved_slivers_gpu(
     FluidFractionTile3D<RealType>* fluid_frac,
@@ -12504,6 +12521,14 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithMPMGPU(void* mpm_s
         has_prev_alpha_f
     );
     CHECK_CUDA(cudaGetLastError());
+
+    if (has_prev_alpha_f) {
+        kernel_fsi_close_disconnected_voids_gpu<RealType><<<grid, block>>>(
+            d_fluid_frac_fsi,
+            nx, ny, nz, ntx, nty
+        );
+        CHECK_CUDA(cudaGetLastError());
+    }
 
     kernel_fsi_classify_unresolved_slivers_gpu<RealType><<<grid, block>>>(
         d_fluid_frac_fsi,

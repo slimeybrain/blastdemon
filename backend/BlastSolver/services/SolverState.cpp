@@ -45,8 +45,34 @@ std::string get_absolute_path(const std::string& path, const std::string& base_d
     return base_dir + "/" + path;
 }
 
+// ---- JsonDefaultRecorder -------------------------------------------------------------------------------------
+static thread_local JsonDefaultRecorder* g_active_default_recorder = nullptr;
+
+JsonDefaultRecorder::JsonDefaultRecorder(std::string label)
+    : m_label(std::move(label)), m_prev(g_active_default_recorder) {
+    g_active_default_recorder = this;
+}
+
+JsonDefaultRecorder::~JsonDefaultRecorder() {
+    g_active_default_recorder = m_prev;
+    if (m_keys.empty()) return;
+    std::string list;
+    const size_t kMaxListed = 40;
+    for (size_t i = 0; i < m_keys.size() && i < kMaxListed; ++i) {
+        if (i) list += ", ";
+        list += m_keys[i];
+    }
+    if (m_keys.size() > kMaxListed) list += ", ... (+" + std::to_string(m_keys.size() - kMaxListed) + " more)";
+    std::cerr << "[JSON-DEFAULTS] " << m_label << ": " << m_keys.size()
+              << " parameter(s) were NOT supplied and fell back to compiled-in defaults: " << list << std::endl;
+}
+
+void JsonDefaultRecorder::note(const std::string& key) {
+    if (g_active_default_recorder) g_active_default_recorder->m_keys.push_back(key);
+}
+
 int get_json_int(const nlohmann::json& j, const std::string& key, int default_val) {
-    if (!j.contains(key) || j[key].is_null()) return default_val;
+    if (!j.contains(key) || j[key].is_null()) { JsonDefaultRecorder::note(key); return default_val; }
     if (j[key].is_number_integer()) return j[key].get<int>();
     if (j[key].is_number_float()) return static_cast<int>(j[key].get<double>());
     if (j[key].is_string()) {
@@ -57,7 +83,7 @@ int get_json_int(const nlohmann::json& j, const std::string& key, int default_va
 }
 
 double get_json_double(const nlohmann::json& j, const std::string& key, double default_val) {
-    if (!j.contains(key) || j[key].is_null()) return default_val;
+    if (!j.contains(key) || j[key].is_null()) { JsonDefaultRecorder::note(key); return default_val; }
     if (j[key].is_number()) return j[key].get<double>();
     if (j[key].is_string()) {
         try { return std::stod(j[key].get<std::string>()); }
@@ -67,7 +93,7 @@ double get_json_double(const nlohmann::json& j, const std::string& key, double d
 }
 
 bool get_json_bool(const nlohmann::json& j, const std::string& key, bool default_val) {
-    if (!j.contains(key) || j[key].is_null()) return default_val;
+    if (!j.contains(key) || j[key].is_null()) { JsonDefaultRecorder::note(key); return default_val; }
     if (j[key].is_boolean()) return j[key].get<bool>();
     if (j[key].is_number()) return j[key].get<int>() != 0;
     if (j[key].is_string()) {

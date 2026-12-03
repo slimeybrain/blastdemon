@@ -2345,6 +2345,21 @@ function resetModelRunState(targetModelId: string): void {
     });
 }
 
+function buildStepVtkPayload(model: { filename?: string | null; nodes?: any[] } | undefined): Record<string, any> {
+    const vtkNode = model?.nodes?.find((n: any) => n.type === 'VTKOutput');
+    const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
+    const modelFilename = model?.filename ?? undefined;
+    if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
+        vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, modelFilename);
+    } else if (vtkNode && modelFilename && modelFilename.includes('/')) {
+        vtkParams.vtk_dir = resolveResourcePath('./vtk_output', modelFilename);
+    }
+    if (modelFilename) {
+        vtkParams.model_filename = modelFilename;
+    }
+    return vtkParams;
+}
+
 function executeModelCommand(modelId?: string, command: string = "INIT", extra: Record<string, any> = {}, fromGlobal: boolean = false, allowAutoRun: boolean = true) {
     let resolvedId = modelId;
     if (!resolvedId || resolvedId === 'default' || resolvedId === '0') {
@@ -2845,58 +2860,39 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             }
         } else {
             // Already initialized / paused
+            const vtkParams = buildStepVtkPayload(model);
             if (hasFEMFSI3D) {
                 sendView3DConfig(targetModelId);
-                sendWithRefreshRate({ command: "STEP_FEM_FSI_3D", modelId: targetModelId, steps, cfl, endtime });
+                sendWithRefreshRate({ command: "STEP_FEM_FSI_3D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             } else if (hasFEM3D && !has3D) {
                 sendView3DConfig(targetModelId);
                 const femNode = model?.nodes.find(n => n.type === 'FEMDomain3D');
                 const femCfl = Number(femNode?.parameters?.cfl ?? 0.3);
                 const refreshRate = stateManager.getModelRefreshRate(targetModelId);
-                sendWithRefreshRate({ command: "STEP_FEM_3D", modelId: targetModelId, steps, cfl: femCfl, endtime, refresh_rate: refreshRate });
+                sendWithRefreshRate({ command: "STEP_FEM_3D", modelId: targetModelId, steps, cfl: femCfl, endtime, refresh_rate: refreshRate, ...vtkParams });
             } else if (hasFSI3D) {
                 sendView3DConfig(targetModelId);
-                sendWithRefreshRate({ command: "STEP_FSI_3D", modelId: targetModelId, steps, cfl, endtime });
+                sendWithRefreshRate({ command: "STEP_FSI_3D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             } else if (hasMPM3D) {
                 sendView3DConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain3D');
                 const mpmCfl = Number(mpmNode?.parameters?.cfl ?? 0.3);
-                sendWithRefreshRate({ command: "STEP_MPM_3D", modelId: targetModelId, steps, cfl: mpmCfl, endtime });
+                sendWithRefreshRate({ command: "STEP_MPM_3D", modelId: targetModelId, steps, cfl: mpmCfl, endtime, ...vtkParams });
             } else if (has3D) {
                 sendView3DConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "STEP_3D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             } else if (hasFSI2D) {
                 sendContourConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "STEP_FSI_2D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             } else if (hasMPM2D) {
                 sendContourConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain2D');
                 const mpmCfl = Number(mpmNode?.parameters?.cfl ?? 0.3);
-                sendWithRefreshRate({ command: "STEP_MPM", modelId: targetModelId, steps, cfl: mpmCfl, endtime });
+                sendWithRefreshRate({ command: "STEP_MPM", modelId: targetModelId, steps, cfl: mpmCfl, endtime, ...vtkParams });
             } else if (pipeline || has2D) {
                 sendContourConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "STEP_2D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             } else {
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "STEP",    modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
             }
             markModelRunningStarted(targetModelId);
@@ -3076,58 +3072,39 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             }
         } else {
             // Already initialized / paused
+            const vtkParams = buildStepVtkPayload(model);
             if (hasFEMFSI3D) {
                 sendView3DConfig(targetModelId);
-                sendWithRefreshRate({ command: "EXEC_ALL_FEM_FSI_3D", modelId: targetModelId, cfl, endtime });
+                sendWithRefreshRate({ command: "EXEC_ALL_FEM_FSI_3D", modelId: targetModelId, cfl, endtime, ...vtkParams });
             } else if (hasFEM3D && !has3D) {
                 sendView3DConfig(targetModelId);
                 const femNode = model?.nodes.find(n => n.type === 'FEMDomain3D');
                 const femCfl = Number(femNode?.parameters?.cfl ?? 0.3);
                 const refreshRate = stateManager.getModelRefreshRate(targetModelId);
-                sendWithRefreshRate({ command: "EXEC_ALL_FEM_3D", modelId: targetModelId, cfl: femCfl, endtime, refresh_rate: refreshRate });
+                sendWithRefreshRate({ command: "EXEC_ALL_FEM_3D", modelId: targetModelId, cfl: femCfl, endtime, refresh_rate: refreshRate, ...vtkParams });
             } else if (hasFSI3D) {
                 sendView3DConfig(targetModelId);
-                sendWithRefreshRate({ command: "EXEC_ALL_FSI_3D", modelId: targetModelId, cfl, endtime });
+                sendWithRefreshRate({ command: "EXEC_ALL_FSI_3D", modelId: targetModelId, cfl, endtime, ...vtkParams });
             } else if (hasMPM3D) {
                 sendView3DConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain3D');
                 const mpmCfl = Number(mpmNode?.parameters?.cfl ?? 0.3);
-                sendWithRefreshRate({ command: "EXEC_ALL_MPM_3D", modelId: targetModelId, cfl: mpmCfl, endtime });
+                sendWithRefreshRate({ command: "EXEC_ALL_MPM_3D", modelId: targetModelId, cfl: mpmCfl, endtime, ...vtkParams });
             } else if (has3D) {
                 sendView3DConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "EXEC_ALL_3D", modelId: targetModelId, cfl, endtime, ...vtkParams });
             } else if (hasFSI2D) {
                 sendContourConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "EXEC_ALL_FSI_2D", modelId: targetModelId, cfl, endtime, ...vtkParams });
             } else if (hasMPM2D) {
                 sendContourConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain2D');
                 const mpmCfl = Number(mpmNode?.parameters?.cfl ?? 0.3);
-                sendWithRefreshRate({ command: "EXEC_ALL_MPM", modelId: targetModelId, cfl: mpmCfl, endtime });
+                sendWithRefreshRate({ command: "EXEC_ALL_MPM", modelId: targetModelId, cfl: mpmCfl, endtime, ...vtkParams });
             } else if (pipeline || has2D) {
                 sendContourConfig(targetModelId);
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "EXEC_ALL_2D", modelId: targetModelId, cfl, endtime, ...vtkParams });
             } else {
-                const vtkNode = model?.nodes.find(n => n.type === 'VTKOutput');
-                const vtkParams: Record<string, any> = vtkNode?.parameters ? { ...vtkNode.parameters } : {};
-                if (typeof vtkParams.vtk_dir === 'string' && vtkParams.vtk_dir.trim() !== '') {
-                    vtkParams.vtk_dir = resolveResourcePath(vtkParams.vtk_dir, model?.filename);
-                }
                 sendWithRefreshRate({ command: "EXEC_ALL",    modelId: targetModelId, cfl, endtime, ...vtkParams });
             }
             markModelRunningStarted(targetModelId);

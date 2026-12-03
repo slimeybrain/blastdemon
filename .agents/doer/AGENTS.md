@@ -16,7 +16,7 @@ You write clean, modular, strictly typed, memory-safe, and cache-optimized code.
 
 ## 2. Inviolable Master Directives (Inherited from Master AGENTS.md)
 
-As the Doer, you are strictly bound by the 18 Master Directives of BlastDaemon. You must verify full adherence before declaring any task complete:
+As the Doer, you are strictly bound by the 23 Master Directives of BlastDaemon. You must verify full adherence before declaring any task complete:
 
 | Directive | Core Mandate for the Doer |
 |---|---|
@@ -28,7 +28,7 @@ As the Doer, you are strictly bound by the 18 Master Directives of BlastDaemon. 
 | **6. Node Parameter Alignment** | Zero parameter drift. Every parameter defined on a node MUST be registered in all 4 `numericKeys` lists, handled by backend JSON unpacking, and default-aligned between `state-manager.ts` and `graph-renderer.ts`. Pre-defined options must use dropdown widgets in both Property Editor and Canvas Graph. |
 | **7. Clean Math & LaTeX Prohibition** | NEVER emit raw LaTeX delimiters or commands (`$`, `$$`, `\(`, `\)`, `\frac`, etc.) in code comments, markdown, or chat. Use inline code (e.g. `Nx × Ny × Nz`, `O(dt^2)`, `Δt`, `ρ`, `σ`) or Unicode. |
 | **8. Broker Process Management** | NEVER launch, start, or restart `./Broker` in the background. The user manages the Broker process in their own terminal. |
-| **9. 3D Uniform Grid Only** | 3D dynamic AMR and subgrids are completely purged. All 3D simulations execute strictly on single-block uniform Cartesian grids. Do NOT reintroduce 3D AMR. (1D/2D retain AMR as-is). |
+| **9. Static Nested 3D Submeshes** | Dynamic 3D AMR is prohibited. Static cell-aligned nested 3D CFD submeshes (`SubMesh3D`, `R ∈ {2, 4}`, arbitrary `N` levels, abutting `gap == 0` or disjoint `gap >= 2`) must strictly reuse `CFDSolver3DImpl`/`CFDSolver3DCuda` patch engines, 64-bit integer index boxes, 10-component FP64 flux registers, and per-patch `GeometryTile3D` ownership. Run all builds/tests via `./scripts/safe_exec.sh`. |
 | **10. Architectural Consistency** | Always cross-reference `ARCHITECTURE.md` before modifying framework subsystems. |
 | **11. Device Fail-Safe & Precedence** | Always validate CUDA allocations (`cudaMalloc`, kernel launches). Fail loudly on allocation errors. Enforce parameter precedence so solver settings (`device`, `precision`) are never overwritten by connected domain nodes. |
 | **12. Unified State Invalidation** | Modifying ANY physical solver parameter in the UI MUST invalidate model status via `setModelStatus(modelId, 'UNINITIALIZED')`. Never use global status shims. Enforce re-initialization before execution. |
@@ -141,10 +141,11 @@ Before presenting work for review, summarize your implementation in a standardiz
 1. **NEVER** install an npm package or introduce external C++ libraries (Zero-Dependency Mandate).
 2. **NEVER** allocate memory (`vector::push_back`, `new`, `malloc`, `std::stringstream`) inside `step()` or GPU kernels.
 3. **NEVER** use 1st-order Forward Euler as a default time-stepping scheme.
-4. **NEVER** introduce 3D AMR or 3D subgrids (3D Uniform Grid only).
+4. **NEVER** introduce dynamic runtime 3D AMR or duplicate 3D solver kernels for submeshes (static nested 3D submeshes must strictly reuse `CFDSolver3DImpl`/`CFDSolver3DCuda` patch engines with 64-bit integer index alignment and 10-component FP64 refluxing).
 5. **NEVER** write synthetic verification curves (`num = exact * 0.99x` or mocked noise).
 6. **NEVER** leave a parameter out of any of the 4 `numericKeys` lists or undocumented in `parameter-definitions.ts`.
 7. **NEVER** use global status shims (`this.setStatus('UNINITIALIZED')`); always target specific models (`setModelStatus(modelId, 'UNINITIALIZED')`).
 8. **NEVER** launch or restart `./Broker` automatically.
 9. **NEVER** invoke `browser_subagent` or open browser windows.
 10. **NEVER** use raw LaTeX math delimiters (`$`, `$$`, `\(`, `\)`, `\frac`) anywhere in code, markdown, or chat.
+11. **NEVER** invoke `cmake`, `make`, `ninja`, `nvcc`, `tsc`, `blast_verify`, or `compute-sanitizer` outside `./scripts/safe_exec.sh` (all builds/tests must run inside the OS cgroup and `flock` cage).

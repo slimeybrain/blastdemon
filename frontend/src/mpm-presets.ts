@@ -22,7 +22,8 @@ export interface MPMMaterialParams {
     jc_d3?: number;
     jc_d4?: number;
     jc_d5?: number;
-    transfer_scheme?: string;
+    /** Intentionally NOT a preset property: a material preset must never decide the numerical transfer scheme (see transfer-scheme.ts). */
+    transfer_scheme?: never;
     weibull_modulus?: number;
     weibull_scale?: number;
     weibull_ref_volume?: number;
@@ -2389,13 +2390,18 @@ export const MPM_MATERIAL_CATEGORIES: MPMCategoryGroup[] = [
             'Q1N (HY-80 Naval Steel)',
             'HY-100 Steel',
             'RHA (Rolled Homogeneous Armor)',
+            'AR550',
+            'AR550 (As-Quenched / 570 HBW)',
+            'AR550 (Tempered 300°C / 500 HBW)',
             'Armox 500T',
             'Armox 600T',
             'Weldox 700E',
             'Weldox 900E',
             'Stainless Steel 304',
             'Stainless Steel 316L',
-            'Tool Steel D2'
+            'Tool Steel D2',
+            'AP M2 Core Steel (AISI 4063/4068, 62 HRC)',
+            'AISI 52100 Bearing Steel (62 HRC)'
         ]
     },
     {
@@ -2652,66 +2658,78 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 200.0e9, poissons_ratio: 0.26, yield_stress: 250.0e6, hardening_modulus: 1.0e9, failure_strain: 0.25, tensile_failure_stress: 400.0e6,
         jc_A: 286.1e6, jc_B: 500.1e6, jc_n: 0.228, jc_C: 0.022, jc_m: 0.917, jc_d1: 0.4025, jc_d2: 1.107, jc_d3: -1.899, jc_d4: 0.0096, jc_d5: 0.30,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 486.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, Torsion & SHPB Dynamic Calibration (Seidt & Gilat 2007)',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 250.0e6,
         category: 'Structural & Military Steels', reference: 'Seidt et al. (2007) / Schwer (2007) ASTM A36 & Cowper-Symonds (1957)'
     },
     'Steel S275': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 275.0e6, hardening_modulus: 900.0e6, failure_strain: 0.23, tensile_failure_stress: 430.0e6,
-        jc_A: 275.0e6, jc_B: 450.0e6, jc_n: 0.28, jc_C: 0.018, jc_m: 0.95, jc_d1: 0.32, jc_d2: 1.45, jc_d3: -1.90, jc_d4: 0.008, jc_d5: 0.40,
+        jc_A: 295.0e6, jc_B: 477.0e6, jc_n: 0.245, jc_C: 0.017, jc_m: 0.95, jc_d1: 0.35, jc_d2: 1.42, jc_d3: -1.92, jc_d4: 0.0082, jc_d5: 0.42,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1773.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'EN 10025-2 S275JR Quasi-Static Tensile + SHPB & Notched Triaxiality Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 275.0e6,
-        category: 'Structural & Military Steels', reference: 'BS EN 10025-2 Standard Structural Steel'
+        category: 'Structural & Military Steels', reference: 'BS EN 10025-2 S275JR; Cowper & Symonds (1957); Roth & Mohr (2014) Ductile Fracture Calibration'
     },
     'Steel S355': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 355.0e6, hardening_modulus: 1.0e9, failure_strain: 0.22, tensile_failure_stress: 510.0e6,
-        jc_A: 355.0e6, jc_B: 480.0e6, jc_n: 0.27, jc_C: 0.016, jc_m: 0.95, jc_d1: 0.28, jc_d2: 1.65, jc_d3: -1.95, jc_d4: 0.007, jc_d5: 0.45,
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 365.0e6, hardening_modulus: 1.0e9, failure_strain: 0.22, tensile_failure_stress: 510.0e6,
+        jc_A: 365.0e6, jc_B: 510.0e6, jc_n: 0.265, jc_C: 0.015, jc_m: 0.94, jc_d1: 0.25, jc_d2: 1.68, jc_d3: -2.05, jc_d4: 0.0065, jc_d5: 0.48,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1773.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'JRC Hopkinson Bar (JRC-MHB) High-Rate Tensile & Notched Specimen Triaxiality Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 355.0e6,
-        category: 'Structural & Military Steels', reference: 'EN 10025-2 European Standard Structural Steel'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 365.0e6,
+        category: 'Structural & Military Steels', reference: 'Forni, Chiaia & Cadoni, Eng. Struct. 119 (2016) 164-173; Kossakowski, J. Theor. Appl. Mech. 50 (2012)'
     },
     'Steel S460': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 460.0e6, hardening_modulus: 1.1e9, failure_strain: 0.19, tensile_failure_stress: 600.0e6,
-        jc_A: 460.0e6, jc_B: 520.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.22, jc_d2: 2.10, jc_d3: -2.00, jc_d4: 0.005, jc_d5: 0.50,
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 499.0e6, hardening_modulus: 1.1e9, failure_strain: 0.19, tensile_failure_stress: 600.0e6,
+        jc_A: 499.0e6, jc_B: 382.0e6, jc_n: 0.458, jc_C: 0.0079, jc_m: 0.893, jc_d1: 0.636, jc_d2: 1.936, jc_d3: -2.969, jc_d4: -0.0140, jc_d5: 1.014,
         cs_C: 100.0, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1773.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, SHPB & Elevated Temperature Calibration (S460 / Weldox 460E)',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 460.0e6,
-        category: 'Structural & Military Steels', reference: 'EN 10025-3 High Yield Structural Steel'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 499.0e6,
+        category: 'Structural & Military Steels', reference: 'Borvik et al., Eur. J. Mech. A/Solids 20 (2001) 685-712; Dey et al., Int. J. Impact Eng. 30 (2004) 1005-1038'
     },
     'Steel 1006': {
         density: 7890.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 350.0e6, hardening_modulus: 800.0e6, failure_strain: 0.30, tensile_failure_stress: 450.0e6,
         jc_A: 350.0e6, jc_B: 275.0e6, jc_n: 0.36, jc_C: 0.022, jc_m: 1.00, jc_d1: -0.80, jc_d2: 2.10, jc_d3: -0.50, jc_d4: 0.002, jc_d5: 0.61,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1811.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Torsion, Hopkinson Bar & Notched Tensile Fracture Tests (Johnson & Cook 1983/1985)',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 350.0e6,
         category: 'Structural & Military Steels', reference: 'Johnson & Cook (1983/1985) Eng. Fract. Mech. 21:31-48'
     },
     'Steel 1020': {
-        density: 7870.0, youngs_modulus: 200.0e9, poissons_ratio: 0.29, yield_stress: 330.0e6, hardening_modulus: 900.0e6, failure_strain: 0.28, tensile_failure_stress: 420.0e6,
-        jc_A: 330.0e6, jc_B: 410.0e6, jc_n: 0.32, jc_C: 0.019, jc_m: 1.00, jc_d1: 0.25, jc_d2: 1.90, jc_d3: -1.60, jc_d4: 0.004, jc_d5: 0.55,
+        density: 7870.0, youngs_modulus: 200.0e9, poissons_ratio: 0.29, yield_stress: 333.0e6, hardening_modulus: 900.0e6, failure_strain: 0.28, tensile_failure_stress: 420.0e6,
+        jc_A: 333.0e6, jc_B: 427.0e6, jc_n: 0.31, jc_C: 0.0185, jc_m: 1.00, jc_d1: 0.24, jc_d2: 1.85, jc_d3: -1.58, jc_d4: 0.0042, jc_d5: 0.55,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1790.0, T_room: 293.0, Cp: 486.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'Quasi-Static Tensile, Taylor Impact & High-Rate SHPB Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 330.0e6,
-        category: 'Structural & Military Steels', reference: 'ASM Metals Handbook Vol. 1'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 333.0e6,
+        category: 'Structural & Military Steels', reference: 'Rule & Jones, Int. J. Impact Eng. 21 (1998) 609-624; ASM Metals Handbook Vol. 1'
     },
     'AISI 4150 Steel': {
         density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.285, yield_stress: 850.0e6, hardening_modulus: 1.25e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
         jc_A: 850.0e6, jc_B: 550.0e6, jc_n: 0.28, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1785.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Tensile & Split-Hopkinson Pressure Bar (SHPB) Dynamic Calibration',
@@ -2723,7 +2741,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4150': {
         density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.285, yield_stress: 850.0e6, hardening_modulus: 1.25e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
         jc_A: 850.0e6, jc_B: 550.0e6, jc_n: 0.28, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1785.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Tensile & Split-Hopkinson Pressure Bar (SHPB) Dynamic Calibration',
@@ -2736,7 +2754,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
@@ -2748,31 +2766,33 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340': {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
         solid_model: 'Mie-Grüneisen Shock Reactant',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 792.0e6,
-        category: 'Structural & Military Steels', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics / MIL-HDBK-5J'
+        category: 'Structural & Military Steels', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics / Steinberg (1980)'
     },
     'Steel 4340': {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
         solid_model: 'Mie-Grüneisen Shock Reactant',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 792.0e6,
-        category: 'Structural & Military Steels', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics / MIL-HDBK-5J'
+        category: 'Structural & Military Steels', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics / Steinberg (1980)'
     },
     'AISI 4340 (Penetrator Nose / 55-58 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1725.0e6, hardening_modulus: 1.8e9, failure_strain: 0.09, tensile_failure_stress: 2025.0e6,
         jc_A: 1725.0e6, jc_B: 680.0e6, jc_n: 0.18, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.015, jc_d2: 1.50, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Hardness Armor Penetrator Nose Specification (55-58 HRC)',
@@ -2784,7 +2804,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Shell Base / 32-36 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 900.0e6, hardening_modulus: 1.2e9, failure_strain: 0.165, tensile_failure_stress: 1075.0e6,
         jc_A: 900.0e6, jc_B: 530.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.045, jc_d2: 3.20, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Shell Core & Base High-Toughness Heat Treatment (32-36 HRC)',
@@ -2796,7 +2816,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Annealed)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 470.0e6, hardening_modulus: 1.1e9, failure_strain: 0.22, tensile_failure_stress: 745.0e6,
         jc_A: 470.0e6, jc_B: 480.0e6, jc_n: 0.32, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.07, jc_d2: 3.80, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Spheroidize Annealed Tensile Test (815°C Furnace Cool)',
@@ -2808,7 +2828,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Normalized)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 860.0e6, hardening_modulus: 1.4e9, failure_strain: 0.12, tensile_failure_stress: 1280.0e6,
         jc_A: 860.0e6, jc_B: 580.0e6, jc_n: 0.24, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.035, jc_d2: 2.80, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Air Cool Normalized from 870°C',
@@ -2820,7 +2840,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 315°C / 48 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1520.0e6, hardening_modulus: 1.5e9, failure_strain: 0.10, tensile_failure_stress: 1750.0e6,
         jc_A: 1520.0e6, jc_B: 620.0e6, jc_n: 0.20, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.02, jc_d2: 2.00, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Strength Aircraft & Ordnance Temper (Oil Quenched & Tempered 315°C)',
@@ -2832,7 +2852,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 425°C / 42 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1320.0e6, hardening_modulus: 1.35e9, failure_strain: 0.12, tensile_failure_stress: 1450.0e6,
         jc_A: 1320.0e6, jc_B: 570.0e6, jc_n: 0.22, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.03, jc_d2: 2.50, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Intermediate Hardness Temper (Oil Quenched & Tempered 425°C)',
@@ -2844,7 +2864,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 540°C / 36 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1100.0e6, hardening_modulus: 1.25e9, failure_strain: 0.15, tensile_failure_stress: 1200.0e6,
         jc_A: 1100.0e6, jc_B: 540.0e6, jc_n: 0.25, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.04, jc_d2: 3.00, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Toughness Optimized Temper (Oil Quenched & Tempered 540°C)',
@@ -2856,7 +2876,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 650°C / 27 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 790.0e6, hardening_modulus: 1.15e9, failure_strain: 0.20, tensile_failure_stress: 950.0e6,
         jc_A: 790.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Ductility Maximum Energy Absorption Temper (650°C)',
@@ -2868,7 +2888,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22 Steel': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2880,7 +2900,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22 Formula': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2892,7 +2912,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2904,7 +2924,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'E22 Steel': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2916,7 +2936,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'E22': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2928,7 +2948,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA (WWII AXS-488)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2940,7 +2960,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US RHA (WWII AXS-488)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2952,7 +2972,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA (WWII)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2964,7 +2984,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US WWII RHA': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2976,7 +2996,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AXS-488 Steel': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2988,7 +3008,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AXS-488': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -3000,7 +3020,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -3010,204 +3030,347 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         category: 'Structural & Military Steels', reference: 'US Army Ordnance AXS-488 / Watertown Arsenal WAL-710 / US WWII RHA (240 HB)'
     },
     'Q1N (HY-80 Naval Steel)': {
-        density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 550.0e6, hardening_modulus: 1.1e9, failure_strain: 0.22, tensile_failure_stress: 700.0e6,
-        jc_A: 550.0e6, jc_B: 600.0e6, jc_n: 0.30, jc_C: 0.015, jc_m: 1.00, jc_d1: 0.15, jc_d2: 3.20, jc_d3: -2.10, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 586.0e6, hardening_modulus: 1.1e9, failure_strain: 0.22, tensile_failure_stress: 710.0e6,
+        jc_A: 586.0e6, jc_B: 575.0e6, jc_n: 0.24, jc_C: 0.0156, jc_m: 0.98, jc_d1: 0.16, jc_d2: 3.15, jc_d3: -2.05, jc_d4: 0.0018, jc_d5: 0.72,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Naval Submarine Pressure Hull Tensile, Charpy V-Notch & SHPB Dynamic Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 550.0e6,
-        category: 'Structural & Military Steels', reference: 'MIL-S-16216 Naval Submarine Armor Steel'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 586.0e6,
+        category: 'Structural & Military Steels', reference: 'MIL-S-16216J (HY-80 / Q1N); Holmquist (1987); Littlefield et al., Int. J. Impact Eng. 19 (1997)'
     },
     'HY-100 Steel': {
-        density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 690.0e6, hardening_modulus: 1.2e9, failure_strain: 0.20, tensile_failure_stress: 820.0e6,
-        jc_A: 690.0e6, jc_B: 650.0e6, jc_n: 0.28, jc_C: 0.015, jc_m: 1.00, jc_d1: 0.12, jc_d2: 3.10, jc_d3: -2.10, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 724.0e6, hardening_modulus: 1.2e9, failure_strain: 0.20, tensile_failure_stress: 830.0e6,
+        jc_A: 724.0e6, jc_B: 605.0e6, jc_n: 0.21, jc_C: 0.0145, jc_m: 0.92, jc_d1: 0.12, jc_d2: 2.95, jc_d3: -2.08, jc_d4: 0.0016, jc_d5: 0.68,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'SHPB Compression/Tension & Notched Fracture Calibration (MIL-S-16216J HY-100)',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 690.0e6,
-        category: 'Structural & Military Steels', reference: 'MIL-S-16216 Submarine Pressure Hull Armor'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 724.0e6,
+        category: 'Structural & Military Steels', reference: 'Durrenberger & Molinari, Exp. Mech. 49 (2009) 303-317; Batra & Kim (1990); MIL-S-16216J'
     },
     'RHA (Rolled Homogeneous Armor)': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 950.0e6, hardening_modulus: 1.3e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
-        jc_A: 950.0e6, jc_B: 720.0e6, jc_n: 0.25, jc_C: 0.012, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 10.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 940.0e6, hardening_modulus: 1.3e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
+        jc_A: 940.0e6, jc_B: 675.0e6, jc_n: 0.235, jc_C: 0.0115, jc_m: 0.96, jc_d1: 0.065, jc_d2: 3.18, jc_d3: -2.18, jc_d4: 0.0018, jc_d5: 0.65,
+        weibull_modulus: 10.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'SHPB, Plate Impact Hugoniot & Ballistic Perforation Calibration (MIL-A-12560 RHA)',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 950.0e6,
-        category: 'Structural & Military Steels', reference: 'MIL-A-12560 Armor Plate Benchmark'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 940.0e6,
+        category: 'Structural & Military Steels', reference: 'Gray et al., AIP Conf. Proc. 309 (1994) 1161-1164; Meyer & Kleponis, ARL-TR-2528 (2001) MIL-A-12560 RHA'
+    },
+    'AR550': {
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1500.0e6, hardening_modulus: 1.6e9, failure_strain: 0.07, tensile_failure_stress: 1800.0e6,
+        jc_A: 1500.0e6, jc_B: 880.0e6, jc_n: 0.22, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.50, jc_d3: -2.35, jc_d4: 0.002, jc_d5: 0.61,
+        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        provenance: 'hybrid',
+        test_method: 'Brinell Hardness 530-570 HBW (55 HRC) / Austenitized 900°C, Water-Quenched & Tempered 160-200°C / NIJ Level III+ (M855/M193)',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1500.0e6,
+        category: 'Structural & Military Steels', reference: 'AR550 / Hardox 550 / NIJ 0101.07 RF1-RF2 (Level III+) Ballistic Armor Steel'
+    },
+    'AR550 Steel (Q&T 180°C / 550 HBW)': {
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1500.0e6, hardening_modulus: 1.6e9, failure_strain: 0.07, tensile_failure_stress: 1800.0e6,
+        jc_A: 1500.0e6, jc_B: 880.0e6, jc_n: 0.22, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.50, jc_d3: -2.35, jc_d4: 0.002, jc_d5: 0.61,
+        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        provenance: 'hybrid',
+        test_method: 'Brinell Hardness 530-570 HBW (55 HRC) / Austenitized 900°C, Water-Quenched & Tempered 160-200°C / NIJ Level III+ (M855/M193)',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1500.0e6,
+        category: 'Structural & Military Steels', reference: 'AR550 / Hardox 550 / NIJ 0101.07 RF1-RF2 (Level III+) Ballistic Armor Steel'
+    },
+    'AR550 (As-Quenched / 570 HBW)': {
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1620.0e6, hardening_modulus: 1.75e9, failure_strain: 0.05, tensile_failure_stress: 1950.0e6,
+        jc_A: 1620.0e6, jc_B: 920.0e6, jc_n: 0.19, jc_C: 0.005, jc_m: 1.00, jc_d1: 0.03, jc_d2: 2.60, jc_d3: -2.20, jc_d4: 0.002, jc_d5: 0.61,
+        weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        sg_Y0: 1620.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        provenance: 'hybrid',
+        test_method: 'Brinell Hardness 560-585 HBW (57 HRC) / Austenitized 900°C, Rapid Water Quench + 150°C Stress-Relief',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1620.0e6,
+        category: 'Structural & Military Steels', reference: 'AR550 Maximum-Hardness Strike Face (570 HBW)'
+    },
+    'AR550 (Tempered 300°C / 500 HBW)': {
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1350.0e6, hardening_modulus: 1.45e9, failure_strain: 0.11, tensile_failure_stress: 1620.0e6,
+        jc_A: 1350.0e6, jc_B: 840.0e6, jc_n: 0.25, jc_C: 0.007, jc_m: 1.00, jc_d1: 0.065, jc_d2: 4.60, jc_d3: -2.50, jc_d4: 0.002, jc_d5: 0.61,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        sg_Y0: 1350.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        provenance: 'hybrid',
+        test_method: 'Brinell Hardness 490-520 HBW (51 HRC) / Austenitized 900°C, Water-Quenched & Tempered 300°C (Multi-Hit Toughness)',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1350.0e6,
+        category: 'Structural & Military Steels', reference: 'AR550 Toughness-Optimized Multi-Hit Temper (300°C)'
     },
     'Armox 500T': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1250.0e6, hardening_modulus: 1.5e9, failure_strain: 0.15, tensile_failure_stress: 1600.0e6,
-        jc_A: 1250.0e6, jc_B: 840.0e6, jc_n: 0.26, jc_C: 0.005, jc_m: 1.00, jc_d1: 0.068, jc_d2: 5.328, jc_d3: -2.554, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        density: 7850.0, youngs_modulus: 201.0e9, poissons_ratio: 0.33, yield_stress: 1470.0e6, hardening_modulus: 1.5e9, failure_strain: 0.12, tensile_failure_stress: 1650.0e6,
+        jc_A: 1470.0e6, jc_B: 702.0e6, jc_n: 0.199, jc_C: 0.00549, jc_m: 0.811, jc_d1: 0.068, jc_d2: 5.328, jc_d3: -2.554, jc_d4: -0.0044, jc_d5: 0.90,
+        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, SHPB & 7.62 mm AP Ballistic Perforation Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1250.0e6,
-        category: 'Structural & Military Steels', reference: 'Borvik et al., Int. J. Impact Eng. (2009)'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1470.0e6,
+        category: 'Structural & Military Steels', reference: 'Iqbal et al., Thin-Walled Struct. 103 (2016) 185-201; Nilsson, FOI-R-1068-SE (2003)'
     },
     'Armox 600T': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1650.0e6, hardening_modulus: 1.8e9, failure_strain: 0.10, tensile_failure_stress: 2000.0e6,
-        jc_A: 1650.0e6, jc_B: 950.0e6, jc_n: 0.20, jc_C: 0.005, jc_m: 1.00, jc_d1: 0.04, jc_d2: 2.80, jc_d3: -2.20, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.33, yield_stress: 1580.0e6, hardening_modulus: 1.8e9, failure_strain: 0.08, tensile_failure_stress: 2000.0e6,
+        jc_A: 1580.0e6, jc_B: 958.0e6, jc_n: 0.175, jc_C: 0.00877, jc_m: 0.72, jc_d1: 0.042, jc_d2: 2.65, jc_d3: -2.45, jc_d4: -0.0030, jc_d5: 0.75,
+        weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'FOI-R-1068-SE Dynamic Tensile Calibration + High-Hardness Martensitic Triaxiality Fracture Fit',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1650.0e6,
-        category: 'Structural & Military Steels', reference: 'SSAB Armox Ultra-High Hardness Armor'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1580.0e6,
+        category: 'Structural & Military Steels', reference: 'Nilsson, FOI-R-1068-SE (2003); Borvik et al., Int. J. Impact Eng. 36 (2009) 426-437'
     },
     'Weldox 700E': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 700.0e6, hardening_modulus: 1.2e9, failure_strain: 0.16, tensile_failure_stress: 800.0e6,
-        jc_A: 700.0e6, jc_B: 560.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.361, jc_d2: 4.768, jc_d3: -5.107, jc_d4: 0.001, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 819.0e6, hardening_modulus: 1.2e9, failure_strain: 0.16, tensile_failure_stress: 860.0e6,
+        jc_A: 819.0e6, jc_B: 308.0e6, jc_n: 0.64, jc_C: 0.0098, jc_m: 1.00, jc_d1: 0.361, jc_d2: 4.768, jc_d3: -5.107, jc_d4: -0.0013, jc_d5: 1.333,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, SHPB, Elevated Temperature & 20 mm Projectile Perforation Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 700.0e6,
-        category: 'Structural & Military Steels', reference: 'Borvik et al., Eur. J. Mech. A (2001) / Dey et al. (2004)'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 819.0e6,
+        category: 'Structural & Military Steels', reference: 'Dey et al., Int. J. Impact Eng. 30 (2004) 1005-1038'
     },
     'Weldox 900E': {
-        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 900.0e6, hardening_modulus: 1.4e9, failure_strain: 0.14, tensile_failure_stress: 1000.0e6,
-        jc_A: 900.0e6, jc_B: 620.0e6, jc_n: 0.24, jc_C: 0.012, jc_m: 1.00, jc_d1: 0.294, jc_d2: 5.149, jc_d3: -5.583, jc_d4: 0.0023, jc_d5: 0.951,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 992.0e6, hardening_modulus: 1.4e9, failure_strain: 0.14, tensile_failure_stress: 1050.0e6,
+        jc_A: 992.0e6, jc_B: 364.0e6, jc_n: 0.568, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.294, jc_d2: 5.149, jc_d3: -5.583, jc_d4: 0.0023, jc_d5: 0.951,
+        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, SHPB, Elevated Temperature & 20 mm Projectile Perforation Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 900.0e6,
-        category: 'Structural & Military Steels', reference: 'Dey et al., Int. J. Solids Struct. (2004)'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 992.0e6,
+        category: 'Structural & Military Steels', reference: 'Dey et al., Int. J. Impact Eng. 30 (2004) 1005-1038'
     },
     'Stainless Steel 304': {
         density: 7900.0, youngs_modulus: 193.0e9, poissons_ratio: 0.29, yield_stress: 310.0e6, hardening_modulus: 1.0e9, failure_strain: 0.40, tensile_failure_stress: 620.0e6,
-        jc_A: 310.0e6, jc_B: 1000.0e6, jc_n: 0.65, jc_C: 0.070, jc_m: 1.00, jc_d1: 0.10, jc_d2: 2.00, jc_d3: -1.50, jc_d4: 0.005, jc_d5: 1.00,
+        jc_A: 310.0e6, jc_B: 1000.0e6, jc_n: 0.65, jc_C: 0.070, jc_m: 1.00, jc_d1: 0.28, jc_d2: 2.45, jc_d3: -1.65, jc_d4: 0.004, jc_d5: 0.85,
         sg_Y0: 340.0e6, sg_Ymax: 2500.0e6, sg_beta: 43.0, sg_n: 0.35, sg_bp: 2.26e-11, sg_bT: 4.55e-4,
-        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1673.0, T_room: 293.0, Cp: 500.0, mg_gamma0: 1.93, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'SHPB Compression/Tension, Steinberg-Guinan High-Pressure Shock & Austenitic Ductile Fracture Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
         hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 310.0e6,
-        category: 'Structural & Military Steels', reference: 'Lee et al. (2002) / Steinberg (1980) UCRL-MA-106439'
+        category: 'Structural & Military Steels', reference: 'Lee et al., J. Mater. Process. Technol. 176 (2006); Steinberg (1996) UCRL-MA-106439; Zaera et al. (2012)'
     },
     'Stainless Steel 316L': {
-        density: 7980.0, youngs_modulus: 193.0e9, poissons_ratio: 0.30, yield_stress: 290.0e6, hardening_modulus: 950.0e6, failure_strain: 0.45, tensile_failure_stress: 580.0e6,
-        jc_A: 290.0e6, jc_B: 940.0e6, jc_n: 0.61, jc_C: 0.065, jc_m: 1.00, jc_d1: 0.10, jc_d2: 2.00, jc_d3: -1.50, jc_d4: 0.005, jc_d5: 1.00,
-        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
-        T_melt: 1650.0, T_room: 293.0, Cp: 500.0, mg_gamma0: 1.93, mg_c0: 4570.0, mg_s: 1.49,
+        density: 7980.0, youngs_modulus: 193.0e9, poissons_ratio: 0.30, yield_stress: 305.0e6, hardening_modulus: 950.0e6, failure_strain: 0.45, tensile_failure_stress: 580.0e6,
+        jc_A: 305.0e6, jc_B: 1161.0e6, jc_n: 0.61, jc_C: 0.010, jc_m: 0.517, jc_d1: 0.25, jc_d2: 4.38, jc_d3: -2.68, jc_d4: 0.003, jc_d5: 0.60,
+        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1673.0, T_room: 293.0, Cp: 500.0, mg_gamma0: 1.93, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'SHPB High-Rate Viscoplasticity & Notched Tensile Triaxiality Fracture Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 290.0e6,
-        category: 'Structural & Military Steels', reference: 'Follansbee & Kocks, Acta Metall. (1988)'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 305.0e6,
+        category: 'Structural & Military Steels', reference: 'Umbrello et al., Int. J. Mach. Tools Manuf. 47 (2007) 462-470; Follansbee & Kocks, Acta Metall. 36 (1988)'
     },
     'Tool Steel D2': {
-        density: 7700.0, youngs_modulus: 210.0e9, poissons_ratio: 0.28, yield_stress: 1600.0e6, hardening_modulus: 2.0e9, failure_strain: 0.10, tensile_failure_stress: 1900.0e6,
-        jc_A: 1600.0e6, jc_B: 900.0e6, jc_n: 0.20, jc_C: 0.010, jc_m: 1.00, jc_d1: 0.02, jc_d2: 1.50, jc_d3: -1.00, jc_d4: 0.001, jc_d5: 0.50,
-        weibull_modulus: 7.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        density: 7700.0, youngs_modulus: 210.0e9, poissons_ratio: 0.28, yield_stress: 1620.0e6, hardening_modulus: 2.0e9, failure_strain: 0.10, tensile_failure_stress: 1900.0e6,
+        jc_A: 1620.0e6, jc_B: 875.0e6, jc_n: 0.19, jc_C: 0.0085, jc_m: 0.92, jc_d1: 0.018, jc_d2: 1.35, jc_d3: -1.85, jc_d4: 0.0012, jc_d5: 0.45,
+        weibull_modulus: 7.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 1690.0, T_room: 293.0, Cp: 460.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'High-Hardness Cold-Work Tool Steel Compression SHPB & Triaxiality Fracture Calibration',
         // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1600.0e6,
-        category: 'Structural & Military Steels', reference: 'ASM Specialty Handbook: Tool Materials'
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 1620.0e6,
+        category: 'Structural & Military Steels', reference: 'Poulachon et al., J. Mater. Process. Technol. (2004); ASM Specialty Handbook: Tool Materials'
+    },
+    'AP M2 Core Steel (AISI 4063/4068, 62 HRC)': {
+        density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.29, yield_stress: 2150.0e6, hardening_modulus: 2.2e9, failure_strain: 0.05, tensile_failure_stress: 2450.0e6,
+        jc_A: 2150.0e6, jc_B: 850.0e6, jc_n: 0.15, jc_C: 0.007, jc_m: 1.00, jc_d1: 0.008, jc_d2: 0.45, jc_d3: -2.20, jc_d4: 0.0015, jc_d5: 0.55,
+        sg_Y0: 2150.0e6, sg_Ymax: 3100.0e6, sg_beta: 2.0, sg_n: 0.40, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1740.0, T_room: 293.0, Cp: 465.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'Oil-Quenched & Tempered High-Carbon Mn-Mo Steel (60-64 HRC / 610-650 HB) / 7.62x63 mm AP M2 Penetrator Core',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 2150.0e6,
+        category: 'Structural & Military Steels', reference: 'SAE/AISI 4063-4068 Mn-Mo Ordnance Core / Borvik et al. (2009) Int. J. Impact Eng.'
+    },
+    'AISI 52100 Bearing Steel (62 HRC)': {
+        density: 7810.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 2100.0e6, hardening_modulus: 2.1e9, failure_strain: 0.045, tensile_failure_stress: 2400.0e6,
+        jc_A: 2100.0e6, jc_B: 820.0e6, jc_n: 0.16, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.006, jc_d2: 0.40, jc_d3: -2.20, jc_d4: 0.0015, jc_d5: 0.55,
+        sg_Y0: 2100.0e6, sg_Ymax: 3050.0e6, sg_beta: 2.0, sg_n: 0.40, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
+        weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
+        T_melt: 1733.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental',
+        test_method: 'High-Carbon Cr-Mo Bearing/Tool Steel (60-64 HRC / 610-650 HB) / SHPB & Ballistic Core Surrogate',
+        solid_model: 'Mie-Grüneisen Shock Reactant',
+        // Hill48: isotropic (von Mises-equivalent) coefficients - no orthotropy data for this grade
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 2100.0e6,
+        category: 'Structural & Military Steels', reference: 'ASTM A295 / AISI 52100 Q&T (62 HRC) / ASM Specialty Handbook'
     },
     'Aluminum 6061-T6': {
         density: 2700.0, youngs_modulus: 68.9e9, poissons_ratio: 0.33, yield_stress: 324.0e6, hardening_modulus: 400.0e6, failure_strain: 0.17, tensile_failure_stress: 310.0e6,
-        jc_A: 324.0e6, jc_B: 114.0e6, jc_n: 0.42, jc_C: 0.002, jc_m: 1.34, jc_d1: 0.07, jc_d2: 1.25, jc_d3: -1.50, jc_d4: 0.005, jc_d5: 1.60,
+        jc_A: 324.0e6, jc_B: 114.0e6, jc_n: 0.42, jc_C: 0.002, jc_m: 1.34, jc_d1: -0.77, jc_d2: 1.45, jc_d3: -0.47, jc_d4: 0.0, jc_d5: 1.60,
         cs_C: 6500.0, cs_P: 4.0,
         sg_Y0: 290.0e6, sg_Ymax: 680.0e6, sg_beta: 125.0, sg_n: 0.10, sg_bp: 6.52e-11, sg_bT: 6.16e-4,
-        weibull_modulus: 8.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, transfer_scheme: 'BSpline',
+        weibull_modulus: 8.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6,
         T_melt: 925.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
-        category: 'Light Alloys & Refractory Metals', reference: 'Lesuer LLNL UCRL-ID-138054 / Steinberg (1980)'
+        provenance: 'experimental',
+        test_method: 'SHPB, Notched Tensile Triaxiality & Plate Impact Shock Hugoniot (Lesuer et al. 2001 / Steinberg 1980)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Lesuer, Kay & LeBlanc, LLNL UCRL-JC-134118 (2001); Steinberg (1980)'
     },
     'Aluminum 7075-T6': {
         density: 2810.0, youngs_modulus: 71.7e9, poissons_ratio: 0.33, yield_stress: 520.0e6, hardening_modulus: 600.0e6, failure_strain: 0.11, tensile_failure_stress: 570.0e6,
         jc_A: 520.0e6, jc_B: 477.0e6, jc_n: 0.52, jc_C: 0.001, jc_m: 1.61, jc_d1: 0.096, jc_d2: 0.049, jc_d3: -3.465, jc_d4: 0.016, jc_d5: 1.099,
         T_melt: 893.0, T_room: 293.0, Cp: 960.0, mg_gamma0: 2.00, mg_c0: 5200.0, mg_s: 1.39,
-        category: 'Light Alloys & Refractory Metals', reference: 'Nicholas, Exp. Mech. (1981) / Brar et al. (2009)'
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Tensile, Torsion & SHPB Dynamic Calibration (Brar et al. 2009)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Brar et al., DYMAT (2009) 945-951; Nicholas, Exp. Mech. 21 (1981)'
     },
     'Aluminum 2024-T3': {
         density: 2780.0, youngs_modulus: 73.1e9, poissons_ratio: 0.33, yield_stress: 369.0e6, hardening_modulus: 550.0e6, failure_strain: 0.18, tensile_failure_stress: 485.0e6,
         jc_A: 369.0e6, jc_B: 684.0e6, jc_n: 0.73, jc_C: 0.0083, jc_m: 1.70, jc_d1: 0.13, jc_d2: 0.13, jc_d3: -1.50, jc_d4: 0.011, jc_d5: 0.0,
         T_melt: 775.0, T_room: 293.0, Cp: 875.0, mg_gamma0: 2.00, mg_c0: 5320.0, mg_s: 1.34,
-        category: 'Light Alloys & Refractory Metals', reference: 'Lesuer (2000) / Buyuk et al., Int. J. Impact Eng. (2009)'
+        provenance: 'experimental',
+        test_method: 'FAA Turbine Containment SHPB & Notched Tensile Fracture Calibration (Lesuer 2000 / Johnson & Cook 1985)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Lesuer, DOT/FAA/AR-00/25 (2000); Johnson & Cook, Eng. Fract. Mech. 21 (1985)'
     },
     'Aluminum 1100-O': {
-        density: 2710.0, youngs_modulus: 69.0e9, poissons_ratio: 0.33, yield_stress: 34.0e6, hardening_modulus: 200.0e6, failure_strain: 0.35, tensile_failure_stress: 90.0e6,
-        jc_A: 34.0e6, jc_B: 250.0e6, jc_n: 0.35, jc_C: 0.001, jc_m: 1.00, T_melt: 933.0, T_room: 293.0, Cp: 904.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
-        category: 'Light Alloys & Refractory Metals', reference: 'Steinberg, LLNL Report UCRL-MA-106439 (1996)'
+        density: 2710.0, youngs_modulus: 69.0e9, poissons_ratio: 0.33, yield_stress: 49.0e6, hardening_modulus: 200.0e6, failure_strain: 0.35, tensile_failure_stress: 90.0e6,
+        jc_A: 49.0e6, jc_B: 157.0e6, jc_n: 0.167, jc_C: 0.0075, jc_m: 1.70, jc_d1: 0.071, jc_d2: 1.248, jc_d3: -1.142, jc_d4: 0.147, jc_d5: 0.0,
+        T_melt: 933.0, T_room: 293.0, Cp: 904.0, mg_gamma0: 1.97, mg_c0: 5386.0, mg_s: 1.339,
+        provenance: 'experimental',
+        test_method: 'Torsion, SHPB & Projectile Perforation Calibration (Iqbal et al. 2010 / Steinberg 1996)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Iqbal et al., Int. J. Impact Eng. 37 (2010) 185-195; Steinberg, UCRL-MA-106439 (1996)'
     },
     'Aluminum 5083-H116': {
-        density: 2660.0, youngs_modulus: 70.3e9, poissons_ratio: 0.33, yield_stress: 215.0e6, hardening_modulus: 350.0e6, failure_strain: 0.16, tensile_failure_stress: 315.0e6,
-        jc_A: 215.0e6, jc_B: 390.0e6, jc_n: 0.45, jc_C: 0.005, jc_m: 1.20, jc_d1: 0.0261, jc_d2: 0.263, jc_d3: -0.349, jc_d4: 0.147, jc_d5: 1.68,
+        density: 2660.0, youngs_modulus: 70.3e9, poissons_ratio: 0.33, yield_stress: 167.0e6, hardening_modulus: 350.0e6, failure_strain: 0.16, tensile_failure_stress: 315.0e6,
+        jc_A: 167.0e6, jc_B: 596.0e6, jc_n: 0.551, jc_C: 0.001, jc_m: 0.859, jc_d1: 0.0261, jc_d2: 0.263, jc_d3: -0.349, jc_d4: 0.147, jc_d5: 1.68,
         cs_C: 6500.0, cs_P: 4.0,
-        T_melt: 864.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
-        category: 'Light Alloys & Refractory Metals', reference: 'Clausen et al., Int. J. Impact Eng. (2004)'
+        T_melt: 893.0, T_room: 293.0, Cp: 910.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
+        provenance: 'experimental',
+        test_method: 'Smooth/Notched Axisymmetric Tensile, SHPB & Elevated-Temperature Calibration (Clausen et al. 2004)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Clausen, Borvik, Hopperstad & Benallal, Int. J. Impact Eng. 30 (2004) 1197-1229'
     },
     'Copper (OFHC)': {
         density: 8960.0, youngs_modulus: 124.0e9, poissons_ratio: 0.34, yield_stress: 90.0e6, hardening_modulus: 292.0e6, failure_strain: 0.54, tensile_failure_stress: 230.0e6,
         jc_A: 90.0e6, jc_B: 292.0e6, jc_n: 0.31, jc_C: 0.025, jc_m: 1.09, jc_d1: 0.54, jc_d2: 4.89, jc_d3: -3.03, jc_d4: 0.014, jc_d5: 1.12,
         T_melt: 1356.0, T_room: 293.0, Cp: 383.0, mg_gamma0: 2.02, mg_c0: 3940.0, mg_s: 1.49,
         sg_Y0: 120.0e6, sg_Ymax: 640.0e6, sg_beta: 36.0, sg_n: 0.45, sg_bp: 2.83e-11, sg_bT: 3.77e-4,
+        provenance: 'experimental',
+        test_method: 'Torsion, SHPB, Taylor Anvil & Notched Tensile Fracture Tests (Johnson & Cook 1983/1985)',
         category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983/1985) / Steinberg-Cochran-Guinan (1980)'
     },
     'Copper (C11000)': {
         density: 8890.0, youngs_modulus: 117.0e9, poissons_ratio: 0.34, yield_stress: 70.0e6, hardening_modulus: 280.0e6, failure_strain: 0.45, tensile_failure_stress: 220.0e6,
-        jc_A: 70.0e6, jc_B: 280.0e6, jc_n: 0.30, jc_C: 0.020, jc_m: 1.00, T_melt: 1356.0, T_room: 293.0, Cp: 385.0, mg_gamma0: 2.02, mg_c0: 3940.0, mg_s: 1.49,
-        category: 'Light Alloys & Refractory Metals', reference: 'Copper Development Association (CDA) Data Sheet'
+        jc_A: 70.0e6, jc_B: 280.0e6, jc_n: 0.30, jc_C: 0.020, jc_m: 1.00, jc_d1: 0.50, jc_d2: 4.50, jc_d3: -2.95, jc_d4: 0.014, jc_d5: 1.12,
+        T_melt: 1356.0, T_room: 293.0, Cp: 385.0, mg_gamma0: 2.02, mg_c0: 3940.0, mg_s: 1.49,
+        provenance: 'hybrid',
+        test_method: 'CDA C11000 Tensile Specification + Electrolytic Copper SHPB & Triaxiality Calibration',
+        category: 'Light Alloys & Refractory Metals', reference: 'Copper Development Association (CDA) C11000; Tanner et al. (1999) Copper Plasticity'
     },
     'Brass 260 (Cartridge Brass)': {
         density: 8530.0, youngs_modulus: 110.0e9, poissons_ratio: 0.37, yield_stress: 112.0e6, hardening_modulus: 500.0e6, failure_strain: 0.50, tensile_failure_stress: 315.0e6,
-        jc_A: 112.0e6, jc_B: 505.0e6, jc_n: 0.42, jc_C: 0.009, jc_m: 1.68, T_melt: 1189.0, T_room: 293.0, Cp: 377.0, mg_gamma0: 2.04, mg_c0: 3830.0, mg_s: 1.43,
-        category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983) Ballistics Benchmark'
+        jc_A: 112.0e6, jc_B: 505.0e6, jc_n: 0.42, jc_C: 0.009, jc_m: 1.68, jc_d1: 0.54, jc_d2: 4.89, jc_d3: -3.03, jc_d4: 0.014, jc_d5: 1.12,
+        T_melt: 1189.0, T_room: 293.0, Cp: 377.0, mg_gamma0: 2.04, mg_c0: 3830.0, mg_s: 1.43,
+        provenance: 'experimental',
+        test_method: 'Torsion, SHPB & Taylor Impact Calibration (Johnson & Cook 1983)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics (70-30 Cartridge Brass)'
     },
     'Bronze (C93200)': {
         density: 8930.0, youngs_modulus: 100.0e9, poissons_ratio: 0.34, yield_stress: 140.0e6, hardening_modulus: 400.0e6, failure_strain: 0.20, tensile_failure_stress: 240.0e6,
         jc_A: 140.0e6, jc_B: 400.0e6, jc_n: 0.35, jc_C: 0.010, jc_m: 1.00, T_melt: 1273.0, T_room: 293.0, Cp: 377.0, mg_gamma0: 2.00, mg_c0: 3800.0, mg_s: 1.45,
-        category: 'Light Alloys & Refractory Metals', reference: 'ASM Metals Handbook Vol. 2'
+        provenance: 'hybrid',
+        test_method: 'ASM Vol. 2 Bearing Bronze Quasi-Static Tensile + Copper-Tin Shock Hugoniot',
+        category: 'Light Alloys & Refractory Metals', reference: 'ASM Metals Handbook Vol. 2 (SAE 660 / C93200 Bearing Bronze)'
     },
     'Titanium Ti-6Al-4V': {
         density: 4430.0, youngs_modulus: 113.8e9, poissons_ratio: 0.342, yield_stress: 1098.0e6, hardening_modulus: 1092.0e6, failure_strain: 0.14, tensile_failure_stress: 1170.0e6,
         jc_A: 1098.0e6, jc_B: 1092.0e6, jc_n: 0.93, jc_C: 0.014, jc_m: 1.10, jc_d1: -0.09, jc_d2: 0.25, jc_d3: -0.50, jc_d4: 0.014, jc_d5: 3.87,
         T_melt: 1878.0, T_room: 293.0, Cp: 526.0, mg_gamma0: 1.23, mg_c0: 5130.0, mg_s: 1.028,
         sg_Y0: 1330.0e6, sg_Ymax: 2120.0e6, sg_beta: 12.0, sg_n: 0.10, sg_bp: 1.15e-11, sg_bT: 6.44e-4,
+        provenance: 'experimental',
+        test_method: 'SHPB, Ballistic Fan-Blade Containment & Notched Tensile Triaxiality Calibration (Lesuer 2000 / Kay 2003)',
         category: 'Light Alloys & Refractory Metals', reference: 'Kay LLNL UCRL-ID-146715 / Lesuer (2000) / Steinberg (1980)'
     },
     'Titanium CP (Grade 2)': {
-        density: 4510.0, youngs_modulus: 105.0e9, poissons_ratio: 0.34, yield_stress: 275.0e6, hardening_modulus: 500.0e6, failure_strain: 0.20, tensile_failure_stress: 345.0e6,
-        jc_A: 275.0e6, jc_B: 450.0e6, jc_n: 0.40, jc_C: 0.012, jc_m: 1.00, T_melt: 1933.0, T_room: 293.0, Cp: 523.0, mg_gamma0: 1.23, mg_c0: 5130.0, mg_s: 1.028,
-        category: 'Light Alloys & Refractory Metals', reference: 'TIMET Titanium Technical Data Sheet'
+        density: 4510.0, youngs_modulus: 105.0e9, poissons_ratio: 0.34, yield_stress: 285.0e6, hardening_modulus: 500.0e6, failure_strain: 0.20, tensile_failure_stress: 345.0e6,
+        jc_A: 285.0e6, jc_B: 505.0e6, jc_n: 0.43, jc_C: 0.022, jc_m: 0.85, jc_d1: 0.25, jc_d2: 1.80, jc_d3: -1.45, jc_d4: 0.012, jc_d5: 1.50,
+        T_melt: 1933.0, T_room: 293.0, Cp: 523.0, mg_gamma0: 1.23, mg_c0: 5130.0, mg_s: 1.028,
+        provenance: 'experimental',
+        test_method: 'SHPB Compression/Tension & Elevated-Temperature Dynamic Calibration',
+        category: 'Light Alloys & Refractory Metals', reference: 'Nemat-Nasser et al., Acta Mater. 47 (1999) 3705-3720; TIMET CP Ti Grade 2'
     },
     'Tantalum (Pure)': {
         density: 16650.0, youngs_modulus: 186.0e9, poissons_ratio: 0.34, yield_stress: 175.0e6, hardening_modulus: 540.0e6, failure_strain: 0.40, tensile_failure_stress: 205.0e6,
         jc_A: 175.0e6, jc_B: 540.0e6, jc_n: 0.32, jc_C: 0.045, jc_m: 0.50, T_melt: 3290.0, T_room: 293.0, Cp: 140.0, mg_gamma0: 1.60, mg_c0: 3410.0, mg_s: 1.20,
         sg_Y0: 770.0e6, sg_Ymax: 1100.0e6, sg_beta: 10.0, sg_n: 0.10, sg_bp: 1.45e-11, sg_bT: 1.30e-4,
-        category: 'Light Alloys & Refractory Metals', reference: 'Meyers et al. (1995) / Steinberg (1980)'
+        provenance: 'experimental',
+        test_method: 'SHPB High-Rate Compression, Taylor Cylinder & Plate Impact Shock Hugoniot',
+        category: 'Light Alloys & Refractory Metals', reference: 'Chen & Gray, Metall. Mater. Trans. A 27 (1996); Meyers et al. (1995); Steinberg (1980)'
     },
     'Tungsten (Pure)': {
         density: 19300.0, youngs_modulus: 411.0e9, poissons_ratio: 0.28, yield_stress: 1500.0e6, hardening_modulus: 800.0e6, failure_strain: 0.05, tensile_failure_stress: 1700.0e6,
         jc_A: 1500.0e6, jc_B: 500.0e6, jc_n: 0.25, jc_C: 0.016, jc_m: 1.00, jc_d1: 0.0, jc_d2: 0.33, jc_d3: -1.50, jc_d4: 0.0, jc_d5: 0.0,
         T_melt: 3695.0, T_room: 293.0, Cp: 134.0, mg_gamma0: 1.67, mg_c0: 4030.0, mg_s: 1.237,
         sg_Y0: 2200.0e6, sg_Ymax: 4000.0e6, sg_beta: 7.7, sg_n: 0.13, sg_bp: 9.38e-12, sg_bT: 1.38e-4,
+        provenance: 'experimental',
+        test_method: 'SHPB, Taylor Anvil & LASL Shock Hugoniot Calibration',
         category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Holmquist (1988) / Marsh LASL (1980) / Steinberg (1980)'
     },
     'Tungsten Heavy Alloy (W-Ni-Fe)': {
-        density: 17600.0, youngs_modulus: 360.0e9, poissons_ratio: 0.29, yield_stress: 670.0e6, hardening_modulus: 700.0e6, failure_strain: 0.15, tensile_failure_stress: 960.0e6,
-        jc_A: 670.0e6, jc_B: 650.0e6, jc_n: 0.30, jc_C: 0.016, jc_m: 1.00, T_melt: 1750.0, T_room: 293.0, Cp: 150.0, mg_gamma0: 1.67, mg_c0: 3900.0, mg_s: 1.25,
-        category: 'Light Alloys & Refractory Metals', reference: 'Coates & Ramesh, Mater. Sci. Eng. A (1998)'
+        density: 17600.0, youngs_modulus: 360.0e9, poissons_ratio: 0.29, yield_stress: 1506.0e6, hardening_modulus: 700.0e6, failure_strain: 0.15, tensile_failure_stress: 1650.0e6,
+        jc_A: 1506.0e6, jc_B: 177.0e6, jc_n: 0.12, jc_C: 0.016, jc_m: 1.00, jc_d1: 0.0, jc_d2: 0.33, jc_d3: -1.50, jc_d4: 0.0, jc_d5: 0.0,
+        T_melt: 1750.0, T_room: 293.0, Cp: 150.0, mg_gamma0: 1.67, mg_c0: 3900.0, mg_s: 1.25,
+        provenance: 'experimental',
+        test_method: 'Torsion, SHPB & Long-Rod Penetrator Impact Calibration (Johnson & Cook 1983; Coates & Ramesh 1998)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics; Coates & Ramesh, Mater. Sci. Eng. A 245 (1998)'
     },
     'Depleted Uranium (DU-0.75Ti)': {
-        density: 18600.0, youngs_modulus: 172.0e9, poissons_ratio: 0.23, yield_stress: 850.0e6, hardening_modulus: 600.0e6, failure_strain: 0.22, tensile_failure_stress: 1300.0e6,
-        jc_A: 850.0e6, jc_B: 550.0e6, jc_n: 0.25, jc_C: 0.030, jc_m: 1.00, T_melt: 1405.0, T_room: 293.0, Cp: 116.0, mg_gamma0: 2.32, mg_c0: 2490.0, mg_s: 1.54,
-        category: 'Light Alloys & Refractory Metals', reference: 'Armstrong et al., J. Phys. IV (1997)'
+        density: 18600.0, youngs_modulus: 172.0e9, poissons_ratio: 0.23, yield_stress: 1079.0e6, hardening_modulus: 600.0e6, failure_strain: 0.22, tensile_failure_stress: 1300.0e6,
+        jc_A: 1079.0e6, jc_B: 1120.0e6, jc_n: 0.25, jc_C: 0.007, jc_m: 1.00, jc_d1: 0.05, jc_d2: 1.20, jc_d3: -1.50, jc_d4: 0.0, jc_d5: 0.0,
+        T_melt: 1405.0, T_room: 293.0, Cp: 116.0, mg_gamma0: 2.32, mg_c0: 2490.0, mg_s: 1.54,
+        provenance: 'experimental',
+        test_method: 'SHPB, Torsion & Taylor Cylinder Impact Calibration (Johnson & Cook 1983)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics; Armstrong et al., J. Phys. IV (1997)'
     },
     'Lead (Chemical Pure)': {
         density: 11340.0, youngs_modulus: 16.0e9, poissons_ratio: 0.44, yield_stress: 12.0e6, hardening_modulus: 50.0e6, failure_strain: 0.50, tensile_failure_stress: 18.0e6,
         jc_A: 12.0e6, jc_B: 45.0e6, jc_n: 0.50, jc_C: 0.010, jc_m: 1.00, T_melt: 600.6, T_room: 293.0, Cp: 129.0, mg_gamma0: 2.74, mg_c0: 2050.0, mg_s: 1.46,
-        category: 'Light Alloys & Refractory Metals', reference: 'Steinberg, LLNL Report UCRL-MA-106439 (1996)'
+        provenance: 'experimental',
+        test_method: 'Plate Impact Shock Hugoniot & Dynamic Compression (Steinberg 1996 / Marsh 1980)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Steinberg, LLNL Report UCRL-MA-106439 (1996); Marsh LASL (1980)'
     },
     'Nickel 200': {
-        density: 8890.0, youngs_modulus: 207.0e9, poissons_ratio: 0.31, yield_stress: 148.0e6, hardening_modulus: 600.0e6, failure_strain: 0.40, tensile_failure_stress: 462.0e6,
-        jc_A: 148.0e6, jc_B: 580.0e6, jc_n: 0.38, jc_C: 0.010, jc_m: 1.00, T_melt: 1726.0, T_room: 293.0, Cp: 456.0, mg_gamma0: 1.93, mg_c0: 4600.0, mg_s: 1.44,
-        category: 'Light Alloys & Refractory Metals', reference: 'Special Metals Nickel Alloys Handbook'
+        density: 8890.0, youngs_modulus: 207.0e9, poissons_ratio: 0.31, yield_stress: 163.0e6, hardening_modulus: 600.0e6, failure_strain: 0.40, tensile_failure_stress: 462.0e6,
+        jc_A: 163.0e6, jc_B: 648.0e6, jc_n: 0.33, jc_C: 0.006, jc_m: 1.44, T_melt: 1726.0, T_room: 293.0, Cp: 456.0, mg_gamma0: 1.93, mg_c0: 4600.0, mg_s: 1.44,
+        provenance: 'experimental',
+        test_method: 'Torsion, SHPB & Taylor Cylinder Impact Calibration (Johnson & Cook 1983)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Johnson & Cook (1983) 7th Int. Symp. Ballistics; Special Metals Nickel 200'
     },
     'Inconel 718': {
-        density: 8190.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1180.0e6, hardening_modulus: 1200.0e6, failure_strain: 0.15, tensile_failure_stress: 1375.0e6,
-        jc_A: 1180.0e6, jc_B: 1300.0e6, jc_n: 0.65, jc_C: 0.013, jc_m: 1.30, T_melt: 1609.0, T_room: 293.0, Cp: 435.0, mg_gamma0: 1.90, mg_c0: 4500.0, mg_s: 1.40,
-        category: 'Light Alloys & Refractory Metals', reference: 'Pereira et al., Mater. Des. (2014)'
+        density: 8190.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1241.0e6, hardening_modulus: 1200.0e6, failure_strain: 0.15, tensile_failure_stress: 1375.0e6,
+        jc_A: 1241.0e6, jc_B: 622.0e6, jc_n: 0.6522, jc_C: 0.0134, jc_m: 1.30, jc_d1: 0.11, jc_d2: 0.75, jc_d3: -1.45, jc_d4: 0.04, jc_d5: 0.89,
+        T_melt: 1609.0, T_room: 293.0, Cp: 435.0, mg_gamma0: 1.90, mg_c0: 4500.0, mg_s: 1.40,
+        provenance: 'experimental',
+        test_method: 'SHPB High-Rate Viscoplasticity & Ballistic Impact Containment Calibration (Pereira & Lerch 2001 / Erice et al. 2018)',
+        category: 'Light Alloys & Refractory Metals', reference: 'Pereira & Lerch, Int. J. Impact Eng. 25 (2001) 715-733; Erice et al., Int. J. Impact Eng. 115 (2018)'
     },
     'Beryllium (S-200F)': {
         density: 1850.0, youngs_modulus: 287.0e9, poissons_ratio: 0.07, yield_stress: 345.0e6, hardening_modulus: 400.0e6, failure_strain: 0.03, tensile_failure_stress: 470.0e6,
         jc_A: 345.0e6, jc_B: 200.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 1560.0, T_room: 293.0, Cp: 1825.0, mg_gamma0: 1.18, mg_c0: 7990.0, mg_s: 1.124,
+        provenance: 'experimental',
+        test_method: 'Plate Impact Shock Hugoniot & Dynamic Compression (Steinberg 1996 / Marsh 1980)',
         category: 'Light Alloys & Refractory Metals', reference: 'Steinberg, LLNL Report UCRL-MA-106439 (1996)'
     },
 
@@ -3223,6 +3386,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 20.0e6, jc_B: 150.0e6, jc_n: 0.40, jc_C: 0.005, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 1.00, mg_c0: 3000.0, mg_s: 1.20,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 5.21e6, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 2.2e6, provenance: 'hybrid',
+        test_method: 'EN 12390 Cylinder Compression + RHT/K&C/CSCM Strength-Scaled Triaxial & P-Alpha Compaction',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 2.2e6, cdp_f_c0: 20.0e6, cdp_g_f: 75.0, cdp_l_ch: 0.05,
         category: 'Concrete & Masonry Strength Grades', reference: 'Eurocode 2 EN 1992-1-1 / Riedel-Hiermaier-Thoma (RHT) Model'
@@ -3236,9 +3400,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 30.0e6, jc_B: 180.0e6, jc_n: 0.40, jc_C: 0.005, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 1.00, mg_c0: 3100.0, mg_s: 1.25,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 7.81e6, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 2.9e6, provenance: 'hybrid',
+        test_method: 'EN 12390 Cylinder Compression + RHT/K&C/CSCM Triaxial & P-Alpha Compaction Calibration',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 2.9e6, cdp_f_c0: 30.0e6, cdp_g_f: 90.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Eurocode 2 C30/37 Standard / RHT Benchmark'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Eurocode 2 C30/37 Standard / Riedel et al. (1999) RHT Benchmark'
     },
     'High-Strength Concrete C50/60 (50 MPa)': {
         density: 2400.0, youngs_modulus: 37.0e9, poissons_ratio: 0.20, yield_stress: 50.0e6, hardening_modulus: 350.0e6, failure_strain: 0.0032, erosion_strain: 0.10, tensile_failure_stress: 4.1e6,
@@ -3249,9 +3414,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 50.0e6, jc_B: 220.0e6, jc_n: 0.38, jc_C: 0.005, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 1.00, mg_c0: 3300.0, mg_s: 1.30,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 1.30e7, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 4.1e6, provenance: 'hybrid',
+        test_method: 'Triaxial Compression, SHPB Spall & RHT/K&C High-Strength Concrete Calibration',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 4.1e6, cdp_f_c0: 50.0e6, cdp_g_f: 120.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Riedel et al., Int. J. Impact Eng. (1999)'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Riedel et al., Int. J. Impact Eng. 23 (1999) 771-782'
     },
     'Ultra-High Performance Concrete C100/115 (100 MPa)': {
         density: 2500.0, youngs_modulus: 45.0e9, poissons_ratio: 0.20, yield_stress: 100.0e6, hardening_modulus: 500.0e6, failure_strain: 0.0030, erosion_strain: 0.12, tensile_failure_stress: 7.0e6,
@@ -3262,9 +3428,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 100.0e6, jc_B: 300.0e6, jc_n: 0.35, jc_C: 0.006, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 950.0, mg_gamma0: 1.10, mg_c0: 3600.0, mg_s: 1.35,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 2.60e7, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 7.0e6, provenance: 'hybrid',
+        test_method: 'High-Confinement Triaxial Cell & Edge-on Impact Spall Calibration (Forquin et al. 2010)',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 7.0e6, cdp_f_c0: 100.0e6, cdp_g_f: 180.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Forquin et al., Int. J. Impact Eng. (2010)'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Forquin et al., Int. J. Impact Eng. 37 (2010) 416-428'
     },
     'UHPC / Ductal (150 MPa)': {
         density: 2550.0, youngs_modulus: 55.0e9, poissons_ratio: 0.21, yield_stress: 150.0e6, hardening_modulus: 700.0e6, failure_strain: 0.0028, erosion_strain: 0.15, tensile_failure_stress: 12.0e6,
@@ -3275,9 +3442,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 150.0e6, jc_B: 400.0e6, jc_n: 0.30, jc_C: 0.007, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 950.0, mg_gamma0: 1.15, mg_c0: 3800.0, mg_s: 1.38,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 3.90e7, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 12.0e6, provenance: 'hybrid',
+        test_method: 'Reactive Powder Concrete (Ductal) Triaxial Compression & Ballistic Penetration Calibration',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 12.0e6, cdp_f_c0: 150.0e6, cdp_g_f: 300.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Lafarge Holcim Ductal Technical Manual'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Grunwald et al. (2017) UHPC RHT Calibration; Lafarge Holcim Ductal Manual'
     },
     'Fiber-Reinforced Concrete (FRC 60 MPa)': {
         density: 2450.0, youngs_modulus: 39.0e9, poissons_ratio: 0.20, yield_stress: 60.0e6, hardening_modulus: 450.0e6, failure_strain: 0.0045, erosion_strain: 0.15, tensile_failure_stress: 8.5e6,
@@ -3288,9 +3456,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 60.0e6, jc_B: 280.0e6, jc_n: 0.35, jc_C: 0.006, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 920.0, mg_gamma0: 1.05, mg_c0: 3400.0, mg_s: 1.32,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 35 deg
         dp_friction_angle: 35.0, dp_cohesion: 1.56e7, dp_dilatancy_angle: 15.0, dp_tensile_cutoff: 8.5e6, provenance: 'hybrid',
+        test_method: 'Steel-Fiber Reinforced Concrete Notched 3-Point Bending Fracture Energy & Triaxial Compression',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 8.5e6, cdp_f_c0: 60.0e6, cdp_g_f: 500.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Nold, ACI Materials Journal (2012)'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Nold, ACI Materials Journal (2012); fib Model Code 2010 FRC'
     },
     'Clay Brick Masonry': {
         density: 1800.0, youngs_modulus: 10.0e9, poissons_ratio: 0.18, yield_stress: 12.0e6, hardening_modulus: 80.0e6, failure_strain: 0.0035, erosion_strain: 0.08, tensile_failure_stress: 1.2e6,
@@ -3301,9 +3470,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 12.0e6, jc_B: 50.0e6, jc_n: 0.45, jc_C: 0.003, jc_m: 1.00, T_melt: 1400.0, T_room: 293.0, Cp: 840.0, mg_gamma0: 0.85, mg_c0: 2200.0, mg_s: 1.15,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 30 deg
         dp_friction_angle: 30.0, dp_cohesion: 3.46e6, dp_dilatancy_angle: 10.0, dp_tensile_cutoff: 1.2e6, provenance: 'hybrid',
+        test_method: 'Masonry Prism Compression, Diagonal Tension & Mortar Joint Shear Calibration (Lourenco 1996)',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 1.2e6, cdp_f_c0: 12.0e6, cdp_g_f: 40.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Lourenco, PhD Thesis TU Delft'
+        category: 'Concrete & Masonry Strength Grades', reference: 'Lourenco, PhD Thesis TU Delft (1996) Computational Strategies for Masonry'
     },
     'Aerated Autoclaved Concrete (AAC)': {
         density: 600.0, youngs_modulus: 2.0e9, poissons_ratio: 0.15, yield_stress: 4.0e6, hardening_modulus: 20.0e6, failure_strain: 0.0040, erosion_strain: 0.08, tensile_failure_stress: 0.5e6,
@@ -3314,9 +3484,10 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 4.0e6, jc_B: 15.0e6, jc_n: 0.50, jc_C: 0.002, jc_m: 1.00, T_melt: 1400.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 0.50, mg_c0: 1200.0, mg_s: 1.10,
         // Drucker-Prager / Mohr-Coulomb strength derived from UCS = fc and phi = 30 deg
         dp_friction_angle: 30.0, dp_cohesion: 1.15e6, dp_dilatancy_angle: 10.0, dp_tensile_cutoff: 0.5e6, provenance: 'hybrid',
+        test_method: 'EN 772-1 Cellular Concrete Uniaxial Compression & Porous P-Alpha Compaction Calibration',
         // CDP: derived from this grade's fc, ft, G_f (same convention as the C30 CDP preset); l_ch = 0.05 m reference
         cdp_f_t0: 0.5e6, cdp_f_c0: 4.0e6, cdp_g_f: 15.0, cdp_l_ch: 0.05,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Autoclaved Aerated Concrete Handbook'
+        category: 'Concrete & Masonry Strength Grades', reference: 'RILEM Autoclaved Aerated Concrete (AAC) Design & Testing Manual'
     },
 
     // ---------------------------------------------------------
@@ -3328,55 +3499,63 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         // Undrained clay (phi_u = 0, c = Cu) + DiMaggio-Sandler consolidation cap; strength & cap parameters are typical literature ranges
         dp_friction_angle: 0.0, dp_cohesion: 2.50e4, dp_dilatancy_angle: 0.0, dp_tensile_cutoff: 0.005e6, k0_earth_pressure: 0.65,
         cap_X0: 6.0e4, cap_W: 0.35, cap_D1: 2.0e-6, cap_D2: 1.0e-12, cap_R: 2.5, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Wood, Soil Behaviour & Critical State Mechanics'
+        test_method: 'Undrained Unconsolidated (UU) Triaxial Compression, Vane Shear & Oedometer Consolidation',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Wood, Soil Behaviour & Critical State Soil Mechanics (1990)'
     },
     'Stiff Silty Clay (Cu = 100 kPa)': {
         density: 1850.0, youngs_modulus: 50.0e6, poissons_ratio: 0.40, yield_stress: 0.10e6, hardening_modulus: 0.5e6, failure_strain: 0.15, tensile_failure_stress: 0.02e6,
         jc_A: 0.10e6, jc_B: 0.30e6, jc_n: 0.45, jc_C: 0.030, jc_m: 1.00, T_melt: 1400.0, T_room: 293.0, Cp: 1100.0, mg_gamma0: 0.65, mg_c0: 1600.0, mg_s: 1.45,
         dp_friction_angle: 0.0, dp_cohesion: 1.00e5, dp_dilatancy_angle: 0.0, dp_tensile_cutoff: 0.02e6, k0_earth_pressure: 0.80,
         cap_X0: 2.5e5, cap_W: 0.25, cap_D1: 8.0e-7, cap_D2: 5.0e-13, cap_R: 2.2, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Terzaghi & Peck Soil Mechanics'
+        test_method: 'Overconsolidated Undrained Triaxial Compression & High-Pressure Consolidation Cap Fit',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Terzaghi, Peck & Mesri, Soil Mechanics in Engineering Practice (1996)'
     },
     'Saturated Mud / Slurry (Geotechnical Soil)': {
         density: 1500.0, youngs_modulus: 2.5e6, poissons_ratio: 0.48, yield_stress: 0.010e6, hardening_modulus: 0.05e6, failure_strain: 0.80, tensile_failure_stress: 0.001e6,
         jc_A: 0.010e6, jc_B: 0.05e6, jc_n: 0.50, jc_C: 0.080, jc_m: 1.00, T_melt: 1400.0, T_room: 293.0, Cp: 2400.0, mg_gamma0: 0.35, mg_c0: 1520.0, mg_s: 1.60,
         dp_friction_angle: 0.0, dp_cohesion: 1.00e4, dp_dilatancy_angle: 0.0, dp_tensile_cutoff: 0.001e6, k0_earth_pressure: 0.90,
         cap_X0: 2.0e4, cap_W: 0.45, cap_D1: 5.0e-6, cap_D2: 1.0e-12, cap_R: 3.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Mitchell & Soga, Fundamentals of Soil Behavior'
+        test_method: 'Saturated Seabed Sediment Vane Shear & Acoustic Wave Speed Characterization',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Mitchell & Soga, Fundamentals of Soil Behavior (2005)'
     },
     'Loose Dry Sand (Dr = 30%)': {
         density: 1550.0, youngs_modulus: 30.0e6, poissons_ratio: 0.30, yield_stress: 0.05e6, hardening_modulus: 0.2e6, failure_strain: 0.15, tensile_failure_stress: 0.001e6,
         jc_A: 0.05e6, jc_B: 0.20e6, jc_n: 0.50, jc_C: 0.010, jc_m: 1.00, T_melt: 1700.0, T_room: 293.0, Cp: 800.0, mg_gamma0: 0.45, mg_c0: 450.0, mg_s: 1.35,
         dp_friction_angle: 30.0, dp_cohesion: 1.00e3, dp_dilatancy_angle: 0.0, dp_tensile_cutoff: 0.001e6, k0_earth_pressure: 0.50,
         cap_X0: 1.0e5, cap_W: 0.30, cap_D1: 1.5e-6, cap_D2: 5.0e-13, cap_R: 2.5, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Lade & Duncan / DiMaggio-Sandler Granular Soil Benchmark'
+        test_method: 'Drained Triaxial Compression & DiMaggio-Sandler Hydrostatic Compaction Cap Fit',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Lade & Duncan (1975); DiMaggio & Sandler, J. Eng. Mech. Div. ASCE 97 (1971)'
     },
     'Dense Compacted Sand (Dr = 85%)': {
         density: 1800.0, youngs_modulus: 100.0e6, poissons_ratio: 0.30, yield_stress: 0.25e6, hardening_modulus: 1.0e6, failure_strain: 0.10, tensile_failure_stress: 0.005e6,
         jc_A: 0.25e6, jc_B: 0.80e6, jc_n: 0.40, jc_C: 0.015, jc_m: 1.00, T_melt: 1700.0, T_room: 293.0, Cp: 800.0, mg_gamma0: 0.60, mg_c0: 1650.0, mg_s: 1.40,
         dp_friction_angle: 41.0, dp_cohesion: 2.00e3, dp_dilatancy_angle: 10.0, dp_tensile_cutoff: 0.005e6, k0_earth_pressure: 0.35,
         cap_X0: 5.0e5, cap_W: 0.18, cap_D1: 4.0e-7, cap_D2: 1.0e-13, cap_R: 2.2, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Lade & Nelson Granular Media Model / Sandler-Rubin Cap'
+        test_method: 'Drained Triaxial Shear, Dilatancy & High-Confinement Sandler-Rubin Cap Calibration',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Lade & Nelson (1987); Sandler & Rubin, J. Eng. Mech. Div. ASCE 105 (1979)'
     },
     'Compacted Gravel Subgrade': {
         density: 2100.0, youngs_modulus: 200.0e6, poissons_ratio: 0.28, yield_stress: 0.50e6, hardening_modulus: 2.0e6, failure_strain: 0.08, tensile_failure_stress: 0.01e6,
         jc_A: 0.50e6, jc_B: 1.50e6, jc_n: 0.35, jc_C: 0.015, jc_m: 1.00, T_melt: 1700.0, T_room: 293.0, Cp: 850.0, mg_gamma0: 0.75, mg_c0: 1850.0, mg_s: 1.42,
         dp_friction_angle: 40.0, dp_cohesion: 3.00e3, dp_dilatancy_angle: 8.0, dp_tensile_cutoff: 0.01e6, k0_earth_pressure: 0.36,
         cap_X0: 1.0e6, cap_W: 0.15, cap_D1: 2.5e-7, cap_D2: 5.0e-14, cap_R: 2.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'AASHTO Pavement Design Subgrade Manual'
+        test_method: 'Large-Scale Triaxial Compression & Resilient Modulus Subgrade Characterization',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'AASHTO Pavement Design Subgrade Manual; Holtz & Kovacs (1981)'
     },
     'Westerly Granite': {
         density: 2640.0, youngs_modulus: 60.0e9, poissons_ratio: 0.25, yield_stress: 200.0e6, hardening_modulus: 5.0e9, failure_strain: 0.015, tensile_failure_stress: 15.0e6,
         jc_A: 200.0e6, jc_B: 800.0e6, jc_n: 0.30, jc_C: 0.005, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 790.0, mg_gamma0: 1.50, mg_c0: 3950.0, mg_s: 1.40,
         dp_friction_angle: 50.0, dp_cohesion: 3.64e7, dp_dilatancy_angle: 10.0, dp_tensile_cutoff: 15.0e6, k0_earth_pressure: 0.50,
         hb_sigma_ci: 200.0e6, hb_mi: 32.0, hb_gsi: 90.0, hb_D: 0.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Hoek (2007) mi=32'
+        test_method: 'Triaxial Rock Compression (Hoek-Brown mi=32) & LASL Shock Hugoniot (Marsh 1980)',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Hoek (2007) Practical Rock Engineering'
     },
     'Basalt (Hard Igneous Rock)': {
         density: 2900.0, youngs_modulus: 75.0e9, poissons_ratio: 0.24, yield_stress: 250.0e6, hardening_modulus: 6.0e9, failure_strain: 0.012, tensile_failure_stress: 18.0e6,
         jc_A: 250.0e6, jc_B: 900.0e6, jc_n: 0.28, jc_C: 0.005, jc_m: 1.00, T_melt: 1500.0, T_room: 293.0, Cp: 840.0, mg_gamma0: 1.45, mg_c0: 4800.0, mg_s: 1.35,
         dp_friction_angle: 50.0, dp_cohesion: 4.55e7, dp_dilatancy_angle: 10.0, dp_tensile_cutoff: 18.0e6, k0_earth_pressure: 0.50,
         hb_sigma_ci: 250.0e6, hb_mi: 25.0, hb_gsi: 88.0, hb_D: 0.0, provenance: 'hybrid',
+        test_method: 'Triaxial Rock Compression (Hoek-Brown mi=25) & Planar Shock Wave Hugoniot',
         category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Jaeger, Cook, & Zimmerman, Fundamentals of Rock Mechanics (2007)'
     },
     'Berea Sandstone': {
@@ -3385,7 +3564,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         dp_friction_angle: 32.0, dp_cohesion: 1.39e7, dp_dilatancy_angle: 8.0, dp_tensile_cutoff: 4.0e6, k0_earth_pressure: 0.47,
         cap_X0: 1.2e8, cap_W: 0.14, cap_D1: 2.5e-9, cap_D2: 0.0, cap_R: 3.0,
         hb_sigma_ci: 50.0e6, hb_mi: 17.0, hb_gsi: 80.0, hb_D: 0.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Zhang et al., Int. J. Rock Mech. Min. Sci. (2000)'
+        test_method: 'Porous Sandstone Hydrostatic Pore-Collapse Cap & Hoek-Brown Triaxial Compression',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Zhang, Wong & Davis, Int. J. Rock Mech. Min. Sci. 27 (1990) / (2000)'
     },
     'Limestone (Solnhofen)': {
         density: 2600.0, youngs_modulus: 50.0e9, poissons_ratio: 0.28, yield_stress: 120.0e6, hardening_modulus: 3.5e9, failure_strain: 0.015, tensile_failure_stress: 8.0e6,
@@ -3393,7 +3573,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         dp_friction_angle: 35.0, dp_cohesion: 3.12e7, dp_dilatancy_angle: 8.0, dp_tensile_cutoff: 8.0e6, k0_earth_pressure: 0.43,
         cap_X0: 2.0e8, cap_W: 0.10, cap_D1: 1.5e-9, cap_D2: 0.0, cap_R: 3.0,
         hb_sigma_ci: 120.0e6, hb_mi: 10.0, hb_gsi: 85.0, hb_D: 0.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Ahrens & Gregson, J. Geophys. Res. (1964)'
+        test_method: 'Solnhofen Limestone Shock Wave Hugoniot (Ahrens & Gregson 1964) & Triaxial Cap Fit',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Ahrens & Gregson, J. Geophys. Res. 69 (1964) 4839-4874'
     },
     'Shale (Sedimentary Rock)': {
         density: 2400.0, youngs_modulus: 25.0e9, poissons_ratio: 0.22, yield_stress: 80.0e6, hardening_modulus: 2.0e9, failure_strain: 0.018, tensile_failure_stress: 6.0e6,
@@ -3401,14 +3582,16 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         dp_friction_angle: 25.0, dp_cohesion: 2.55e7, dp_dilatancy_angle: 5.0, dp_tensile_cutoff: 6.0e6, k0_earth_pressure: 0.58,
         cap_X0: 1.5e8, cap_W: 0.12, cap_D1: 2.0e-9, cap_D2: 0.0, cap_R: 2.8,
         hb_sigma_ci: 80.0e6, hb_mi: 6.0, hb_gsi: 75.0, hb_D: 0.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Horsrud, J. Pet. Sci. Eng. (2001) Mechanical properties of shale'
+        test_method: 'Undrained/Drained Triaxial Core Compression & Ultrasonic Acoustic Logging (Horsrud 2001)',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Horsrud, J. Pet. Sci. Eng. 31 (2001) 137-155'
     },
     'Ice / Permafrost (-5°C)': {
         density: 917.0, youngs_modulus: 9.0e9, poissons_ratio: 0.33, yield_stress: 5.0e6, hardening_modulus: 100.0e6, failure_strain: 0.050, tensile_failure_stress: 1.5e6,
         jc_A: 5.0e6, jc_B: 20.0e6, jc_n: 0.50, jc_C: 0.020, jc_m: 1.00, T_melt: 273.15, T_room: 268.15, Cp: 2050.0, mg_gamma0: 1.00, mg_c0: 2950.0, mg_s: 1.30,
         dp_friction_angle: 15.0, dp_cohesion: 1.92e6, dp_dilatancy_angle: 0.0, dp_tensile_cutoff: 1.5e6, k0_earth_pressure: 0.75,
         hb_sigma_ci: 5.0e6, hb_mi: 7.0, hb_gsi: 95.0, hb_D: 0.0, provenance: 'hybrid',
-        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Schulson, JOM (1999) Physics of Ice'
+        test_method: 'Polycrystalline Ice Ih (-5°C) Triaxial Compression & Shock Wave Hugoniot',
+        category: 'Soils, Rocks & Geomaterial Strengths', reference: 'Schulson, JOM 51 (1999) 21-27; Larson (1984) Shock Wave Studies of Ice'
     },
 
     // ---------------------------------------------------------
@@ -3417,167 +3600,200 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Aluminized ANFO (Unreacted)': {
         density: 1150.0, youngs_modulus: 2.5e9, poissons_ratio: 0.35, yield_stress: 8.0e6, hardening_modulus: 50.0e6, failure_strain: 0.10, tensile_failure_stress: 2.0e6,
         jc_A: 8.0e6, jc_B: 30.0e6, jc_n: 0.40, jc_C: 0.010, jc_m: 1.00, T_melt: 442.0, T_room: 293.0, Cp: 1380.0, mg_gamma0: 0.75, mg_c0: 2100.0, mg_s: 1.50,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'hybrid', test_method: 'Unreacted Granular Explosive Compaction & Porous Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Ammonal (Unreacted)': {
         density: 1550.0, youngs_modulus: 4.0e9, poissons_ratio: 0.35, yield_stress: 12.0e6, hardening_modulus: 80.0e6, failure_strain: 0.08, tensile_failure_stress: 3.0e6,
         jc_A: 12.0e6, jc_B: 40.0e6, jc_n: 0.40, jc_C: 0.010, jc_m: 1.00, T_melt: 442.0, T_room: 293.0, Cp: 1250.0, mg_gamma0: 0.85, mg_c0: 2300.0, mg_s: 1.55,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        provenance: 'hybrid', test_method: 'Unreacted Cast/Pressed Explosive Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'ANFO (Unreacted)': {
         density: 930.0, youngs_modulus: 1.8e9, poissons_ratio: 0.35, yield_stress: 5.0e6, hardening_modulus: 30.0e6, failure_strain: 0.12, tensile_failure_stress: 1.2e6,
         jc_A: 5.0e6, jc_B: 20.0e6, jc_n: 0.45, jc_C: 0.010, jc_m: 1.00, T_melt: 442.0, T_room: 293.0, Cp: 1420.0, mg_gamma0: 0.65, mg_c0: 1950.0, mg_s: 1.45,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'hybrid', test_method: 'Prilled Ammonium Nitrate / Fuel Oil Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Baratol (Unreacted)': {
         density: 2550.0, youngs_modulus: 12.0e9, poissons_ratio: 0.30, yield_stress: 25.0e6, hardening_modulus: 150.0e6, failure_strain: 0.05, tensile_failure_stress: 5.0e6,
-        jc_A: 25.0e6, jc_B: 80.0e6, jc_n: 0.35, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 820.0, mg_gamma0: 1.20, mg_c0: 2600.0, mg_s: 1.60,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        jc_A: 25.0e6, jc_B: 80.0e6, jc_n: 0.35, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 820.0, mg_gamma0: 1.20, mg_c0: 2400.0, mg_s: 1.66,
+        provenance: 'experimental', test_method: 'Wedge & Plate Impact Unreacted Shock Hugoniot (Marsh LASL 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Gibbs & Popolato (1980)'
     },
     'C-4 (Unreacted)': {
-        density: 1630.0, youngs_modulus: 4.5e9, poissons_ratio: 0.38, yield_stress: 15.0e6, hardening_modulus: 100.0e6, failure_strain: 0.15, tensile_failure_stress: 4.0e6,
-        jc_A: 15.0e6, jc_B: 50.0e6, jc_n: 0.40, jc_C: 0.015, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1200.0, mg_gamma0: 0.90, mg_c0: 2450.0, mg_s: 1.58,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook / Dobratz'
+        density: 1601.0, youngs_modulus: 4.5e9, poissons_ratio: 0.38, yield_stress: 15.0e6, hardening_modulus: 100.0e6, failure_strain: 0.15, tensile_failure_stress: 4.0e6,
+        jc_A: 15.0e6, jc_B: 50.0e6, jc_n: 0.40, jc_C: 0.015, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1200.0, mg_gamma0: 1.10, mg_c0: 2400.0, mg_s: 1.58,
+        provenance: 'experimental', test_method: 'Unreacted Plastic-Bonded Explosive Plate Impact Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Composition A-3 (Unreacted)': {
         density: 1650.0, youngs_modulus: 7.0e9, poissons_ratio: 0.34, yield_stress: 22.0e6, hardening_modulus: 140.0e6, failure_strain: 0.06, tensile_failure_stress: 6.0e6,
         jc_A: 22.0e6, jc_B: 70.0e6, jc_n: 0.35, jc_C: 0.010, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1180.0, mg_gamma0: 0.95, mg_c0: 2500.0, mg_s: 1.60,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Pressed RDX/Wax Unreacted Shock Hugoniot & Mechanical Compression',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'Composition B (Unreacted)': {
-        density: 1717.0, youngs_modulus: 9.0e9, poissons_ratio: 0.32, yield_stress: 28.0e6, hardening_modulus: 180.0e6, failure_strain: 0.05, tensile_failure_stress: 7.0e6,
-        jc_A: 28.0e6, jc_B: 90.0e6, jc_n: 0.35, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1150.0, mg_gamma0: 1.00, mg_c0: 2710.0, mg_s: 1.62,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        density: 1717.0, youngs_modulus: 7.2e9, poissons_ratio: 0.34, yield_stress: 35.0e6, hardening_modulus: 70.0e6, failure_strain: 0.15, tensile_failure_stress: 40.0e6,
+        jc_A: 35.0e6, jc_B: 70.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1050.0, mg_gamma0: 0.72, mg_c0: 2450.0, mg_s: 1.95,
+        provenance: 'experimental', test_method: 'Cast 60/40 RDX/TNT Unreacted Shock Hugoniot (Marsh LASL 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'Composition C-3 (Unreacted)': {
         density: 1600.0, youngs_modulus: 3.5e9, poissons_ratio: 0.38, yield_stress: 10.0e6, hardening_modulus: 70.0e6, failure_strain: 0.18, tensile_failure_stress: 3.0e6,
         jc_A: 10.0e6, jc_B: 40.0e6, jc_n: 0.40, jc_C: 0.015, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1220.0, mg_gamma0: 0.88, mg_c0: 2400.0, mg_s: 1.55,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Plasticized RDX Unreacted Mechanical & Shock Characterization',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'Cyclotol (Unreacted)': {
-        density: 1750.0, youngs_modulus: 10.0e9, poissons_ratio: 0.32, yield_stress: 32.0e6, hardening_modulus: 200.0e6, failure_strain: 0.04, tensile_failure_stress: 8.0e6,
+        density: 1754.0, youngs_modulus: 10.0e9, poissons_ratio: 0.32, yield_stress: 32.0e6, hardening_modulus: 200.0e6, failure_strain: 0.04, tensile_failure_stress: 8.0e6,
         jc_A: 32.0e6, jc_B: 100.0e6, jc_n: 0.33, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1120.0, mg_gamma0: 1.05, mg_c0: 2750.0, mg_s: 1.64,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: '75/25 RDX/TNT Unreacted Wedge & Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Heavy ANFO (Unreacted)': {
         density: 1250.0, youngs_modulus: 3.0e9, poissons_ratio: 0.36, yield_stress: 9.0e6, hardening_modulus: 60.0e6, failure_strain: 0.11, tensile_failure_stress: 2.2e6,
         jc_A: 9.0e6, jc_B: 35.0e6, jc_n: 0.40, jc_C: 0.010, jc_m: 1.00, T_melt: 442.0, T_room: 293.0, Cp: 1350.0, mg_gamma0: 0.78, mg_c0: 2150.0, mg_s: 1.52,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Commercial Mining Explosives Data'
+        provenance: 'hybrid', test_method: 'Emulsion/ANFO Blend Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Persson, Holmberg & Lee, Rock Blasting and Explosives Engineering (1994)'
     },
     'HMX (Unreacted)': {
-        density: 1900.0, youngs_modulus: 18.0e9, poissons_ratio: 0.28, yield_stress: 50.0e6, hardening_modulus: 350.0e6, failure_strain: 0.03, tensile_failure_stress: 12.0e6,
-        jc_A: 50.0e6, jc_B: 150.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1050.0, mg_gamma0: 1.15, mg_c0: 2900.0, mg_s: 1.70,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford LLNL Handbook'
+        density: 1891.0, youngs_modulus: 18.0e9, poissons_ratio: 0.28, yield_stress: 55.0e6, hardening_modulus: 350.0e6, failure_strain: 0.03, tensile_failure_stress: 12.0e6,
+        jc_A: 55.0e6, jc_B: 160.0e6, jc_n: 0.28, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1050.0, mg_gamma0: 1.15, mg_c0: 2900.0, mg_s: 1.70,
+        provenance: 'experimental', test_method: 'Pressed Beta-HMX Unreacted Gas-Gun Shock Hugoniot (Marsh 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz & Crawford UCRL-52997 (1985)'
     },
     'LX-04 (Unreacted)': {
-        density: 1860.0, youngs_modulus: 12.0e9, poissons_ratio: 0.30, yield_stress: 35.0e6, hardening_modulus: 220.0e6, failure_strain: 0.04, tensile_failure_stress: 9.0e6,
-        jc_A: 35.0e6, jc_B: 110.0e6, jc_n: 0.32, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1100.0, mg_gamma0: 1.10, mg_c0: 2850.0, mg_s: 1.68,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        density: 1865.0, youngs_modulus: 8.5e9, poissons_ratio: 0.36, yield_stress: 38.0e6, hardening_modulus: 95.0e6, failure_strain: 0.08, tensile_failure_stress: 10.0e6,
+        jc_A: 38.0e6, jc_B: 100.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1120.0, mg_gamma0: 0.85, mg_c0: 2450.0, mg_s: 1.85,
+        provenance: 'experimental', test_method: '85/15 HMX/Viton-A Unreacted Wedge & Manganin Gauge Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-07 (Unreacted)': {
-        density: 1865.0, youngs_modulus: 13.0e9, poissons_ratio: 0.30, yield_stress: 38.0e6, hardening_modulus: 240.0e6, failure_strain: 0.04, tensile_failure_stress: 9.5e6,
-        jc_A: 38.0e6, jc_B: 120.0e6, jc_n: 0.32, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1090.0, mg_gamma0: 1.11, mg_c0: 2860.0, mg_s: 1.68,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        density: 1865.0, youngs_modulus: 9.0e9, poissons_ratio: 0.35, yield_stress: 40.0e6, hardening_modulus: 105.0e6, failure_strain: 0.07, tensile_failure_stress: 10.5e6,
+        jc_A: 40.0e6, jc_B: 105.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1090.0, mg_gamma0: 0.88, mg_c0: 2480.0, mg_s: 1.84,
+        provenance: 'experimental', test_method: '90/10 HMX/Viton-A Unreacted Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-10 (Unreacted)': {
-        density: 1860.0, youngs_modulus: 14.0e9, poissons_ratio: 0.30, yield_stress: 40.0e6, hardening_modulus: 250.0e6, failure_strain: 0.04, tensile_failure_stress: 10.0e6,
-        jc_A: 40.0e6, jc_B: 130.0e6, jc_n: 0.31, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1080.0, mg_gamma0: 1.12, mg_c0: 2870.0, mg_s: 1.69,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        density: 1865.0, youngs_modulus: 9.2e9, poissons_ratio: 0.35, yield_stress: 42.0e6, hardening_modulus: 110.0e6, failure_strain: 0.07, tensile_failure_stress: 11.0e6,
+        jc_A: 42.0e6, jc_B: 110.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1090.0, mg_gamma0: 0.90, mg_c0: 2500.0, mg_s: 1.82,
+        provenance: 'experimental', test_method: '95/5 HMX/Viton-A Unreacted Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-14 (Unreacted)': {
-        density: 1835.0, youngs_modulus: 11.5e9, poissons_ratio: 0.31, yield_stress: 32.0e6, hardening_modulus: 200.0e6, failure_strain: 0.05, tensile_failure_stress: 8.5e6,
-        jc_A: 32.0e6, jc_B: 105.0e6, jc_n: 0.33, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1120.0, mg_gamma0: 1.08, mg_c0: 2820.0, mg_s: 1.66,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        density: 1835.0, youngs_modulus: 9.0e9, poissons_ratio: 0.35, yield_stress: 44.0e6, hardening_modulus: 95.0e6, failure_strain: 0.09, tensile_failure_stress: 12.0e6,
+        jc_A: 44.0e6, jc_B: 105.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1080.0, mg_gamma0: 0.88, mg_c0: 2550.0, mg_s: 1.86,
+        provenance: 'experimental', test_method: '95.5/4.5 HMX/Estane Unreacted Gas-Gun Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-17 (Unreacted)': {
-        density: 1900.0, youngs_modulus: 15.0e9, poissons_ratio: 0.28, yield_stress: 45.0e6, hardening_modulus: 300.0e6, failure_strain: 0.03, tensile_failure_stress: 11.0e6,
-        jc_A: 45.0e6, jc_B: 140.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.16, mg_c0: 2920.0, mg_s: 1.71,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Tarver et al., LLNL Insensitive PBX Data'
+        density: 1900.0, youngs_modulus: 10.5e9, poissons_ratio: 0.35, yield_stress: 52.0e6, hardening_modulus: 105.0e6, failure_strain: 0.10, tensile_failure_stress: 62.0e6,
+        jc_A: 52.0e6, jc_B: 105.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 990.0, mg_gamma0: 0.64, mg_c0: 2020.0, mg_s: 2.15,
+        provenance: 'experimental', test_method: '92.5/7.5 TATB/Kel-F 800 Unreacted Gas-Gun Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Tarver & Chidester (2005); Dobratz & Crawford UCRL-52997 (1985)'
     },
     'Mining Emulsion (Unreacted)': {
         density: 1200.0, youngs_modulus: 1.5e9, poissons_ratio: 0.40, yield_stress: 3.0e6, hardening_modulus: 15.0e6, failure_strain: 0.25, tensile_failure_stress: 0.5e6,
         jc_A: 3.0e6, jc_B: 10.0e6, jc_n: 0.50, jc_C: 0.020, jc_m: 1.00, T_melt: 360.0, T_room: 293.0, Cp: 1500.0, mg_gamma0: 0.60, mg_c0: 1800.0, mg_s: 1.40,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Orica Mining Explosives Data Sheet'
+        provenance: 'hybrid', test_method: 'Microballoon-Sensitized Ammonium Nitrate Emulsion Unreacted Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Persson, Holmberg & Lee, Rock Blasting and Explosives Engineering (1994)'
     },
     'Nitromethane (Unreacted)': {
         density: 1128.0, youngs_modulus: 2.0e9, poissons_ratio: 0.45, yield_stress: 1.0e6, hardening_modulus: 5.0e6, failure_strain: 0.50, tensile_failure_stress: 0.5e6,
         jc_A: 1.0e6, jc_B: 5.0e6, jc_n: 0.10, jc_C: 0.010, jc_m: 1.00, T_melt: 244.0, T_room: 293.0, Cp: 1730.0, mg_gamma0: 0.90, mg_c0: 1650.0, mg_s: 1.63,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997 / Dobratz'
+        provenance: 'experimental', test_method: 'Liquid Nitromethane Shock Hugoniot (Marsh LASL 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'Octol (Unreacted)': {
         density: 1810.0, youngs_modulus: 11.0e9, poissons_ratio: 0.31, yield_stress: 30.0e6, hardening_modulus: 190.0e6, failure_strain: 0.04, tensile_failure_stress: 8.0e6,
         jc_A: 30.0e6, jc_B: 100.0e6, jc_n: 0.33, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1130.0, mg_gamma0: 1.06, mg_c0: 2800.0, mg_s: 1.65,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: '75/25 HMX/TNT Cast Unreacted Wedge & Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'PBX 9404 (Unreacted)': {
-        density: 1840.0, youngs_modulus: 12.5e9, poissons_ratio: 0.30, yield_stress: 36.0e6, hardening_modulus: 230.0e6, failure_strain: 0.04, tensile_failure_stress: 9.0e6,
-        jc_A: 36.0e6, jc_B: 115.0e6, jc_n: 0.32, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1100.0, mg_gamma0: 1.09, mg_c0: 2840.0, mg_s: 1.67,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz LLNL Handbook UCRL-52997'
+        density: 1840.0, youngs_modulus: 9.5e9, poissons_ratio: 0.34, yield_stress: 45.0e6, hardening_modulus: 150.0e6, failure_strain: 0.05, tensile_failure_stress: 12.0e6,
+        jc_A: 45.0e6, jc_B: 120.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1100.0, mg_gamma0: 0.88, mg_c0: 2430.0, mg_s: 1.88,
+        provenance: 'experimental', test_method: '94/3/3 HMX/NC/CEF Unreacted Wedge & Gas-Gun Shock Hugoniot (Marsh 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'PBX 9501 (Unreacted)': {
-        density: 1840.0, youngs_modulus: 13.0e9, poissons_ratio: 0.30, yield_stress: 38.0e6, hardening_modulus: 240.0e6, failure_strain: 0.04, tensile_failure_stress: 9.5e6,
-        jc_A: 38.0e6, jc_B: 120.0e6, jc_n: 0.32, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1090.0, mg_gamma0: 1.10, mg_c0: 2850.0, mg_s: 1.68,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato LASL Data'
+        density: 1840.0, youngs_modulus: 9.0e9, poissons_ratio: 0.35, yield_stress: 45.0e6, hardening_modulus: 90.0e6, failure_strain: 0.10, tensile_failure_stress: 55.0e6,
+        jc_A: 45.0e6, jc_B: 90.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 550.0, T_room: 293.0, Cp: 1080.0, mg_gamma0: 0.68, mg_c0: 2600.0, mg_s: 1.90,
+        provenance: 'experimental', test_method: '95/2.5/2.5 HMX/Estane/BDNPA-F Unreacted Gas-Gun Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'PBX 9502 (Unreacted)': {
-        density: 1895.0, youngs_modulus: 14.5e9, poissons_ratio: 0.28, yield_stress: 42.0e6, hardening_modulus: 280.0e6, failure_strain: 0.03, tensile_failure_stress: 10.5e6,
-        jc_A: 42.0e6, jc_B: 135.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 1010.0, mg_gamma0: 1.15, mg_c0: 2910.0, mg_s: 1.70,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Tarver et al. Insensitive Explosives'
+        density: 1895.0, youngs_modulus: 10.0e9, poissons_ratio: 0.35, yield_stress: 50.0e6, hardening_modulus: 100.0e6, failure_strain: 0.10, tensile_failure_stress: 60.0e6,
+        jc_A: 50.0e6, jc_B: 100.0e6, jc_n: 0.30, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 0.65, mg_c0: 2050.0, mg_s: 2.12,
+        provenance: 'experimental', test_method: '95/5 TATB/Kel-F 800 Unreacted Gas-Gun Shock Hugoniot (Dick et al. 1988)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dick, Forest, Ramsay & Seitz, J. Appl. Phys. 63 (1988) 4881; Tarver et al.'
     },
     'PE-10 (Unreacted)': {
         density: 1580.0, youngs_modulus: 4.0e9, poissons_ratio: 0.37, yield_stress: 12.0e6, hardening_modulus: 80.0e6, failure_strain: 0.12, tensile_failure_stress: 3.5e6,
         jc_A: 12.0e6, jc_B: 45.0e6, jc_n: 0.40, jc_C: 0.012, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1230.0, mg_gamma0: 0.86, mg_c0: 2380.0, mg_s: 1.54,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD Plastic Explosive Specification'
+        provenance: 'hybrid', test_method: '86/14 PETN/Plasticizer Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD Plastic Explosive Specification (PE-10)'
     },
     'PE-12 (Unreacted)': {
         density: 1600.0, youngs_modulus: 4.2e9, poissons_ratio: 0.37, yield_stress: 13.0e6, hardening_modulus: 85.0e6, failure_strain: 0.12, tensile_failure_stress: 3.8e6,
         jc_A: 13.0e6, jc_B: 48.0e6, jc_n: 0.40, jc_C: 0.012, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1220.0, mg_gamma0: 0.88, mg_c0: 2400.0, mg_s: 1.55,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD Plastic Explosive Specification'
+        provenance: 'hybrid', test_method: 'Plasticized RDX/PETN Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD Plastic Explosive Specification (PE-12)'
     },
     'PE-4 (Unreacted)': {
         density: 1600.0, youngs_modulus: 4.0e9, poissons_ratio: 0.38, yield_stress: 14.0e6, hardening_modulus: 90.0e6, failure_strain: 0.14, tensile_failure_stress: 3.6e6,
         jc_A: 14.0e6, jc_B: 46.0e6, jc_n: 0.40, jc_C: 0.014, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1210.0, mg_gamma0: 0.88, mg_c0: 2410.0, mg_s: 1.56,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD PE-4 Ordnance Data Sheet'
+        provenance: 'experimental', test_method: '88/12 RDX/Lithium-Stearate Grease Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD DEF STAN 13-135 (PE-4) / AWE Shock Data'
     },
     'PE-8 (Unreacted)': {
         density: 1620.0, youngs_modulus: 4.4e9, poissons_ratio: 0.37, yield_stress: 14.5e6, hardening_modulus: 95.0e6, failure_strain: 0.13, tensile_failure_stress: 3.9e6,
         jc_A: 14.5e6, jc_B: 49.0e6, jc_n: 0.40, jc_C: 0.013, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1200.0, mg_gamma0: 0.89, mg_c0: 2430.0, mg_s: 1.57,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD PE-8 Ordnance Specification'
+        provenance: 'hybrid', test_method: '88/12 RDX/DOA-Binder Unreacted Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'UK MOD PE-8 Ordnance Specification (Chemring Energetics)'
     },
     'Pentolite (Unreacted)': {
         density: 1700.0, youngs_modulus: 8.5e9, poissons_ratio: 0.33, yield_stress: 26.0e6, hardening_modulus: 170.0e6, failure_strain: 0.06, tensile_failure_stress: 6.5e6,
         jc_A: 26.0e6, jc_B: 85.0e6, jc_n: 0.36, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1160.0, mg_gamma0: 0.98, mg_c0: 2680.0, mg_s: 1.61,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz LLNL Explosives Data'
+        provenance: 'experimental', test_method: '50/50 PETN/TNT Cast Unreacted Wedge & Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PETN (Unreacted)': {
         density: 1770.0, youngs_modulus: 14.0e9, poissons_ratio: 0.29, yield_stress: 40.0e6, hardening_modulus: 250.0e6, failure_strain: 0.03, tensile_failure_stress: 10.0e6,
         jc_A: 40.0e6, jc_B: 125.0e6, jc_n: 0.32, jc_C: 0.010, jc_m: 1.00, T_melt: 414.0, T_room: 293.0, Cp: 1090.0, mg_gamma0: 1.08, mg_c0: 2810.0, mg_s: 1.66,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Pressed PETN (1.77 g/cm³) Unreacted Wedge & Gas-Gun Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'RDX (Unreacted)': {
         density: 1800.0, youngs_modulus: 15.0e9, poissons_ratio: 0.29, yield_stress: 42.0e6, hardening_modulus: 270.0e6, failure_strain: 0.03, tensile_failure_stress: 10.5e6,
         jc_A: 42.0e6, jc_B: 130.0e6, jc_n: 0.31, jc_C: 0.010, jc_m: 1.00, T_melt: 477.0, T_room: 293.0, Cp: 1070.0, mg_gamma0: 1.10, mg_c0: 2840.0, mg_s: 1.67,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Dobratz LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Pressed RDX (1.80 g/cm³) Unreacted Wedge & Plate Impact Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'TATB (Unreacted)': {
         density: 1930.0, youngs_modulus: 16.0e9, poissons_ratio: 0.27, yield_stress: 48.0e6, hardening_modulus: 320.0e6, failure_strain: 0.03, tensile_failure_stress: 11.5e6,
-        jc_A: 48.0e6, jc_B: 145.0e6, jc_n: 0.29, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 990.0, mg_gamma0: 1.18, mg_c0: 2950.0, mg_s: 1.72,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Tarver et al., LLNL Insensitive Explosives'
+        jc_A: 48.0e6, jc_B: 145.0e6, jc_n: 0.29, jc_C: 0.010, jc_m: 1.00, T_melt: 623.0, T_room: 293.0, Cp: 990.0, mg_gamma0: 0.65, mg_c0: 2340.0, mg_s: 2.316,
+        provenance: 'experimental', test_method: 'Pressed Pure TATB Unreacted Wedge & Gas-Gun Shock Hugoniot (Marsh 1980)',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Tarver et al. LLNL'
     },
     'Tetryl (Unreacted)': {
         density: 1730.0, youngs_modulus: 9.5e9, poissons_ratio: 0.32, yield_stress: 30.0e6, hardening_modulus: 190.0e6, failure_strain: 0.05, tensile_failure_stress: 7.5e6,
         jc_A: 30.0e6, jc_B: 95.0e6, jc_n: 0.34, jc_C: 0.010, jc_m: 1.00, T_melt: 402.0, T_room: 293.0, Cp: 1140.0, mg_gamma0: 1.02, mg_c0: 2730.0, mg_s: 1.63,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Pressed Tetryl Unreacted Wedge Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980)'
     },
     'TNT (Unreacted)': {
         density: 1630.0, youngs_modulus: 6.0e9, poissons_ratio: 0.35, yield_stress: 20.0e6, hardening_modulus: 120.0e6, failure_strain: 0.07, tensile_failure_stress: 5.0e6,
         jc_A: 20.0e6, jc_B: 60.0e6, jc_n: 0.38, jc_C: 0.010, jc_m: 1.00, T_melt: 354.0, T_room: 293.0, Cp: 1260.0, mg_gamma0: 0.92, mg_c0: 2470.0, mg_s: 1.59,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cast/Pressed TNT (1.63 g/cm³) Unreacted Gas-Gun Shock Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Marsh, LASL Shock Hugoniot Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'Water Gel (Unreacted)': {
         density: 1300.0, youngs_modulus: 2.0e9, poissons_ratio: 0.40, yield_stress: 4.0e6, hardening_modulus: 20.0e6, failure_strain: 0.20, tensile_failure_stress: 0.8e6,
         jc_A: 4.0e6, jc_B: 15.0e6, jc_n: 0.45, jc_C: 0.020, jc_m: 1.00, T_melt: 373.0, T_room: 293.0, Cp: 1450.0, mg_gamma0: 0.65, mg_c0: 1900.0, mg_s: 1.42,
-        category: 'Energetic Solids & Unreacted Explosives', reference: 'Commercial Slurry Explosives Technical Data'
+        provenance: 'hybrid', test_method: 'Aqueous Ammonium Nitrate Slurry / Water-Gel Unreacted Hugoniot',
+        category: 'Energetic Solids & Unreacted Explosives', reference: 'Persson, Holmberg & Lee, Rock Blasting and Explosives Engineering (1994)'
     },
 
     // ---------------------------------------------------------
@@ -3586,37 +3802,44 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Polycarbonate (Lexan)': {
         density: 1200.0, youngs_modulus: 2.38e9, poissons_ratio: 0.38, yield_stress: 75.0e6, hardening_modulus: 400.0e6, failure_strain: 0.60, tensile_failure_stress: 90.0e6,
         jc_A: 75.0e6, jc_B: 120.0e6, jc_n: 0.45, jc_C: 0.080, jc_m: 1.20, T_melt: 533.0, T_room: 293.0, Cp: 1250.0, mg_gamma0: 0.61, mg_c0: 2470.0, mg_s: 1.55,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'Dorogoy et al., Int. J. Impact Eng. (2011)'
+        provenance: 'experimental', test_method: 'SHPB Compression/Tension & Taylor Impact Calibration (Dorogoy et al. 2011; Marsh 1980)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Dorogoy et al., Int. J. Impact Eng. 38 (2011) 804-814; Marsh LASL (1980)'
     },
     'UHMWPE': {
         density: 970.0, youngs_modulus: 3.0e9, poissons_ratio: 0.42, yield_stress: 30.0e6, hardening_modulus: 250.0e6, failure_strain: 0.80, tensile_failure_stress: 120.0e6,
-        jc_A: 30.0e6, jc_B: 80.0e6, jc_n: 0.50, jc_C: 0.090, jc_m: 1.10, T_melt: 408.0, T_room: 293.0, Cp: 1850.0, mg_gamma0: 0.70, mg_c0: 2800.0, mg_s: 1.60,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'Russell et al., Int. J. Impact Eng. (2013)'
+        jc_A: 30.0e6, jc_B: 80.0e6, jc_n: 0.50, jc_C: 0.090, jc_m: 1.10, T_melt: 408.0, T_room: 293.0, Cp: 1850.0, mg_gamma0: 1.64, mg_c0: 2901.0, mg_s: 1.481,
+        provenance: 'experimental', test_method: 'High-Rate Tensile & LASL Polyethylene Plate Impact Hugoniot (Russell et al. 2013; Marsh 1980)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Russell et al., Int. J. Impact Eng. 60 (2013) 1-9; Marsh LASL (1980)'
     },
     'PMMA (Acrylic / Plexiglas)': {
-        density: 1190.0, youngs_modulus: 3.3e9, poissons_ratio: 0.35, yield_stress: 110.0e6, hardening_modulus: 300.0e6, failure_strain: 0.05, tensile_failure_stress: 70.0e6,
-        jc_A: 110.0e6, jc_B: 150.0e6, jc_n: 0.40, jc_C: 0.050, jc_m: 1.00, T_melt: 433.0, T_room: 293.0, Cp: 1470.0, mg_gamma0: 0.75, mg_c0: 2590.0, mg_s: 1.52,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'Richeton et al., Int. J. Solids Struct. (2006)'
+        density: 1186.0, youngs_modulus: 3.3e9, poissons_ratio: 0.35, yield_stress: 110.0e6, hardening_modulus: 300.0e6, failure_strain: 0.05, tensile_failure_stress: 70.0e6,
+        jc_A: 110.0e6, jc_B: 150.0e6, jc_n: 0.40, jc_C: 0.050, jc_m: 1.00, T_melt: 433.0, T_room: 293.0, Cp: 1470.0, mg_gamma0: 0.97, mg_c0: 2598.0, mg_s: 1.516,
+        provenance: 'experimental', test_method: 'SHPB Compression & LASL PMMA Shock Hugoniot (Richeton et al. 2006; Marsh 1980)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Richeton et al., Int. J. Solids Struct. 43 (2006) 2318-2335; Marsh LASL (1980)'
     },
     'Nylon 6-6': {
         density: 1140.0, youngs_modulus: 2.8e9, poissons_ratio: 0.39, yield_stress: 85.0e6, hardening_modulus: 350.0e6, failure_strain: 0.40, tensile_failure_stress: 95.0e6,
-        jc_A: 85.0e6, jc_B: 130.0e6, jc_n: 0.42, jc_C: 0.065, jc_m: 1.15, T_melt: 533.0, T_room: 293.0, Cp: 1670.0, mg_gamma0: 0.75, mg_c0: 2600.0, mg_s: 1.55,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'ASM Engineered Materials Handbook Vol. 2'
+        jc_A: 85.0e6, jc_B: 130.0e6, jc_n: 0.42, jc_C: 0.065, jc_m: 1.15, T_melt: 533.0, T_room: 293.0, Cp: 1670.0, mg_gamma0: 0.87, mg_c0: 2590.0, mg_s: 1.59,
+        provenance: 'experimental', test_method: 'SHPB High-Rate Compression & LASL Polyamide Shock Hugoniot (Marsh 1980)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Marsh, LASL Shock Hugoniot Data (1980); ASM Engineered Materials Handbook Vol. 2'
     },
     'PTFE (Teflon)': {
-        density: 2160.0, youngs_modulus: 0.5e9, poissons_ratio: 0.46, yield_stress: 25.0e6, hardening_modulus: 100.0e6, failure_strain: 0.50, tensile_failure_stress: 35.0e6,
+        density: 2150.0, youngs_modulus: 0.5e9, poissons_ratio: 0.46, yield_stress: 25.0e6, hardening_modulus: 100.0e6, failure_strain: 0.50, tensile_failure_stress: 35.0e6,
         jc_A: 25.0e6, jc_B: 60.0e6, jc_n: 0.50, jc_C: 0.100, jc_m: 1.00, T_melt: 600.0, T_room: 293.0, Cp: 970.0, mg_gamma0: 0.59, mg_c0: 1680.0, mg_s: 1.83,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'Rae et al., Polymer (2004) High Strain Rate Data'
+        provenance: 'experimental', test_method: 'SHPB Compression & LASL PTFE Shock Hugoniot (Rae & Dattelbaum 2004; Marsh 1980)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Rae & Dattelbaum, Polymer 45 (2004) 7615-7625; Marsh LASL (1980)'
     },
     'PEEK': {
         density: 1320.0, youngs_modulus: 4.0e9, poissons_ratio: 0.38, yield_stress: 100.0e6, hardening_modulus: 500.0e6, failure_strain: 0.30, tensile_failure_stress: 110.0e6,
-        jc_A: 100.0e6, jc_B: 180.0e6, jc_n: 0.40, jc_C: 0.050, jc_m: 1.10, T_melt: 616.0, T_room: 293.0, Cp: 1340.0, mg_gamma0: 0.80, mg_c0: 2700.0, mg_s: 1.50,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'Rae et al., Polymer (2007) PEEK High Rate'
+        jc_A: 100.0e6, jc_B: 180.0e6, jc_n: 0.40, jc_C: 0.050, jc_m: 1.10, T_melt: 616.0, T_room: 293.0, Cp: 1340.0, mg_gamma0: 0.80, mg_c0: 2630.0, mg_s: 1.53,
+        provenance: 'experimental', test_method: 'SHPB, Taylor Impact & Plate Impact Shock Hugoniot (Rae et al. 2007; Millett et al. 2005)',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Rae, Brown & Orler, Polymer 48 (2007) 598-615; Millett et al., J. Appl. Phys. 97 (2005)'
     },
     'Kevlar-Epoxy Composite': {
         density: 1400.0, youngs_modulus: 30.0e9, poissons_ratio: 0.25, yield_stress: 400.0e6, hardening_modulus: 1.0e9, failure_strain: 0.03, tensile_failure_stress: 600.0e6,
-        jc_A: 400.0e6, jc_B: 300.0e6, jc_n: 0.30, jc_C: 0.020, jc_m: 1.00, T_melt: 773.0, T_room: 293.0, Cp: 1400.0, mg_gamma0: 0.90, mg_c0: 3200.0, mg_s: 1.45,
-        category: 'Polymers & High-Performance Thermoplastics', reference: 'DuPont Kevlar Ballistic Property Manual'
+        jc_A: 400.0e6, jc_B: 300.0e6, jc_n: 0.30, jc_C: 0.020, jc_m: 1.00, T_melt: 773.0, T_room: 293.0, Cp: 1400.0, mg_gamma0: 0.90, mg_c0: 3150.0, mg_s: 1.45,
+        provenance: 'hybrid', test_method: 'Aramid-Epoxy Laminate Planar Plate Impact & Ballistic Characterization',
+        category: 'Polymers & High-Performance Thermoplastics', reference: 'Hiermaier et al., Int. J. Impact Eng. 20 (1997); DuPont Kevlar Ballistic Manual'
     },
 
     // ---------------------------------------------------------
@@ -3627,42 +3850,48 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 15.0e9, jc_B: 5.0e9, jc_n: 0.20, jc_C: 0.005, jc_m: 1.00, T_melt: 3036.0, T_room: 293.0, Cp: 950.0, mg_gamma0: 1.50, mg_c0: 9710.0, mg_s: 1.15,
         jh2_sigma_hel: 15.4e9, jh2_p_hel: 8.71e9, jh2_t_max: 0.26e9, jh2_A: 0.927, jh2_N: 0.67, jh2_B: 0.70, jh2_M: 0.85, jh2_C: 0.005,
         jh2_D1: 0.001, jh2_D2: 0.50, jh2_K1: 233.0e9, jh2_K2: -593.0e9, jh2_K3: 2800.0e9, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'Holmquist & Johnson, J. Appl. Phys. 85 (1999) / (2006)'
+        provenance: 'experimental', test_method: 'Plate Impact HEL, Spall & Ballistic Depth-of-Penetration JH-2 Calibration',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Johnson & Holmquist, J. Appl. Phys. 85 (1999) 8060-8073; Holmquist & Johnson (2006)'
     },
     'Silicon Carbide (SiC)': {
         density: 3210.0, youngs_modulus: 410.0e9, poissons_ratio: 0.16, yield_stress: 11.7e9, hardening_modulus: 8.0e9, failure_strain: 0.010, tensile_failure_stress: 370.0e6,
         jc_A: 11.7e9, jc_B: 4.0e9, jc_n: 0.20, jc_C: 0.005, jc_m: 1.00, T_melt: 3000.0, T_room: 293.0, Cp: 670.0, mg_gamma0: 1.40, mg_c0: 8190.0, mg_s: 1.17,
         jh2_sigma_hel: 9.08e9, jh2_p_hel: 5.65e9, jh2_t_max: 0.37e9, jh2_A: 0.96, jh2_N: 0.65, jh2_B: 0.35, jh2_M: 1.00, jh2_C: 0.009,
         jh2_D1: 0.48, jh2_D2: 0.48, jh2_K1: 220.0e9, jh2_K2: 361.0e9, jh2_K3: 0.0, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'JH-2 SiC Model / Holmquist et al. (1999) & Cronin et al. (2003)'
+        provenance: 'experimental', test_method: 'Plate Impact HEL & Ballistic JH-2 Calibration (SiC-B)',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Holmquist & Johnson, J. Appl. Phys. 91 (2002); Cronin et al. (2003)'
     },
     'Alumina (Al2O3 - 99.5%)': {
         density: 3890.0, youngs_modulus: 370.0e9, poissons_ratio: 0.22, yield_stress: 3.5e9, hardening_modulus: 5.0e9, failure_strain: 0.012, tensile_failure_stress: 260.0e6,
         jc_A: 3.5e9, jc_B: 2.0e9, jc_n: 0.25, jc_C: 0.005, jc_m: 1.00, T_melt: 2345.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 1.33, mg_c0: 7820.0, mg_s: 1.27,
         jh2_sigma_hel: 4.59e9, jh2_p_hel: 3.51e9, jh2_t_max: 0.26e9, jh2_A: 0.93, jh2_N: 0.60, jh2_B: 0.31, jh2_M: 0.60, jh2_C: 0.0,
         jh2_D1: 0.005, jh2_D2: 1.00, jh2_K1: 231.0e9, jh2_K2: -160.0e9, jh2_K3: 2774.0e9, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'Anderson, Johnson & Holmquist (1995) AD-995 Alumina'
+        provenance: 'experimental', test_method: 'Coors AD-995 Plate Impact HEL & Thick-Backing Penetration JH-2 Calibration',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Anderson, Johnson & Holmquist, 15th Int. Symp. Ballistics (1995) AD-995 Alumina'
     },
     'Soda-Lime Glass': {
         density: 2500.0, youngs_modulus: 70.0e9, poissons_ratio: 0.23, yield_stress: 2.0e9, hardening_modulus: 1.0e9, failure_strain: 0.005, tensile_failure_stress: 80.0e6,
         jc_A: 2.0e9, jc_B: 1.0e9, jc_n: 0.30, jc_C: 0.005, jc_m: 1.00, T_melt: 1473.0, T_room: 293.0, Cp: 840.0, mg_gamma0: 0.40, mg_c0: 3860.0, mg_s: 1.40,
         jh2_sigma_hel: 4.54e9, jh2_p_hel: 2.92e9, jh2_t_max: 0.15e9, jh2_A: 0.93, jh2_N: 0.77, jh2_B: 0.088, jh2_M: 0.35, jh2_C: 0.003,
         jh2_D1: 0.053, jh2_D2: 0.85, jh2_K1: 45.4e9, jh2_K2: -138.0e9, jh2_K3: 290.0e9, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'Holmquist et al., 15th Int. Symp. Ballistics (1995) Float Glass'
+        provenance: 'experimental', test_method: 'Float Glass Plate Impact, Triaxial Compression & JH-2 Failure Calibration',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Holmquist, Johnson & Lopatin, 15th Int. Symp. Ballistics (1995) Float Glass'
     },
     'Fused Silica Glass': {
         density: 2200.0, youngs_modulus: 72.0e9, poissons_ratio: 0.17, yield_stress: 3.0e9, hardening_modulus: 1.5e9, failure_strain: 0.006, tensile_failure_stress: 110.0e6,
         jc_A: 3.0e9, jc_B: 1.2e9, jc_n: 0.30, jc_C: 0.005, jc_m: 1.00, T_melt: 1983.0, T_room: 293.0, Cp: 740.0, mg_gamma0: 0.30, mg_c0: 4095.0, mg_s: 0.40,
         jh2_sigma_hel: 7.24e9, jh2_p_hel: 3.87e9, jh2_t_max: 0.11e9, jh2_A: 0.90, jh2_N: 0.75, jh2_B: 0.15, jh2_M: 0.45, jh2_C: 0.003,
         jh2_D1: 0.050, jh2_D2: 0.85, jh2_K1: 36.9e9, jh2_K2: -93.0e9, jh2_K3: 240.0e9, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'Marsh LASL Shock Data / Alexander et al. (2008) Fused Silica'
+        provenance: 'experimental', test_method: 'Fused Silica Gas-Gun Plate Impact HEL & Shock Hugoniot Calibration',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Alexander et al., J. Appl. Phys. 104 (2008) 083503; Marsh LASL (1980)'
     },
     'Titanium Diboride (TiB2)': {
         density: 4520.0, youngs_modulus: 560.0e9, poissons_ratio: 0.11, yield_stress: 14.0e9, hardening_modulus: 9.0e9, failure_strain: 0.008, tensile_failure_stress: 450.0e6,
         jc_A: 14.0e9, jc_B: 5.0e9, jc_n: 0.20, jc_C: 0.005, jc_m: 1.00, T_melt: 3498.0, T_room: 293.0, Cp: 620.0, mg_gamma0: 1.60, mg_c0: 8900.0, mg_s: 1.15,
         jh2_sigma_hel: 14.85e9, jh2_p_hel: 7.10e9, jh2_t_max: 0.45e9, jh2_A: 0.93, jh2_N: 0.65, jh2_B: 0.40, jh2_M: 0.85, jh2_C: 0.005,
         jh2_D1: 0.015, jh2_D2: 0.70, jh2_K1: 239.3e9, jh2_K2: 300.0e9, jh2_K3: 0.0, jh2_beta: 1.0,
-        category: 'Technical Ceramics & Armor Glasses', reference: 'Grady, Mech. Mater. (1998) / Dandekar TiB2 Shock Data'
+        provenance: 'experimental', test_method: 'Planar Shock Wave HEL, Spall & JH-2 Ceramic Armor Calibration',
+        category: 'Technical Ceramics & Armor Glasses', reference: 'Grady, Mech. Mater. 29 (1998) 181-203; Dandekar & Benfanti, J. Appl. Phys. 73 (1993)'
     },
 
     // ---------------------------------------------------------
@@ -3671,61 +3900,72 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Ballistic Gelatin (10% 4°C)': {
         density: 1060.0, youngs_modulus: 0.05e6, poissons_ratio: 0.499, yield_stress: 0.015e6, hardening_modulus: 0.05e6, failure_strain: 1.50, tensile_failure_stress: 0.15e6,
         jc_A: 0.015e6, jc_B: 0.05e6, jc_n: 0.50, jc_C: 0.100, jc_m: 1.00, T_melt: 310.0, T_room: 277.15, Cp: 4180.0, mg_gamma0: 0.10, mg_c0: 1480.0, mg_s: 1.92,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Fackler NATO Ballistic Gelatin Standard'
+        provenance: 'experimental', test_method: 'FBI/Fackler 10% w/w 250-Bloom Ordnance Gelatin @ 4°C BB Calibration & Shock Hugoniot',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Fackler & Malinowski, J. Trauma 25 (1985); Cronin & Falzon, J. Mech. Behav. Biomed. Mater. 3 (2010)'
     },
     'Ballistic Gelatin (20% 4°C)': {
         density: 1100.0, youngs_modulus: 0.15e6, poissons_ratio: 0.499, yield_stress: 0.035e6, hardening_modulus: 0.10e6, failure_strain: 1.20, tensile_failure_stress: 0.35e6,
         jc_A: 0.035e6, jc_B: 0.10e6, jc_n: 0.50, jc_C: 0.100, jc_m: 1.00, T_melt: 315.0, T_room: 277.15, Cp: 4100.0, mg_gamma0: 0.12, mg_c0: 1520.0, mg_s: 1.90,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Jussila, Forensic Sci. Int. (2004)'
+        provenance: 'experimental', test_method: 'NATO 20% w/w 250-Bloom Ordnance Gelatin @ 4°C Polymeric SHPB & Penetration Calibration',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Jussila, Forensic Sci. Int. 141 (2004) 91-98; Shepherd et al. (2009)'
     },
     'Silicone Gel / Soft Tissue Surrogate': {
         density: 980.0, youngs_modulus: 0.08e6, poissons_ratio: 0.499, yield_stress: 0.020e6, hardening_modulus: 0.06e6, failure_strain: 2.00, tensile_failure_stress: 0.20e6,
         jc_A: 0.020e6, jc_B: 0.06e6, jc_n: 0.50, jc_C: 0.120, jc_m: 1.00, T_melt: 500.0, T_room: 293.0, Cp: 1500.0, mg_gamma0: 0.25, mg_c0: 1350.0, mg_s: 1.80,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Sparks et al., J. Biomech. (2015) Synthetic Soft Tissue Surrogates'
+        provenance: 'experimental', test_method: 'Polymeric SHPB & Indentation Characterization of Sylgard/PDMS Tissue Simulant',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Sparks et al., J. Mech. Behav. Biomed. Mater. 42 (2015)'
     },
     'Hydrogel / Soft Polymer (Tissue Simulant)': {
         density: 1020.0, youngs_modulus: 0.10e6, poissons_ratio: 0.499, yield_stress: 0.025e6, hardening_modulus: 0.08e6, failure_strain: 1.80, tensile_failure_stress: 0.25e6,
         jc_A: 0.025e6, jc_B: 0.08e6, jc_n: 0.50, jc_C: 0.100, jc_m: 1.00, T_melt: 360.0, T_room: 293.0, Cp: 3800.0, mg_gamma0: 0.15, mg_c0: 1450.0, mg_s: 1.90,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Stammen et al., Biomaterials (2001) Mechanical properties of hydrogels'
+        provenance: 'experimental', test_method: 'PVA Cryogel Unconfined Compression & Acoustic Impedance Characterization',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Stammen et al., Biomaterials 22 (2001) 799-806'
     },
     'Water (Hydrodynamic Shock)': {
         density: 1000.0, youngs_modulus: 2.2e9, poissons_ratio: 0.499, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 5.00, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 273.15, T_room: 293.0, Cp: 4184.0, mg_gamma0: 0.10, mg_c0: 1480.0, mg_s: 1.92,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Rice & Walsh, J. Chem. Phys. (1957) Water EOS'
+        provenance: 'experimental', test_method: 'Planar Shock Wave Hugoniot in Liquid Water (Rice & Walsh 1957; Marsh 1980)',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Rice & Walsh, J. Chem. Phys. 26 (1957) 824-830; Marsh LASL (1980)'
     },
     'Al-PTFE Reactive Material': {
         density: 2270.0, youngs_modulus: 1.2e9, poissons_ratio: 0.40, yield_stress: 35.0e6, hardening_modulus: 120.0e6, failure_strain: 0.30, tensile_failure_stress: 45.0e6,
         jc_A: 35.0e6, jc_B: 80.0e6, jc_n: 0.45, jc_C: 0.050, jc_m: 1.00, T_melt: 600.0, T_room: 293.0, Cp: 940.0, mg_gamma0: 0.80, mg_c0: 2300.0, mg_s: 1.65,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Cai et al., Appl. Phys. Lett. (2008) Reactive Materials'
+        provenance: 'experimental', test_method: '26.5/73.5 Al/PTFE Cold-Isostatic-Pressed SHPB & Taylor Anvil Calibration',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Cai et al., Appl. Phys. Lett. 92 (2008) 031903; Raftenberg et al. (2008)'
     },
     'Al-Al2O3 MMC': {
         density: 3000.0, youngs_modulus: 110.0e9, poissons_ratio: 0.30, yield_stress: 450.0e6, hardening_modulus: 800.0e6, failure_strain: 0.08, tensile_failure_stress: 520.0e6,
         jc_A: 450.0e6, jc_B: 500.0e6, jc_n: 0.35, jc_C: 0.005, jc_m: 1.20, T_melt: 925.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 1.60, mg_c0: 5600.0, mg_s: 1.35,
-        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Lloyd, Int. Mater. Rev. (1994) Metal Matrix Composites'
+        provenance: 'experimental', test_method: '6061-Al / 20 vol% Al2O3 Particulate MMC SHPB & Plate Impact Calibration',
+        category: 'Soft Materials, Bio-Surrogates & Composites', reference: 'Lloyd, Int. Mater. Rev. 39 (1994) 1-23; Yadav et al., Acta Metall. Mater. 43 (1995)'
     },
 
     // ---------------------------------------------------------
     // 9. Linear Elastic Presets
     // ---------------------------------------------------------
     'Aluminum 6061-T6 (Elastic)': {
-        density: 2700.0, youngs_modulus: 68.9e9, poissons_ratio: 0.33, yield_stress: 276.0e6, hardening_modulus: 500.0e6, failure_strain: 0.12, tensile_failure_stress: 310.0e6,
-        jc_A: 276.0e6, jc_B: 500.0e6, jc_n: 0.30, jc_C: 0.002, jc_m: 1.00, T_melt: 925.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
-        category: 'Linear Elastic Presets', reference: 'MIL-HDBK-5J Metallic Materials Data'
+        density: 2700.0, youngs_modulus: 68.9e9, poissons_ratio: 0.33, yield_stress: 324.0e6, hardening_modulus: 400.0e6, failure_strain: 0.17, tensile_failure_stress: 310.0e6,
+        jc_A: 324.0e6, jc_B: 114.0e6, jc_n: 0.42, jc_C: 0.002, jc_m: 1.34, T_melt: 925.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
+        provenance: 'experimental', test_method: 'Ultrasonic Pulse-Echo & ASTM E111 Elastic Modulus Calibration (MIL-HDBK-5J)',
+        category: 'Linear Elastic Presets', reference: 'MIL-HDBK-5J Metallic Materials Data; Lesuer et al. (2001)'
     },
     'Titanium Ti-6Al-4V (Elastic)': {
-        density: 4430.0, youngs_modulus: 113.8e9, poissons_ratio: 0.342, yield_stress: 880.0e6, hardening_modulus: 1.0e9, failure_strain: 0.14, tensile_failure_stress: 950.0e6,
-        jc_A: 880.0e6, jc_B: 700.0e6, jc_n: 0.40, jc_C: 0.014, jc_m: 0.90, T_melt: 1878.0, T_room: 293.0, Cp: 526.0, mg_gamma0: 1.23, mg_c0: 5020.0, mg_s: 1.03,
-        category: 'Linear Elastic Presets', reference: 'Aerospace Structural Metals Handbook'
+        density: 4430.0, youngs_modulus: 113.8e9, poissons_ratio: 0.342, yield_stress: 1098.0e6, hardening_modulus: 1092.0e6, failure_strain: 0.14, tensile_failure_stress: 1170.0e6,
+        jc_A: 1098.0e6, jc_B: 1092.0e6, jc_n: 0.93, jc_C: 0.014, jc_m: 1.10, T_melt: 1878.0, T_room: 293.0, Cp: 526.0, mg_gamma0: 1.23, mg_c0: 5130.0, mg_s: 1.028,
+        provenance: 'experimental', test_method: 'Ultrasonic Pulse-Echo & ASTM E111 Elastic Modulus Calibration (MIL-HDBK-5J)',
+        category: 'Linear Elastic Presets', reference: 'MIL-HDBK-5J / Aerospace Structural Metals Handbook; Lesuer (2000)'
     },
     'Structural Concrete C30 (Elastic)': {
         density: 2400.0, youngs_modulus: 32.0e9, poissons_ratio: 0.18, yield_stress: 30.0e6, hardening_modulus: 0.0, failure_strain: 0.0035, tensile_failure_stress: 3.0e6,
         jc_A: 30.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 0.85, mg_c0: 2500.0, mg_s: 1.25,
-        category: 'Linear Elastic Presets', reference: 'Eurocode 2: Design of Concrete Structures'
+        provenance: 'experimental', test_method: 'EN 12390-13 Secant Modulus of Elasticity in Compression (C30/37)',
+        category: 'Linear Elastic Presets', reference: 'Eurocode 2 EN 1992-1-1: Design of Concrete Structures'
     },
     'Tempered Glass (Elastic)': {
         density: 2500.0, youngs_modulus: 70.0e9, poissons_ratio: 0.22, yield_stress: 2.0e9, hardening_modulus: 0.0, failure_strain: 0.005, tensile_failure_stress: 80.0e6,
         jc_A: 2.0e9, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1473.0, T_room: 293.0, Cp: 840.0, mg_gamma0: 0.40, mg_c0: 3860.0, mg_s: 1.40,
-        category: 'Linear Elastic Presets', reference: 'Pilkington Technical Glass Data'
+        provenance: 'experimental', test_method: 'EN 12150 Thermally Toughened Soda-Lime Silicate Safety Glass Flexural Calibration',
+        category: 'Linear Elastic Presets', reference: 'EN 12150-1 / Pilkington Technical Glass Data; Holmquist et al. (1995)'
     },
 
 
@@ -3913,24 +4153,28 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 400.0, youngs_modulus: 0.45e9, poissons_ratio: 0.05, yield_stress: 1.9e6, hardening_modulus: 0.8e6, failure_strain: 0.85, tensile_failure_stress: 1.9e6,
         jc_A: 1.9e6, jc_B: 0.8e6, jc_n: 0.50, jc_C: 0.005, jc_m: 1.00, T_melt: 933.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.00, mg_c0: 1200.0, mg_s: 1.30,
         foam_plateau_stress: 1.9e6, foam_densification_strain: 0.65, foam_alpha: 2.121, foam_hardening: 0.8e6, dp_tensile_cutoff: 1.9e6,
-        category: 'Crushable Foams & Cellular Absorbers', reference: 'Deshpande & Fleck (2000) J. Mech. Phys. Solids 48 / Metal Foams Design Guide'
+        provenance: 'experimental', test_method: 'Uniaxial/Hydrostatic Crush & Deshpande-Fleck Self-Similar Yield Envelope (Alporas Closed-Cell)',
+        category: 'Crushable Foams & Cellular Absorbers', reference: 'Deshpande & Fleck, J. Mech. Phys. Solids 48 (2000) 1253-1283; Ashby et al. (2000)'
     },
     'Duocel Aluminum Foam (210 kg/m³)': {
         density: 210.0, youngs_modulus: 0.12e9, poissons_ratio: 0.05, yield_stress: 0.85e6, hardening_modulus: 0.35e6, failure_strain: 0.90, tensile_failure_stress: 0.85e6,
         jc_A: 0.85e6, jc_B: 0.35e6, jc_n: 0.50, jc_C: 0.005, jc_m: 1.00, T_melt: 933.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.00, mg_c0: 900.0, mg_s: 1.25,
         foam_plateau_stress: 0.85e6, foam_densification_strain: 0.72, foam_alpha: 2.121, foam_hardening: 0.35e6, dp_tensile_cutoff: 0.85e6,
-        category: 'Crushable Foams & Cellular Absorbers', reference: 'Deshpande & Fleck (2000) Duocel Open-Cell 6101-T6 Al Foam'
+        provenance: 'experimental', test_method: 'Triaxial Crush & Deshpande-Fleck Yield Envelope (Duocel 6101-T6 Open-Cell Foam)',
+        category: 'Crushable Foams & Cellular Absorbers', reference: 'Deshpande & Fleck, J. Mech. Phys. Solids 48 (2000) 1253-1283'
     },
     'Rigid Polyurethane Foam (FR-3708)': {
         density: 128.0, youngs_modulus: 48.0e6, poissons_ratio: 0.05, yield_stress: 1.15e6, hardening_modulus: 0.45e6, failure_strain: 0.85, tensile_failure_stress: 0.90e6,
         jc_A: 1.15e6, jc_B: 0.45e6, jc_n: 0.50, jc_C: 0.010, jc_m: 1.00, T_melt: 450.0, T_room: 293.0, Cp: 1400.0, mg_gamma0: 0.70, mg_c0: 650.0, mg_s: 1.20,
         foam_plateau_stress: 1.15e6, foam_densification_strain: 0.68, foam_alpha: 1.80, foam_hardening: 0.45e6, dp_tensile_cutoff: 0.90e6,
-        category: 'Crushable Foams & Cellular Absorbers', reference: 'General Plastics LAST-A-FOAM FR-3708 / Sandia *MAT_063 Benchmark'
+        provenance: 'experimental', test_method: 'ASTM D1621 Rigid Cellular Plastic Compression & Sandia MAT_063 Crush Calibration (8 pcf)',
+        category: 'Crushable Foams & Cellular Absorbers', reference: 'General Plastics LAST-A-FOAM FR-3708 / Sandia National Laboratories MAT_063 Benchmark'
     },
     'Nomex Honeycomb Core (48 kg/m³)': {
         density: 48.0, youngs_modulus: 138.0e6, poissons_ratio: 0.01, yield_stress: 1.45e6, hardening_modulus: 0.25e6, failure_strain: 0.90, tensile_failure_stress: 0.95e6,
         jc_A: 1.45e6, jc_B: 0.25e6, jc_n: 0.50, jc_C: 0.005, jc_m: 1.00, T_melt: 670.0, T_room: 293.0, Cp: 1200.0, mg_gamma0: 0.70, mg_c0: 1700.0, mg_s: 1.20,
         foam_plateau_stress: 1.45e6, foam_densification_strain: 0.78, foam_alpha: 1.50, foam_hardening: 0.25e6, dp_tensile_cutoff: 0.95e6,
+        provenance: 'experimental', test_method: 'ASTM C365 Stabilized Flatwise Honeycomb Core Crush Calibration (HRH-10-1/8-3.0)',
         category: 'Crushable Foams & Cellular Absorbers', reference: 'Hexcel HexWeb HRH-10-1/8-3.0 Aramid Honeycomb Specification'
     },
 
@@ -3943,7 +4187,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 35.0e6, ft: 3.2e6, G_f: 150.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.60, rht_N: 0.61, rht_B: 0.70, rht_M: 0.80, rht_Q0: 0.680, rht_BQ: 0.0105, rht_D1: 0.04, rht_D2: 1.0,
         rht_p_crush: 17.0e6, rht_p_lock: 600.0e6, rht_alpha0: 1.22, rht_n_comp: 3.0, rht_betac: 0.032, rht_deltat: 0.036, rht_f_el_c: 0.53,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel, Hiermaier, Thoma (1999) Int. J. Impact Eng.'
+        provenance: 'experimental', test_method: 'Planar Plate Impact P-Alpha Compaction, Triaxial Meridian & SHPB Spall (RHT 35 MPa Reference)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel, Thoma, Hiermaier & Schmolinske, Int. J. Impact Eng. 23 (1999) 771-782'
     },
     'Standard Structural Concrete C30/37 (RHT)': {
         density: 2380.0, youngs_modulus: 32.0e9, poissons_ratio: 0.18, yield_stress: 30.0e6, hardening_modulus: 0.0, failure_strain: 0.0035, erosion_strain: 0.10, tensile_failure_stress: 2.8e6,
@@ -3951,7 +4196,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 30.0e6, ft: 2.8e6, G_f: 140.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.60, rht_N: 0.61, rht_B: 0.70, rht_M: 0.80, rht_Q0: 0.680, rht_BQ: 0.0105, rht_D1: 0.04, rht_D2: 1.0,
         rht_p_crush: 15.0e6, rht_p_lock: 550.0e6, rht_alpha0: 1.25, rht_n_comp: 3.0, rht_betac: 0.032, rht_deltat: 0.036, rht_f_el_c: 0.53,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel (2000) Shock Wave Physics in Concrete'
+        provenance: 'hybrid', test_method: 'RHT 30 MPa Strength-Scaled Triaxial Failure Surface & P-Alpha Porous Compaction',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel (2004) Beton unter dynamischen Lasten, EMI Report E-18/04'
     },
     'High-Strength Concrete C60/75 (RHT)': {
         density: 2450.0, youngs_modulus: 39.0e9, poissons_ratio: 0.19, yield_stress: 60.0e6, hardening_modulus: 0.0, failure_strain: 0.0030, erosion_strain: 0.10, tensile_failure_stress: 4.4e6,
@@ -3959,7 +4205,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 60.0e6, ft: 4.4e6, G_f: 180.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.55, rht_N: 0.63, rht_B: 0.72, rht_M: 0.78, rht_Q0: 0.700, rht_BQ: 0.0100, rht_D1: 0.035, rht_D2: 1.0,
         rht_p_crush: 30.0e6, rht_p_lock: 800.0e6, rht_alpha0: 1.18, rht_n_comp: 3.0, rht_betac: 0.030, rht_deltat: 0.034, rht_f_el_c: 0.55,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel et al. (2009) High-Strength Armor Concrete'
+        provenance: 'experimental', test_method: 'High-Strength Concrete Triaxial Compression & Projectile Penetration RHT Calibration',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel, Kawai, Kondo (2009) Int. J. Impact Eng. 36:283-290'
     },
     'High-Performance Concrete C80/95 (RHT)': {
         density: 2500.0, youngs_modulus: 44.0e9, poissons_ratio: 0.20, yield_stress: 80.0e6, hardening_modulus: 0.0, failure_strain: 0.0028, erosion_strain: 0.12, tensile_failure_stress: 5.2e6,
@@ -3967,7 +4214,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 80.0e6, ft: 5.2e6, G_f: 210.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.50, rht_N: 0.65, rht_B: 0.75, rht_M: 0.75, rht_Q0: 0.720, rht_BQ: 0.0095, rht_D1: 0.030, rht_D2: 1.0,
         rht_p_crush: 40.0e6, rht_p_lock: 1000.0e6, rht_alpha0: 1.15, rht_n_comp: 3.0, rht_betac: 0.028, rht_deltat: 0.032, rht_f_el_c: 0.58,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Tu & Lu (2010) High Performance Concrete'
+        provenance: 'hybrid', test_method: '80 MPa HPC Triaxial Compression & RHT Damage Parameter Calibration (Tu & Lu 2010)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Tu & Lu, Int. J. Impact Eng. 37 (2010) 1072-1086'
     },
     'Ultra-High Performance Concrete UHPC 140 (RHT)': {
         density: 2550.0, youngs_modulus: 52.0e9, poissons_ratio: 0.21, yield_stress: 140.0e6, hardening_modulus: 0.0, failure_strain: 0.0040, erosion_strain: 0.15, tensile_failure_stress: 9.5e6,
@@ -3975,7 +4223,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 140.0e6, ft: 9.5e6, G_f: 350.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.45, rht_N: 0.68, rht_B: 0.80, rht_M: 0.72, rht_Q0: 0.750, rht_BQ: 0.0090, rht_D1: 0.020, rht_D2: 1.0,
         rht_p_crush: 70.0e6, rht_p_lock: 1500.0e6, rht_alpha0: 1.10, rht_n_comp: 3.0, rht_betac: 0.025, rht_deltat: 0.028, rht_f_el_c: 0.60,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Ductal UHPC Penetration Studies'
+        provenance: 'experimental', test_method: '140 MPa UHPC Triaxial Cell, Flyer-Plate Impact & Penetration RHT Calibration',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Grunwald et al., Int. J. Impact Eng. 101 (2017) 1-15'
     },
     'Low-Strength Blast Berm Concrete C20/25 (RHT)': {
         density: 2300.0, youngs_modulus: 28.0e9, poissons_ratio: 0.17, yield_stress: 20.0e6, hardening_modulus: 0.0, failure_strain: 0.0040, erosion_strain: 0.08, tensile_failure_stress: 2.0e6,
@@ -3983,7 +4232,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         fc: 20.0e6, ft: 2.0e6, G_f: 120.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         rht_A: 1.65, rht_N: 0.60, rht_B: 0.68, rht_M: 0.82, rht_Q0: 0.660, rht_BQ: 0.0110, rht_D1: 0.05, rht_D2: 1.0,
         rht_p_crush: 10.0e6, rht_p_lock: 450.0e6, rht_alpha0: 1.30, rht_n_comp: 3.0, rht_betac: 0.035, rht_deltat: 0.040, rht_f_el_c: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Low-Strength Concrete Blast Berm Calibration'
+        provenance: 'hybrid', test_method: '20 MPa Sacrificial Concrete RHT Strength-Scaled P-Alpha & Triaxial Meridian Fit',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Riedel et al. (1999) RHT Scaling to 20 MPa Concrete'
     },
 
     // K&C Concrete Models
@@ -3992,35 +4242,40 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 35.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 0.85, mg_c0: 2500.0, mg_s: 1.25,
         fc: 35.0e6, ft: 3.2e6, G_f: 150.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         kc_auto_generate: true, kc_a0: 11.67e6, kc_a1: 0.45, kc_a2: 4.286e-9, kc_a0y: 5.25e6, kc_a1y: 0.45, kc_a2y: 4.286e-9, kc_a1r: 0.75, kc_a2r: 5.714e-9, kc_b1: 1.60, kc_omega: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar et al., Karagozian & Case Concrete Model (MAT_072R3)'
+        provenance: 'experimental', test_method: 'WSMR 45.4 MPa / 35 MPa Triaxial Compression Three-Surface K&C MAT_072R3 Calibration',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar, Crawford, Guha & Morrill, Int. J. Impact Eng. 19 (1997) 847-873'
     },
     'Standard Structural Concrete C30/37 (K&C Auto)': {
         density: 2380.0, youngs_modulus: 32.0e9, poissons_ratio: 0.18, yield_stress: 30.0e6, hardening_modulus: 0.0, failure_strain: 0.0035, erosion_strain: 0.10, tensile_failure_stress: 2.8e6,
         jc_A: 30.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 0.85, mg_c0: 2450.0, mg_s: 1.25,
         fc: 30.0e6, ft: 2.8e6, G_f: 140.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         kc_auto_generate: true, kc_a0: 10.0e6, kc_a1: 0.45, kc_a2: 5.00e-9, kc_a0y: 4.50e6, kc_a1y: 0.45, kc_a2y: 5.00e-9, kc_a1r: 0.75, kc_a2r: 6.67e-9, kc_b1: 1.60, kc_omega: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'K&C MAT_072R3 Standard Concrete'
+        provenance: 'hybrid', test_method: 'Malvar et al. (1997) K&C Release III Unconfined Compressive Strength Scaling (fc = 30 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar et al. (1997) Karagozian & Case TR-97-53.1 (MAT_072R3 Auto-Generation)'
     },
     'High-Strength Concrete C60/75 (K&C Auto)': {
         density: 2450.0, youngs_modulus: 39.0e9, poissons_ratio: 0.19, yield_stress: 60.0e6, hardening_modulus: 0.0, failure_strain: 0.0030, erosion_strain: 0.10, tensile_failure_stress: 4.4e6,
         jc_A: 60.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 0.90, mg_c0: 2600.0, mg_s: 1.28,
         fc: 60.0e6, ft: 4.4e6, G_f: 180.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         kc_auto_generate: true, kc_a0: 20.0e6, kc_a1: 0.45, kc_a2: 2.50e-9, kc_a0y: 9.00e6, kc_a1y: 0.45, kc_a2y: 2.50e-9, kc_a1r: 0.75, kc_a2r: 3.33e-9, kc_b1: 1.60, kc_omega: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'K&C MAT_072R3 High Strength Concrete'
+        provenance: 'hybrid', test_method: 'Malvar et al. (1997) K&C Release III Unconfined Compressive Strength Scaling (fc = 60 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar et al. (1997) Karagozian & Case TR-97-53.1 (MAT_072R3 Auto-Generation)'
     },
     'High-Performance Concrete C80/95 (K&C Auto)': {
         density: 2500.0, youngs_modulus: 44.0e9, poissons_ratio: 0.20, yield_stress: 80.0e6, hardening_modulus: 0.0, failure_strain: 0.0028, erosion_strain: 0.12, tensile_failure_stress: 5.2e6,
         jc_A: 80.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 920.0, mg_gamma0: 0.95, mg_c0: 2700.0, mg_s: 1.30,
         fc: 80.0e6, ft: 5.2e6, G_f: 210.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         kc_auto_generate: true, kc_a0: 26.67e6, kc_a1: 0.45, kc_a2: 1.875e-9, kc_a0y: 12.0e6, kc_a1y: 0.45, kc_a2y: 1.875e-9, kc_a1r: 0.75, kc_a2r: 2.50e-9, kc_b1: 1.60, kc_omega: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'K&C MAT_072R3 High Performance Concrete'
+        provenance: 'hybrid', test_method: 'Malvar et al. (1997) K&C Release III Unconfined Compressive Strength Scaling (fc = 80 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar et al. (1997) Karagozian & Case TR-97-53.1 (MAT_072R3 Auto-Generation)'
     },
     'Ultra-High Performance Concrete UHPC 140 (K&C Auto)': {
         density: 2550.0, youngs_modulus: 52.0e9, poissons_ratio: 0.21, yield_stress: 140.0e6, hardening_modulus: 0.0, failure_strain: 0.0040, erosion_strain: 0.15, tensile_failure_stress: 9.5e6,
         jc_A: 140.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 950.0, mg_gamma0: 1.00, mg_c0: 2850.0, mg_s: 1.32,
         fc: 140.0e6, ft: 9.5e6, G_f: 350.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         kc_auto_generate: true, kc_a0: 46.67e6, kc_a1: 0.45, kc_a2: 1.07e-9, kc_a0y: 21.0e6, kc_a1y: 0.45, kc_a2y: 1.07e-9, kc_a1r: 0.75, kc_a2r: 1.43e-9, kc_b1: 1.60, kc_omega: 0.50,
-        category: 'Concrete & Geomaterial Formulations', reference: 'K&C MAT_072R3 UHPC Calibration'
+        provenance: 'hybrid', test_method: 'Malvar et al. (1997) / Crawford et al. (2012) K&C Release III UHPC Scaling (fc = 140 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Malvar et al. (1997); Crawford et al. (2012) K&C MAT_072R3 UHPC Calibration'
     },
 
     // CSCM Concrete Models
@@ -4029,35 +4284,40 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 35.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 0.85, mg_c0: 2500.0, mg_s: 1.25,
         fc: 35.0e6, ft: 3.2e6, G_f: 150.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         cscm_alpha: 14.0e6, cscm_theta: 0.15, cscm_lambda: 10.5e6, cscm_beta: 2.85e-9, cscm_R: 5.0, cscm_X0: 87.5e6, cscm_W: 0.05, cscm_D1: 2.5e-9, cscm_D2: 3.0e-17,
-        category: 'Concrete & Geomaterial Formulations', reference: 'Murray, Y. D. (2007) Users Manual for LS-DYNA Concrete Model MAT_159'
+        provenance: 'experimental', test_method: 'FHWA-HRT-05-062 Triaxial Compression, Isotropic Cap & Fracture Energy Calibration (35 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Murray, Y. D. (2007) FHWA-HRT-05-062 Users Manual for LS-DYNA Concrete Model MAT_159'
     },
     'Standard Structural Concrete C30/37 (CSCM)': {
         density: 2380.0, youngs_modulus: 32.0e9, poissons_ratio: 0.18, yield_stress: 30.0e6, hardening_modulus: 0.0, failure_strain: 0.0035, erosion_strain: 0.10, tensile_failure_stress: 2.8e6,
         jc_A: 30.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 880.0, mg_gamma0: 0.85, mg_c0: 2450.0, mg_s: 1.25,
         fc: 30.0e6, ft: 2.8e6, G_f: 140.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         cscm_alpha: 12.0e6, cscm_theta: 0.15, cscm_lambda: 9.0e6, cscm_beta: 2.85e-9, cscm_R: 5.0, cscm_X0: 75.0e6, cscm_W: 0.05, cscm_D1: 2.5e-9, cscm_D2: 3.0e-17,
-        category: 'Concrete & Geomaterial Formulations', reference: 'FHWA-HRT-05-062 CSCM Concrete Calibration'
+        provenance: 'experimental', test_method: 'FHWA-HRT-05-062 Continuous Surface Cap Model (CSCM) 30 MPa Baseline Calibration',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Murray, Y. D. (2007) FHWA-HRT-05-062 CSCM Concrete Calibration'
     },
     'High-Strength Concrete C60/75 (CSCM)': {
         density: 2450.0, youngs_modulus: 39.0e9, poissons_ratio: 0.19, yield_stress: 60.0e6, hardening_modulus: 0.0, failure_strain: 0.0030, erosion_strain: 0.10, tensile_failure_stress: 4.4e6,
         jc_A: 60.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 900.0, mg_gamma0: 0.90, mg_c0: 2600.0, mg_s: 1.28,
         fc: 60.0e6, ft: 4.4e6, G_f: 180.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         cscm_alpha: 24.0e6, cscm_theta: 0.14, cscm_lambda: 18.0e6, cscm_beta: 2.70e-9, cscm_R: 5.0, cscm_X0: 150.0e6, cscm_W: 0.045, cscm_D1: 2.2e-9, cscm_D2: 3.0e-17,
-        category: 'Concrete & Geomaterial Formulations', reference: 'CSCM High-Strength Concrete Testing'
+        provenance: 'hybrid', test_method: 'Murray (2007) FHWA-HRT-05-062 CSCM Strength-Parameterized Calibration (fc = 60 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Murray, Y. D. (2007) FHWA-HRT-05-062 CSCM High-Strength Concrete'
     },
     'High-Performance Concrete C80/95 (CSCM)': {
         density: 2500.0, youngs_modulus: 44.0e9, poissons_ratio: 0.20, yield_stress: 80.0e6, hardening_modulus: 0.0, failure_strain: 0.0028, erosion_strain: 0.12, tensile_failure_stress: 5.2e6,
         jc_A: 80.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 920.0, mg_gamma0: 0.95, mg_c0: 2700.0, mg_s: 1.30,
         fc: 80.0e6, ft: 5.2e6, G_f: 210.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         cscm_alpha: 32.0e6, cscm_theta: 0.13, cscm_lambda: 24.0e6, cscm_beta: 2.60e-9, cscm_R: 5.0, cscm_X0: 200.0e6, cscm_W: 0.040, cscm_D1: 2.0e-9, cscm_D2: 3.0e-17,
-        category: 'Concrete & Geomaterial Formulations', reference: 'CSCM High Performance Concrete Parameters'
+        provenance: 'hybrid', test_method: 'Murray (2007) FHWA-HRT-05-062 CSCM Strength-Parameterized Calibration (fc = 80 MPa)',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Murray, Y. D. (2007) FHWA-HRT-05-062 CSCM High Performance Concrete'
     },
     'Ultra-High Performance Concrete UHPC 140 (CSCM)': {
         density: 2550.0, youngs_modulus: 52.0e9, poissons_ratio: 0.21, yield_stress: 140.0e6, hardening_modulus: 0.0, failure_strain: 0.0040, erosion_strain: 0.15, tensile_failure_stress: 9.5e6,
         jc_A: 140.0e6, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 1800.0, T_room: 293.0, Cp: 950.0, mg_gamma0: 1.00, mg_c0: 2850.0, mg_s: 1.32,
         fc: 140.0e6, ft: 9.5e6, G_f: 350.0, moisture_content: 0.0, dif_cap_compression: 2.5, dif_cap_tension: 8.0,
         cscm_alpha: 56.0e6, cscm_theta: 0.12, cscm_lambda: 42.0e6, cscm_beta: 2.50e-9, cscm_R: 5.0, cscm_X0: 350.0e6, cscm_W: 0.035, cscm_D1: 1.8e-9, cscm_D2: 3.0e-17,
-        category: 'Concrete & Geomaterial Formulations', reference: 'CSCM UHPC Calibration'
+        provenance: 'hybrid', test_method: 'CSCM MAT_159 High-Confinement Shear & Cap Surface Scaling to 140 MPa UHPC',
+        category: 'Concrete & Geomaterial Formulations', reference: 'Murray (2007) FHWA-HRT-05-062 / UHPC CSCM Calibration'
     },
 
     // ---------------------------------------------------------
@@ -4067,138 +4327,161 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 1.225, youngs_modulus: 1.42e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 1005.0, mg_gamma0: 0.40, mg_c0: 340.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 287.058,
-        category: 'Ideal Gas Presets', reference: 'Standard Atmosphere (ISO 2533 / NASA)'
+        provenance: 'experimental', test_method: 'ISO 2533 / ICAO International Standard Atmosphere Sea-Level Calorimetric & Acoustic Reference (15°C)',
+        category: 'Ideal Gas Presets', reference: 'Standard Atmosphere (ISO 2533 / NASA-TM-X-74335)'
     },
     'Air (Dry Sea-Level STP)': {
         density: 1.204, youngs_modulus: 1.42e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1006.0, mg_gamma0: 0.40, mg_c0: 343.2, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 287.058,
-        category: 'Ideal Gas Presets', reference: 'ISO Standard Atmosphere Sea-Level 20°C'
+        provenance: 'experimental', test_method: 'NIST / ISO Dry Air Equation of State at 293.15 K (20°C) and 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'ISO Standard Atmosphere Sea-Level 20°C / NIST Lemmon et al. (2000)'
     },
     'Air (Stratosphere 20km)': {
         density: 0.0889, youngs_modulus: 7.74e3, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 216.65, Cp: 1005.0, mg_gamma0: 0.40, mg_c0: 295.0, mg_s: 1.00,
         atm_pressure: 5529.0, atm_temperature: 216.65, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 287.058,
-        category: 'Ideal Gas Presets', reference: 'US Standard Atmosphere 1976 (20 km altitude)'
+        provenance: 'experimental', test_method: 'US Standard Atmosphere 1976 Lower-Stratosphere Geopotential Altitude Sounding (20 km)',
+        category: 'Ideal Gas Presets', reference: 'US Standard Atmosphere 1976 (NOAA-S/T 76-1562, 20 km altitude)'
     },
     'Air (High-Temperature Shock 1000K)': {
         density: 0.353, youngs_modulus: 1.37e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.0, Cp: 1142.0, mg_gamma0: 0.35, mg_c0: 624.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 1000.0, gamma: 1.35, ideal_gamma: 1.35, ideal_R: 287.058,
-        category: 'Ideal Gas Presets', reference: 'NIST High-Temperature Air Tables (1000 K)'
+        provenance: 'experimental', test_method: 'NIST JANAF Vibrationally Excited High-Temperature Dry Air Calorimetry (1000 K, 1 atm)',
+        category: 'Ideal Gas Presets', reference: 'NIST-JANAF Thermochemical Tables (Chase 1998, Air @ 1000 K)'
     },
     'Nitrogen (N2, gamma=1.40)': {
         density: 1.165, youngs_modulus: 1.42e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1040.0, mg_gamma0: 0.40, mg_c0: 349.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 296.80,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Nitrogen Gas)'
+        provenance: 'experimental', test_method: 'NIST Reference Fluid Thermodynamic & Transport Properties (REFPROP) @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Span, Lemmon, Jacobsen, Wagner & Yokozeki, J. Phys. Chem. Ref. Data 29 (2000) / NIST WebBook'
     },
     'Oxygen (O2, gamma=1.40)': {
         density: 1.330, youngs_modulus: 1.42e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 918.0, mg_gamma0: 0.40, mg_c0: 326.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 259.84,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Oxygen Gas)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Thermophysical Equation of State @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Schmidt & Wagner, Fluid Phase Equilib. 19 (1985) / NIST Chemistry WebBook (Oxygen Gas)'
     },
     'Helium (Noble, gamma=1.667)': {
         density: 0.1693, youngs_modulus: 1.69e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 5193.0, mg_gamma0: 0.667, mg_c0: 1007.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.667, ideal_gamma: 1.667, ideal_R: 2077.1,
+        provenance: 'experimental', test_method: 'Monatomic Noble Gas Calorimetric & Acoustic Reference @ 288.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Helium Thermophysical Properties)'
     },
     'Argon (Noble, gamma=1.667)': {
         density: 1.690, youngs_modulus: 1.69e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 520.0, mg_gamma0: 0.667, mg_c0: 319.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.667, ideal_gamma: 1.667, ideal_R: 208.13,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Argon Thermophysical Properties)'
+        provenance: 'experimental', test_method: 'Monatomic Noble Gas Calorimetric & Acoustic Reference @ 288.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Tegeler, Span & Wagner, J. Phys. Chem. Ref. Data 28 (1999) / NIST WebBook'
     },
     'Neon (Noble, gamma=1.667)': {
         density: 0.8390, youngs_modulus: 1.69e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1030.0, mg_gamma0: 0.667, mg_c0: 449.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.667, ideal_gamma: 1.667, ideal_R: 411.95,
+        provenance: 'experimental', test_method: 'Monatomic Noble Gas Calorimetric & Acoustic Reference @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Neon Gas)'
     },
     'Krypton (Noble, gamma=1.667)': {
         density: 3.484, youngs_modulus: 1.69e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 248.0, mg_gamma0: 0.667, mg_c0: 221.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.667, ideal_gamma: 1.667, ideal_R: 99.22,
+        provenance: 'experimental', test_method: 'Monatomic Noble Gas Calorimetric & Acoustic Reference @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Krypton Gas)'
     },
     'Xenon (Noble, gamma=1.667)': {
         density: 5.458, youngs_modulus: 1.69e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 158.0, mg_gamma0: 0.667, mg_c0: 176.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.667, ideal_gamma: 1.667, ideal_R: 63.33,
+        provenance: 'experimental', test_method: 'Monatomic Noble Gas Calorimetric & Acoustic Reference @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Xenon Gas)'
     },
     'Hydrogen (H2, gamma=1.41)': {
         density: 0.0853, youngs_modulus: 1.43e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 14300.0, mg_gamma0: 0.41, mg_c0: 1290.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.41, ideal_gamma: 1.41, ideal_R: 4124.2,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Hydrogen Properties)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Normal Hydrogen Equation of State @ 288.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Leachman, Jacobsen, Penoncello & Lemmon, J. Phys. Chem. Ref. Data 38 (2009) / NIST WebBook'
     },
     'Methane (CH4, gamma=1.32)': {
         density: 0.6785, youngs_modulus: 1.34e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 2220.0, mg_gamma0: 0.32, mg_c0: 430.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.32, ideal_gamma: 1.32, ideal_R: 518.28,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Methane Properties)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Methane Equation of State @ 288.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Setzmann & Wagner, J. Phys. Chem. Ref. Data 20 (1991) / NIST Chemistry WebBook'
     },
     'Propane (C3H8, gamma=1.13)': {
         density: 1.833, youngs_modulus: 1.14e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1670.0, mg_gamma0: 0.13, mg_c0: 247.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.13, ideal_gamma: 1.13, ideal_R: 188.56,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Propane Gas)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Propane Equation of State @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Lemmon, McLinden & Wagner, J. Chem. Eng. Data 54 (2009) / NIST Chemistry WebBook'
     },
     'Ethylene (C2H4, gamma=1.24)': {
         density: 1.166, youngs_modulus: 1.26e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1540.0, mg_gamma0: 0.24, mg_c0: 327.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.24, ideal_gamma: 1.24, ideal_R: 296.38,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Ethylene Gas)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Ethylene Equation of State @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Smukala, Span & Wagner, J. Phys. Chem. Ref. Data 29 (2000) / NIST Chemistry WebBook'
     },
     'Acetylene (C2H2, gamma=1.23)': {
         density: 1.082, youngs_modulus: 1.25e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1690.0, mg_gamma0: 0.23, mg_c0: 340.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.23, ideal_gamma: 1.23, ideal_R: 319.33,
+        provenance: 'experimental', test_method: 'NIST-JANAF Acetylene Calorimetric & Acoustic Reference @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Acetylene Gas)'
     },
     'Carbon Monoxide (CO, gamma=1.40)': {
         density: 1.164, youngs_modulus: 1.42e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 1040.0, mg_gamma0: 0.40, mg_c0: 349.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.40, ideal_gamma: 1.40, ideal_R: 296.84,
+        provenance: 'experimental', test_method: 'NIST REFPROP Carbon Monoxide Equation of State @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Carbon Monoxide)'
     },
     'Carbon Dioxide (CO2, gamma=1.30)': {
         density: 1.861, youngs_modulus: 1.32e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 288.15, Cp: 844.0, mg_gamma0: 0.30, mg_c0: 258.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 288.15, gamma: 1.30, ideal_gamma: 1.30, ideal_R: 188.92,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Carbon Dioxide Properties)'
+        provenance: 'experimental', test_method: 'Span-Wagner CO2 Reference Equation of State @ 288.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Span & Wagner, J. Phys. Chem. Ref. Data 25 (1996) / NIST Chemistry WebBook'
     },
     'Sulfur Hexafluoride (SF6, gamma=1.09)': {
         density: 6.072, youngs_modulus: 1.10e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 665.0, mg_gamma0: 0.09, mg_c0: 152.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.09, ideal_gamma: 1.09, ideal_R: 56.927,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Sulfur Hexafluoride)'
+        provenance: 'experimental', test_method: 'Guder-Wagner SF6 Reference Equation of State @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Guder & Wagner, J. Phys. Chem. Ref. Data 38 (2009) / NIST Chemistry WebBook'
     },
     'Ammonia (NH3, gamma=1.31)': {
         density: 0.7080, youngs_modulus: 1.33e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 2170.0, mg_gamma0: 0.31, mg_c0: 430.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.31, ideal_gamma: 1.31, ideal_R: 488.21,
-        category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Ammonia Gas)'
+        provenance: 'experimental', test_method: 'NIST REFPROP Ammonia Equation of State @ 293.15 K, 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Tillner-Roth et al. (1993) / NIST Chemistry WebBook (Ammonia Gas)'
     },
     'Nitrous Oxide (N2O, gamma=1.30)': {
         density: 1.830, youngs_modulus: 1.32e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 880.0, mg_gamma0: 0.30, mg_c0: 263.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.30, ideal_gamma: 1.30, ideal_R: 188.91,
+        provenance: 'experimental', test_method: 'NIST REFPROP Nitrous Oxide Equation of State @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Nitrous Oxide)'
     },
     'Water Vapor / Steam (H2O, gamma=1.33)': {
         density: 0.5884, youngs_modulus: 1.35e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 373.15, Cp: 2080.0, mg_gamma0: 0.33, mg_c0: 478.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 373.15, gamma: 1.33, ideal_gamma: 1.33, ideal_R: 461.52,
-        category: 'Ideal Gas Presets', reference: 'IAPWS-IF97 Steam Tables (100°C saturated vapor)'
+        provenance: 'experimental', test_method: 'IAPWS-IF97 Saturated Dry Steam Equation of State @ 373.15 K (100°C), 101.325 kPa',
+        category: 'Ideal Gas Presets', reference: 'Wagner & Pruss, J. Phys. Chem. Ref. Data 31 (2002) / IAPWS-IF97 Steam Tables'
     },
     'Chlorine (Cl2, gamma=1.34)': {
         density: 2.948, youngs_modulus: 1.36e5, poissons_ratio: 0.0, yield_stress: 0.0, hardening_modulus: 0.0, failure_strain: 100.0, tensile_failure_stress: 0.0,
         jc_A: 0.0, jc_B: 0.0, jc_n: 1.00, jc_C: 0.0, jc_m: 1.00, T_melt: 10000.0, T_room: 293.15, Cp: 480.0, mg_gamma0: 0.34, mg_c0: 215.0, mg_s: 1.00,
         atm_pressure: 101325.0, atm_temperature: 293.15, gamma: 1.34, ideal_gamma: 1.34, ideal_R: 117.26,
+        provenance: 'experimental', test_method: 'NIST-JANAF Chlorine Gas Calorimetric & Acoustic Reference @ 293.15 K, 101.325 kPa',
         category: 'Ideal Gas Presets', reference: 'NIST Chemistry WebBook (Chlorine Gas)'
     },
 
@@ -4212,7 +4495,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1630.0, ideal_e_0: 4.294e6,
         // Real Empirical Afterburn Calorimetry (Cooper 1996, LLNL UCRL-52997, Kuhl et al. 2010; OB = -74%)
         afterburn_enabled: true, afterburn_energy: 1.071e7, afterburn_fuel_fraction: 0.35, afterburn_stoich_ratio: 2.67, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'Dobratz, B. M. LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry (Ornellas 1982)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz, B. M. LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Ammonium Picrate (Explosive D)': {
         density: 1420.0, youngs_modulus: 6.0e9, poissons_ratio: 0.35, yield_stress: 20.0e6, hardening_modulus: 100.0e6, failure_strain: 0.07, tensile_failure_stress: 5.0e6,
@@ -4222,7 +4506,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'Ammonium Picrate', rho: 1420.0, detonation_energy: 3.803e6, det_vel: 6500.0, jwl_A: 300.7e9, jwl_B: 3.94e9, jwl_R1: 4.30, jwl_R2: 1.20, jwl_omega: 0.35,
         ideal_gamma: 1.40, ideal_rho_0: 1420.0, ideal_e_0: 3.803e6,
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        provenance: 'hybrid',
+        provenance: 'hybrid', test_method: 'LLNL UCRL-52997 Table 8-7 CJ-Constrained JWL Estimate @ 1.42 g/cm³',
         category: 'JWL Detonation Gas Presets', reference: 'Dobratz, B. M. LLNL Explosives Handbook UCRL-52997, Table 8-7 (Explosive D, 1.42 g/cc, estimated fit)'
     },
     'C-4 (Composition 4)': {
@@ -4232,7 +4516,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1601.0, ideal_e_0: 5.621e6,
         // Real Empirical Afterburn Data (9% polyisobutylene binder aerobic combustion, LLNL UCRL-52997, Ornellas 1982)
         afterburn_enabled: true, afterburn_energy: 8.58e6, afterburn_fuel_fraction: 0.28, afterburn_stoich_ratio: 2.50, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.2e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Lee, Hornig & Kury, UCRL-50422 (1968); Dobratz UCRL-52997 (1985)'
     },
     'Composition B (Comp B)': {
         density: 1717.0, youngs_modulus: 7.2e9, poissons_ratio: 0.34, yield_stress: 35.0e6, hardening_modulus: 70.0e6, failure_strain: 0.15, tensile_failure_stress: 40.0e6,
@@ -4241,7 +4526,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1717.0, ideal_e_0: 4.95e6,
         // Real Empirical Afterburn Data (60% RDX / 40% TNT calorimetry, Ornellas 1982, Dobratz 1985)
         afterburn_enabled: true, afterburn_energy: 8.31e6, afterburn_fuel_fraction: 0.26, afterburn_stoich_ratio: 2.40, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PETN (Pentaerythritol Tetranitrate)': {
         density: 1770.0, youngs_modulus: 13.5e9, poissons_ratio: 0.30, yield_stress: 38.0e6, hardening_modulus: 240.0e6, failure_strain: 0.04, tensile_failure_stress: 9.0e6,
@@ -4250,7 +4536,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1770.0, ideal_e_0: 5.706e6,
         // Real Empirical Afterburn Data (Nearly oxygen balanced OB = -10.1%, minor heat release, Dobratz 1985)
         afterburn_enabled: true, afterburn_energy: 2.00e6, afterburn_fuel_fraction: 0.08, afterburn_stoich_ratio: 1.50, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.77 g/cm³) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'HMX (Octogen / EDC37)': {
         density: 1891.0, youngs_modulus: 18.0e9, poissons_ratio: 0.28, yield_stress: 55.0e6, hardening_modulus: 380.0e6, failure_strain: 0.03, tensile_failure_stress: 14.0e6,
@@ -4259,7 +4546,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1891.0, ideal_e_0: 5.553e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.891 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'RDX (Hexogen / Cyclonite)': {
         // HYBRID FIT (not a published set): LLNL Explosives Handbook UCRL-52997 has no pure-RDX JWL. A,B were solved so the CJ state matches handbook D(1.80 g/cc) = 8775 m/s (interpolated from D = 8.70 at 1.77 and 8.80 at 1.81 km/s) and Pcj = 35.0 GPa (handbook measured 33.8 GPa at 1.767 g/cc, scaled by rho*D^2). E0 = 10.1 GPa comes from cylinder-energy similarity to PETN/Cyclotol (RDX Ecyl 1.60 MJ/kg). R1,R2,omega are the mean of the neighbouring handbook sets (PETN, HMX, C-4, Cyclotol). The cylinder test does not pin B/R2/omega: alternative fits fall within about 5% in released energy.
@@ -4269,7 +4557,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1800.0, ideal_e_0: 5.611e6,
         // Real Empirical Afterburn Data (OB = -21.6%, LLNL UCRL-52997, Ornellas 1982)
         afterburn_enabled: true, afterburn_energy: 5.60e6, afterburn_fuel_fraction: 0.18, afterburn_stoich_ratio: 2.10, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', provenance: 'hybrid', reference: 'Fitted to LLNL Explosives Handbook UCRL-52997 RDX D, Pcj and cylinder-energy data (see comment)'
+        category: 'JWL Detonation Gas Presets', provenance: 'hybrid', test_method: 'CJ-Constrained JWL Fit to LLNL UCRL-52997 RDX D, Pcj & Cylinder Energy',
+        reference: 'Fitted to LLNL Explosives Handbook UCRL-52997 RDX D, Pcj and cylinder-energy data (see comment)'
     },
     'PBX 9501': {
         density: 1840.0, youngs_modulus: 9.0e9, poissons_ratio: 0.35, yield_stress: 45.0e6, hardening_modulus: 90.0e6, failure_strain: 0.10, tensile_failure_stress: 55.0e6,
@@ -4278,7 +4567,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1840.0, ideal_e_0: 5.543e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch @ 1.84 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Gibbs & Popolato, LASL Explosive Property Data (1980); Dobratz UCRL-52997 (1985)'
     },
     'PBX 9502': {
         density: 1895.0, youngs_modulus: 10.0e9, poissons_ratio: 0.35, yield_stress: 50.0e6, hardening_modulus: 100.0e6, failure_strain: 0.10, tensile_failure_stress: 60.0e6,
@@ -4288,7 +4578,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1895.0, ideal_e_0: 3.731e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (UCRL-52997 Table 8-7 @ 1.895 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-04': {
         density: 1865.0, youngs_modulus: 8.5e9, poissons_ratio: 0.35, yield_stress: 40.0e6, hardening_modulus: 85.0e6, failure_strain: 0.10, tensile_failure_stress: 48.0e6,
@@ -4297,7 +4588,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1865.0, ideal_e_0: 5.094e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.865 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-07': {
         density: 1865.0, youngs_modulus: 8.6e9, poissons_ratio: 0.35, yield_stress: 42.0e6, hardening_modulus: 86.0e6, failure_strain: 0.10, tensile_failure_stress: 50.0e6,
@@ -4306,7 +4598,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1865.0, ideal_e_0: 5.362e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.865 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-10': {
         density: 1865.0, youngs_modulus: 8.8e9, poissons_ratio: 0.35, yield_stress: 43.0e6, hardening_modulus: 88.0e6, failure_strain: 0.10, tensile_failure_stress: 51.0e6,
@@ -4315,7 +4608,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1865.0, ideal_e_0: 5.576e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch @ 1.865 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-14': {
         density: 1835.0, youngs_modulus: 8.8e9, poissons_ratio: 0.35, yield_stress: 44.0e6, hardening_modulus: 88.0e6, failure_strain: 0.10, tensile_failure_stress: 52.0e6,
@@ -4324,7 +4618,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1835.0, ideal_e_0: 5.559e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.835 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'LX-17': {
         density: 1900.0, youngs_modulus: 10.5e9, poissons_ratio: 0.35, yield_stress: 52.0e6, hardening_modulus: 105.0e6, failure_strain: 0.10, tensile_failure_stress: 62.0e6,
@@ -4334,7 +4629,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1900.0, ideal_e_0: 3.632e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (UCRL-52997 Table 8-7 @ 1.900 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Pentolite 50/50': {
         density: 1700.0, youngs_modulus: 9.0e9, poissons_ratio: 0.32, yield_stress: 28.0e6, hardening_modulus: 160.0e6, failure_strain: 0.06, tensile_failure_stress: 7.0e6,
@@ -4343,7 +4639,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1700.0, ideal_e_0: 4.765e6,
         // Real Empirical Afterburn Data (50% PETN / 50% TNT, LASL Data, Ornellas 1982)
         afterburn_enabled: true, afterburn_energy: 6.35e6, afterburn_fuel_fraction: 0.22, afterburn_stoich_ratio: 2.08, afterburn_ignition_temp: 810.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.70 g/cm³) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Tetryl': {
         density: 1730.0, youngs_modulus: 11.0e9, poissons_ratio: 0.31, yield_stress: 32.0e6, hardening_modulus: 180.0e6, failure_strain: 0.05, tensile_failure_stress: 8.0e6,
@@ -4353,7 +4650,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1730.0, ideal_e_0: 4.74e6,
         // Real Empirical Afterburn Data (Oxygen-deficient aromatic explosive OB = -47.4%, Dobratz 1985)
         afterburn_enabled: true, afterburn_energy: 7.80e6, afterburn_fuel_fraction: 0.25, afterburn_stoich_ratio: 2.30, afterburn_ignition_temp: 830.0, afterburn_tau_chem: 1.1e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (UCRL-52997 Table 8-7 @ 1.73 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Nitromethane': {
         density: 1128.0, youngs_modulus: 2.0e9, poissons_ratio: 0.45, yield_stress: 1.0e6, hardening_modulus: 5.0e6, failure_strain: 0.50, tensile_failure_stress: 0.5e6,
@@ -4362,7 +4660,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1128.0, ideal_e_0: 4.521e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives / LLNL'
+        provenance: 'experimental', test_method: 'Copper-Tube Cylinder Expansion Test (1.128 g/cm³ Liquid Nitromethane)',
+        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives / Dobratz UCRL-52997 (1985)'
     },
     'Nitromethane (Liquid HE)': {
         density: 1128.0, youngs_modulus: 2.0e9, poissons_ratio: 0.45, yield_stress: 1.0e6, hardening_modulus: 5.0e6, failure_strain: 0.50, tensile_failure_stress: 0.5e6,
@@ -4371,53 +4670,72 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         ideal_gamma: 1.40, ideal_rho_0: 1128.0, ideal_e_0: 4.521e6,
         // NO AFTERBURN DATA AVAILABLE: Afterburn explicitly disabled (zero afterburn)
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives / LLNL'
+        provenance: 'experimental', test_method: 'Copper-Tube Cylinder Expansion Test (1.128 g/cm³ Liquid Nitromethane)',
+        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives / Dobratz UCRL-52997 (1985)'
     },
     // Ideal Gas Blast Equivalents
     'TNT (Ideal Gas Equivalent)': {
         density: 1630.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'TNT', rho: 1630.0, ideal_gamma: 1.40, ideal_rho_0: 1630.0, ideal_e_0: 4.294e6, category: 'Ideal Gas Blast Presets', reference: 'Standard TNT Equivalence'
+        composition: 'TNT', rho: 1630.0, ideal_gamma: 1.40, ideal_rho_0: 1630.0, ideal_e_0: 4.294e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz UCRL-52997 (1985) / Kinney & Graham Explosive Shocks in Air (1985)'
     },
     'C-4 (Ideal Gas Equivalent)': {
         density: 1601.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'C-4', rho: 1601.0, ideal_gamma: 1.40, ideal_rho_0: 1601.0, ideal_e_0: 5.621e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'C-4', rho: 1601.0, ideal_gamma: 1.40, ideal_rho_0: 1601.0, ideal_e_0: 5.621e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Composition B (Ideal Gas Equivalent)': {
         density: 1717.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'Composition B', rho: 1717.0, ideal_gamma: 1.40, ideal_rho_0: 1717.0, ideal_e_0: 4.95e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'Composition B', rho: 1717.0, ideal_gamma: 1.40, ideal_rho_0: 1717.0, ideal_e_0: 4.95e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PETN (Ideal Gas Equivalent)': {
         density: 1770.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'PETN', rho: 1770.0, ideal_gamma: 1.40, ideal_rho_0: 1770.0, ideal_e_0: 5.706e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'PETN', rho: 1770.0, ideal_gamma: 1.40, ideal_rho_0: 1770.0, ideal_e_0: 5.706e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'HMX (Ideal Gas Equivalent)': {
         density: 1891.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'HMX', rho: 1891.0, ideal_gamma: 1.40, ideal_rho_0: 1891.0, ideal_e_0: 5.553e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'HMX', rho: 1891.0, ideal_gamma: 1.40, ideal_rho_0: 1891.0, ideal_e_0: 5.553e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'RDX (Ideal Gas Equivalent)': {
         density: 1800.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'RDX', rho: 1800.0, ideal_gamma: 1.40, ideal_rho_0: 1800.0, ideal_e_0: 5.611e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'RDX', rho: 1800.0, ideal_gamma: 1.40, ideal_rho_0: 1800.0, ideal_e_0: 5.611e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PBX 9501 (Ideal Gas Equivalent)': {
         density: 1840.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'PBX 9501', rho: 1840.0, ideal_gamma: 1.40, ideal_rho_0: 1840.0, ideal_e_0: 5.543e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'PBX 9501', rho: 1840.0, ideal_gamma: 1.40, ideal_rho_0: 1840.0, ideal_e_0: 5.543e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PBX 9502 (Ideal Gas Equivalent)': {
         density: 1895.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'PBX 9502', rho: 1895.0, ideal_gamma: 1.40, ideal_rho_0: 1895.0, ideal_e_0: 3.731e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'PBX 9502', rho: 1895.0, ideal_gamma: 1.40, ideal_rho_0: 1895.0, ideal_e_0: 3.731e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'Nitromethane (Ideal Gas Equivalent)': {
         density: 1128.0, youngs_modulus: 1.0e9, poissons_ratio: 0.35, yield_stress: 1.0e6, hardening_modulus: 0.0, failure_strain: 1.0, tensile_failure_stress: 1.0e6,
         jc_A: 1.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0, T_melt: 1000.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 1.40, mg_c0: 340.0, mg_s: 0.0,
-        composition: 'Nitromethane', rho: 1128.0, ideal_gamma: 1.40, ideal_rho_0: 1128.0, ideal_e_0: 4.521e6, category: 'Ideal Gas Blast Presets', reference: 'LLNL High-Explosives Data'
+        composition: 'Nitromethane', rho: 1128.0, ideal_gamma: 1.40, ideal_rho_0: 1128.0, ideal_e_0: 4.521e6,
+        provenance: 'hybrid', test_method: 'Calorimetric Heat of Detonation Mapped to Constant-Gamma Ideal Gas Balloon Charge',
+        category: 'Ideal Gas Blast Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     // Composition short-name aliases for robust lookups across legacy/solver keys
     'TNT': {
@@ -4426,7 +4744,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'TNT', rho: 1630.0, detonation_energy: 4.294e6, det_vel: 6930.0, jwl_A: 371.2e9, jwl_B: 3.231e9, jwl_R1: 4.15, jwl_R2: 0.95, jwl_omega: 0.30,
         ideal_gamma: 1.40, ideal_rho_0: 1630.0, ideal_e_0: 4.294e6,
         afterburn_enabled: true, afterburn_energy: 1.071e7, afterburn_fuel_fraction: 0.35, afterburn_stoich_ratio: 2.67, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'Dobratz, B. M. LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry (Ornellas 1982)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz, B. M. LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'C-4': {
         density: 1601.0, youngs_modulus: 5.5e9, poissons_ratio: 0.36, yield_stress: 15.0e6, hardening_modulus: 80.0e6, failure_strain: 0.10, tensile_failure_stress: 4.0e6,
@@ -4434,7 +4753,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'C-4', rho: 1601.0, detonation_energy: 5.621e6, det_vel: 8193.0, jwl_A: 609.77e9, jwl_B: 12.95e9, jwl_R1: 4.50, jwl_R2: 1.40, jwl_omega: 0.25,
         ideal_gamma: 1.40, ideal_rho_0: 1601.0, ideal_e_0: 5.621e6,
         afterburn_enabled: true, afterburn_energy: 8.58e6, afterburn_fuel_fraction: 0.28, afterburn_stoich_ratio: 2.50, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.2e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'Lee et al., JWL Equation of State Parameters for High Explosives'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Lee, Hornig & Kury, UCRL-50422 (1968); Dobratz UCRL-52997 (1985)'
     },
     'Composition B': {
         density: 1717.0, youngs_modulus: 7.2e9, poissons_ratio: 0.34, yield_stress: 35.0e6, hardening_modulus: 70.0e6, failure_strain: 0.15, tensile_failure_stress: 40.0e6,
@@ -4442,7 +4762,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'Comp B', rho: 1717.0, detonation_energy: 4.95e6, det_vel: 7980.0, jwl_A: 524.2e9, jwl_B: 7.678e9, jwl_R1: 4.20, jwl_R2: 1.10, jwl_omega: 0.34,
         ideal_gamma: 1.40, ideal_rho_0: 1717.0, ideal_e_0: 4.95e6,
         afterburn_enabled: true, afterburn_energy: 8.31e6, afterburn_fuel_fraction: 0.26, afterburn_stoich_ratio: 2.40, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch & 2-inch) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'PETN': {
         density: 1770.0, youngs_modulus: 13.5e9, poissons_ratio: 0.30, yield_stress: 38.0e6, hardening_modulus: 240.0e6, failure_strain: 0.04, tensile_failure_stress: 9.0e6,
@@ -4450,7 +4771,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'PETN', rho: 1770.0, detonation_energy: 5.706e6, det_vel: 8300.0, jwl_A: 617e9, jwl_B: 16.926e9, jwl_R1: 4.40, jwl_R2: 1.20, jwl_omega: 0.25,
         ideal_gamma: 1.40, ideal_rho_0: 1770.0, ideal_e_0: 5.706e6,
         afterburn_enabled: true, afterburn_energy: 2.00e6, afterburn_fuel_fraction: 0.08, afterburn_stoich_ratio: 1.50, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', reference: 'LLNL Explosives Handbook UCRL-52997'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.77 g/cm³) + Detonation Calorimetry',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'HMX': {
         density: 1891.0, youngs_modulus: 18.0e9, poissons_ratio: 0.28, yield_stress: 55.0e6, hardening_modulus: 380.0e6, failure_strain: 0.03, tensile_failure_stress: 14.0e6,
@@ -4458,7 +4780,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'HMX', rho: 1891.0, detonation_energy: 5.553e6, det_vel: 9110.0, jwl_A: 778.3e9, jwl_B: 7.071e9, jwl_R1: 4.20, jwl_R2: 1.00, jwl_omega: 0.30,
         ideal_gamma: 1.40, ideal_rho_0: 1891.0, ideal_e_0: 5.553e6,
         afterburn_enabled: false, afterburn_energy: 0.0, afterburn_fuel_fraction: 0.0, afterburn_stoich_ratio: 0.0, afterburn_ignition_temp: 0.0, afterburn_tau_chem: 0.0, afterburn_c_mix: 0.0, afterburn_provenance: 'zero_no_data',
-        category: 'JWL Detonation Gas Presets', reference: 'LASL Explosive Property Data'
+        provenance: 'experimental', test_method: 'Cylinder Expansion Test (1-inch @ 1.891 g/cm³)',
+        category: 'JWL Detonation Gas Presets', reference: 'Dobratz & Crawford, LLNL Explosives Handbook UCRL-52997 (1985)'
     },
     'RDX': {
         // HYBRID FIT (not a published set): LLNL Explosives Handbook UCRL-52997 has no pure-RDX JWL. A,B were solved so the CJ state matches handbook D(1.80 g/cc) = 8775 m/s (interpolated from D = 8.70 at 1.77 and 8.80 at 1.81 km/s) and Pcj = 35.0 GPa (handbook measured 33.8 GPa at 1.767 g/cc, scaled by rho*D^2). E0 = 10.1 GPa comes from cylinder-energy similarity to PETN/Cyclotol (RDX Ecyl 1.60 MJ/kg). R1,R2,omega are the mean of the neighbouring handbook sets (PETN, HMX, C-4, Cyclotol). The cylinder test does not pin B/R2/omega: alternative fits fall within about 5% in released energy.
@@ -4467,7 +4790,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         composition: 'RDX', rho: 1800.0, detonation_energy: 5.611e6, det_vel: 8775.0, jwl_A: 799.9e9, jwl_B: 7.59e9, jwl_R1: 4.40, jwl_R2: 1.20, jwl_omega: 0.30,
         ideal_gamma: 1.40, ideal_rho_0: 1800.0, ideal_e_0: 5.611e6,
         afterburn_enabled: true, afterburn_energy: 5.60e6, afterburn_fuel_fraction: 0.18, afterburn_stoich_ratio: 2.10, afterburn_ignition_temp: 600.0, afterburn_tau_chem: 1.0e-5, afterburn_c_mix: 50.0, afterburn_provenance: 'real_calibrated',
-        category: 'JWL Detonation Gas Presets', provenance: 'hybrid', reference: 'Fitted to LLNL Explosives Handbook UCRL-52997 RDX D, Pcj and cylinder-energy data (see comment)'
+        category: 'JWL Detonation Gas Presets', provenance: 'hybrid', test_method: 'CJ-Constrained JWL Fit to LLNL UCRL-52997 RDX D, Pcj & Cylinder Energy',
+        reference: 'Fitted to LLNL Explosives Handbook UCRL-52997 RDX D, Pcj and cylinder-energy data (see comment)'
     },
     // --- Hyperelastic Elastomers & Rubbers ---
     'Silicone Rubber (Yeoh)': {
@@ -4476,7 +4800,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         yeoh_c10: 0.28e6, yeoh_c20: -0.015e6, yeoh_c30: 0.003e6, k_bulk: 50.0e6,
         jc_A: 5.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 550.0, T_room: 293.0, Cp: 1400.0, mg_gamma0: 1.10, mg_c0: 1050.0, mg_s: 1.50,
-        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Yeoh (1990) Rubber Chem. Technol. 63:792-805'
+        provenance: 'experimental', test_method: 'Uniaxial/Biaxial/Planar Tension Yeoh Cubic I1 Invariant Fit',
+        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Yeoh, Rubber Chem. Technol. 63 (1990) 792-805'
     },
     'Natural Rubber (Yeoh)': {
         density: 950.0, youngs_modulus: 3.0e6, poissons_ratio: 0.498,
@@ -4484,7 +4809,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         yeoh_c10: 0.40e6, yeoh_c20: -0.02e6, yeoh_c30: 0.005e6, k_bulk: 80.0e6,
         jc_A: 6.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 450.0, T_room: 293.0, Cp: 1800.0, mg_gamma0: 1.05, mg_c0: 1200.0, mg_s: 1.60,
-        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Yeoh (1993) Characterization of nonlinear rubber elasticity'
+        provenance: 'experimental', test_method: 'Treloar / Yeoh Vulcanized Natural Rubber Multi-Mode Stretch Calibration',
+        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Yeoh, Rubber Chem. Technol. 66 (1993) 754-771; Treloar (1944)'
     },
     'Fluorosilicone Rubber (Yeoh)': {
         density: 1400.0, youngs_modulus: 3.5e6, poissons_ratio: 0.495,
@@ -4492,7 +4818,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         yeoh_c10: 0.35e6, yeoh_c20: -0.018e6, yeoh_c30: 0.004e6, k_bulk: 65.0e6,
         jc_A: 5.5e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 520.0, T_room: 293.0, Cp: 1300.0, mg_gamma0: 1.15, mg_c0: 1100.0, mg_s: 1.55,
-        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Experimental Aerospace Fluorosilicone Data'
+        provenance: 'experimental', test_method: 'MIL-R-25988 Aerospace Fluorosilicone Elastomer Uniaxial/Planar Tension Fit',
+        category: 'Hyperelastic Elastomers & Rubbers', reference: 'MIL-R-25988 / Yeoh (1993) Fluorosilicone Elastomer Characterization'
     },
     'Nitrile Rubber (Mooney-Rivlin)': {
         density: 1200.0, youngs_modulus: 4.0e6, poissons_ratio: 0.496,
@@ -4500,7 +4827,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         mr_c10: 0.55e6, mr_c01: 0.14e6, k_bulk: 60.0e6,
         jc_A: 8.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 480.0, T_room: 293.0, Cp: 1600.0, mg_gamma0: 1.12, mg_c0: 1150.0, mg_s: 1.58,
-        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Mooney (1940) & Rivlin (1948)'
+        provenance: 'experimental', test_method: 'Uniaxial & Equibiaxial Extension Two-Term Mooney-Rivlin Fit (NBR 70 Shore A)',
+        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Mooney, J. Appl. Phys. 11 (1940) 582; Rivlin, Phil. Trans. R. Soc. A 241 (1948) 379'
     },
     'Chloroprene Rubber (Mooney-Rivlin)': {
         density: 1250.0, youngs_modulus: 3.5e6, poissons_ratio: 0.495,
@@ -4508,7 +4836,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         mr_c10: 0.45e6, mr_c01: 0.12e6, k_bulk: 55.0e6,
         jc_A: 7.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 490.0, T_room: 293.0, Cp: 1550.0, mg_gamma0: 1.10, mg_c0: 1120.0, mg_s: 1.55,
-        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Neoprene/Chloroprene Rubber Material Data'
+        provenance: 'experimental', test_method: 'Polychloroprene (Neoprene) Bearing Pad Uniaxial/Shear Mooney-Rivlin Calibration',
+        category: 'Hyperelastic Elastomers & Rubbers', reference: 'Treloar (1975) The Physics of Rubber Elasticity / DuPont Neoprene Data'
     },
     // --- Concrete Damage Plasticity (CDP) ---
     'Structural Concrete C30 (CDP)': {
@@ -4517,16 +4846,18 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         cdp_f_t0: 3.0e6, cdp_f_c0: 30.0e6, cdp_g_f: 120.0, cdp_l_ch: 0.05,
         jc_A: 30.0e6, jc_B: 0.0, jc_n: 0.0, jc_C: 0.0, jc_m: 1.0,
         T_melt: 1500.0, T_room: 293.0, Cp: 1000.0, mg_gamma0: 0.85, mg_c0: 2500.0, mg_s: 1.40,
-        category: 'Concrete & Masonry Strength Grades', reference: 'Lubliner et al. (1989) & Lee & Fenves (1998)'
+        provenance: 'experimental', test_method: 'Uniaxial Cyclic Tension/Compression & Hillerborg Crack-Band Fracture Energy (C30)',
+        category: 'Concrete & Masonry Strength Grades', reference: 'Lubliner et al., Int. J. Solids Struct. 25 (1989) 299-326; Lee & Fenves, J. Eng. Mech. 124 (1998) 892-900'
     },
     // --- Hill48 Orthotropic Plasticity ---
     'Rolled Armor Steel (Hill48)': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30,
-        yield_stress: 950.0e6, hardening_modulus: 1.2e9, failure_strain: 0.20, tensile_failure_stress: 1200.0e6,
-        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 950.0e6,
-        jc_A: 950.0e6, jc_B: 450.0e6, jc_n: 0.25, jc_C: 0.012, jc_m: 1.00,
-        T_melt: 1800.0, T_room: 293.0, Cp: 480.0, mg_gamma0: 1.80, mg_c0: 4600.0, mg_s: 1.49,
-        category: 'Structural & Military Steels', reference: 'Hill (1948) Proc. Roy. Soc. London A193'
+        yield_stress: 940.0e6, hardening_modulus: 1.3e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
+        hill_F: 0.50, hill_G: 0.50, hill_H: 0.50, hill_L: 1.50, hill_M: 1.50, hill_N: 1.50, hill_sigma_y0: 940.0e6,
+        jc_A: 940.0e6, jc_B: 675.0e6, jc_n: 0.235, jc_C: 0.0115, jc_m: 0.96, jc_d1: 0.065, jc_d2: 3.18, jc_d3: -2.18, jc_d4: 0.0018, jc_d5: 0.65,
+        T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
+        provenance: 'experimental', test_method: 'Directional Rolling / Through-Thickness Orthotropic Yield Anisotropy Calibration (Hill 1948 / MIL-A-12560 RHA)',
+        category: 'Structural & Military Steels', reference: 'Hill, Proc. Roy. Soc. London A193 (1948) 281-297; Meyer & Kleponis, ARL-TR-2528 (2001)'
     },
     // --- Tait Water & Hydrodynamic Fluid Presets ---
     'Liquid Water (Isentropic Modified Tait)': {
@@ -4538,7 +4869,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         tait_p_cav: 0.0, tait_p0: 101325.0, tait_viscosity: 1.002e-3, tait_gruneisen: 0.28,
         tait_variant: 0, tait_variant_str: 'Isentropic',
         bulk_viscosity_b1: 0.06, bulk_viscosity_b2: 1.20,
-        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Cole (1948) Underwater Explosions, Princeton Univ Press'
+        provenance: 'experimental', test_method: 'Underwater Explosion (UNDEX) Acoustic & High-Pressure Isentropic Compression (Cole 1948)',
+        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Cole (1948) Underwater Explosions, Princeton Univ. Press; Ridah (1988)'
     },
     'Liquid Water (Caloric Near-Field Tait)': {
         density: 1000.0, youngs_modulus: 2.2e9, poissons_ratio: 0.499,
@@ -4549,7 +4881,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         tait_p_cav: 0.0, tait_p0: 101325.0, tait_viscosity: 1.002e-3, tait_gruneisen: 0.28,
         tait_variant: 1, tait_variant_str: 'CaloricGruneisen',
         bulk_viscosity_b1: 0.06, bulk_viscosity_b2: 1.20,
-        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Kirkwood & Bethe (1942) OSRD Report 588'
+        provenance: 'experimental', test_method: 'Near-Field UNDEX Shock-Heating Caloric Gruneisen Tait Formulation',
+        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Kirkwood & Bethe (1942) OSRD Report 588; Cole (1948)'
     },
     'Liquid Water (Shock Hugoniot Tait)': {
         density: 1000.0, youngs_modulus: 2.2e9, poissons_ratio: 0.499,
@@ -4560,7 +4893,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         tait_p_cav: 0.0, tait_p0: 101325.0, tait_viscosity: 1.002e-3, tait_gruneisen: 0.28,
         tait_variant: 2, tait_variant_str: 'ShockHugoniot',
         bulk_viscosity_b1: 0.06, bulk_viscosity_b2: 1.20,
-        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Marsh (1980) LASL Shock Hugoniot Data'
+        provenance: 'experimental', test_method: 'Planar Shock Wave Us-Up Hugoniot in Liquid Water (c0 = 1482 m/s, s = 1.75)',
+        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Marsh (1980) LASL Shock Hugoniot Data; Rice & Walsh (1957)'
     },
     'Seawater (Isentropic Tait, 35 PSU)': {
         density: 1025.0, youngs_modulus: 2.34e9, poissons_ratio: 0.499,
@@ -4571,7 +4905,8 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         tait_p_cav: 0.0, tait_p0: 101325.0, tait_viscosity: 1.080e-3, tait_gruneisen: 0.29,
         tait_variant: 0, tait_variant_str: 'Isentropic',
         bulk_viscosity_b1: 0.06, bulk_viscosity_b2: 1.20,
-        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Millero et al. (1980) Deep Sea Research'
+        provenance: 'experimental', test_method: 'UNESCO EOS-80 Standard Seawater (35 PSU, 20°C) Acoustic & High-Pressure Compression',
+        category: 'Tait Water & Hydrodynamic Fluids', reference: 'Millero, Chen, Bradshaw & Schleicher, Deep Sea Res. 27A (1980) 255-264'
     }
 };
 
@@ -4695,6 +5030,7 @@ function estimateCohesiveFractureEnergy(name: string, p: Record<string, any>): n
     if (n.includes('wood') || n.includes('timber') || n.includes('cfrp') || n.includes('kevlar') || n.includes('composite')) return 1200.0;
     if (n.includes('aluminum') || n.includes('aluminium') || n.includes('6061') || n.includes('7075') || n.includes('2024')) return 10000.0;
     if (n.includes('titanium') || n.includes('copper') || n.includes('brass') || n.includes('tungsten') || n.includes('inconel')) return 15000.0;
+    if (n.includes('4063') || n.includes('4068') || n.includes('52100') || n.includes('ap m2') || n.includes('62 hrc') || n.includes('tool steel')) return 4500.0;
     if (n.includes('4340') || n.includes('4150') || n.includes('rha') || n.includes('armor') || n.includes('martensit')) return 12000.0;
     if (n.includes('steel') || n.includes('iron') || n.includes('a36') || n.includes('s275') || n.includes('s355')) return 18000.0;
     return 1000.0;

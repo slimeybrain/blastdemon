@@ -1160,8 +1160,8 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         key: 'transfer_scheme',
         label: 'MPM Transfer Kernel',
         category: 'MPM Particle Mechanics',
-        shortDesc: 'Particle-grid interpolation shape function',
-        detailedDesc: 'Radial MLS (Isotropic Moving Least Squares MPM with Wendland C2 radial kernel - 100% rotationally invariant, zero grid-crossing noise, eliminates cruciform detonation bias), BSpline (quadratic B-splines - smooth), Cubic BSpline (cubic B-splines - extended C2 support), GIMP (Generalized Interpolation Material Point), Standard (Dirac-delta linear interpolation), or Default (Inherit domain transfer scheme).'
+        shortDesc: 'Particle-grid interpolation shape function (Object > Material > Domain)',
+        detailedDesc: 'Precedence: Object > Material > Domain > Solver Default (BSpline). Set to Default on a Material or Object to inherit the MPM Domain scheme; any explicit selection overrides the domain and is always honoured by the solver (logged at init as [MPM-SCHEME]). Options: Radial MLS (isotropic Wendland C2 kernel, zero grid-crossing noise), BSpline (quadratic B-splines), Cubic BSpline (cubic C2 B-splines), GIMP (Generalized Interpolation Material Point), Standard (linear hat functions), or Default (inherit).'
     },
     'particle_distribution': {
         key: 'particle_distribution',
@@ -1512,7 +1512,7 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Material Property Preset',
         category: 'Material Constitutive',
         shortDesc: 'Pre-calibrated empirical parameters from literature for the selected model',
-        detailedDesc: 'Loads peer-reviewed, laboratory-calibrated material properties dynamically filtered for the active constitutive formulation: structural & armor steels (A36, S275, S355, S460, 1006, 1020, AISI 4150, AISI 4340 and heat-treated variants [Penetrator Nose 55-58 HRC, Shell Base 32-36 HRC, Annealed, Normalized, Q&T 315-650°C], Krupp E22, US Class 4 RHA [WWII AXS-488 / 240 HB], HY-80, HY-100, RHA [MIL-A-12560], Armox, Weldox, stainless steels), light alloys, concrete/masonry grades, soils & geomaterials (marine clay, silty clay, saturated mud/slurry, sand, granite, basalt, sandstone, limestone, shale, ice), soft materials & bio-surrogates (10% & 20% ballistic gelatins, hydrodynamic water, silicone tissue simulant, hydrogel), polymers, ceramics, unreacted explosive solids, CFD ideal gases, and JWL detonation products (or Custom).'
+        detailedDesc: 'Loads peer-reviewed, laboratory-calibrated material properties dynamically filtered for the active constitutive formulation: structural & armor steels (A36, S275, S355, S460, 1006, 1020, AISI 4150, AISI 4340 and heat-treated variants [Penetrator Nose 55-58 HRC, Shell Base 32-36 HRC, Annealed, Normalized, Q&T 315-650°C], Krupp E22, US Class 4 RHA [WWII AXS-488 / 240 HB], HY-80, HY-100, RHA [MIL-A-12560], AR550 [NIJ Level III+ 550 HBW, As-Quenched 570 HBW, Tempered 300°C 500 HBW], Armox, Weldox, stainless steels, Tool Steel D2, AP M2 Core Steel [AISI 4063/4068, 62 HRC / 610-650 HB], AISI 52100 Bearing Steel [62 HRC]), light alloys, concrete/masonry grades, soils & geomaterials (marine clay, silty clay, saturated mud/slurry, sand, granite, basalt, sandstone, limestone, shale, ice), soft materials & bio-surrogates (10% & 20% ballistic gelatins, hydrodynamic water, silicone tissue simulant, hydrogel), polymers, ceramics, unreacted explosive solids, CFD ideal gases, and JWL detonation products (or Custom).'
     },
     'base_preset': {
         key: 'base_preset',
@@ -1847,8 +1847,8 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Johnson-Cook Fracture D1',
         unit: 'dim',
         category: 'Johnson-Cook Damage & Fracture',
-        shortDesc: 'Initial damage strain D1 (Recommended: -0.1 to +0.5, Default: 0.0)',
-        detailedDesc: 'Constant parameter D1 in the Johnson-Cook triaxial fracture strain equation: eps_f = (D1 + D2*exp(D3*eta))*(1 + D4*ln(eps_dot*))*(1 + D5*T*). Typical values: 0.05 for 4340 steel, 0.54 for OFHC copper, 0.07 for 6061-T6 aluminum. Set all D1-D5 to 0.0 to disable Johnson-Cook triaxial damage accumulation.'
+        shortDesc: 'Initial damage strain D1 (Neutral shape default: 1.0 with D2..D5 = 0)',
+        detailedDesc: 'Constant parameter D1 in the Johnson-Cook triaxial fracture strain equation: eps_f = (D1 + D2*exp(D3*eta))*(1 + D4*ln(eps_dot*))*(1 + D5*T*). When failure_strain > 0, D1..D3 supply only the triaxiality shape ratio D(sigma*)/D(1/3). Presets without calibrated D-values receive the explicit neutral identity shape (D1=1.0, D2=D3=D4=D5=0.0) so eps_f equals constant failure_strain and never inherits stale values from another preset. Typical calibrated values: 0.05 for 4340 steel, 0.54 for OFHC copper, 0.07 for 6061-T6 aluminum.'
     },
     'jc_d2': {
         key: 'jc_d2',

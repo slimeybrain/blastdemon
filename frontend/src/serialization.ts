@@ -2,6 +2,7 @@ import { SimulationState, Model, Node, isDomainMesh3DNode, isDomainMesh2DNode } 
 import { resolveResourcePath, isSeabedMaterialNode, getLSDynaDeckMeta } from './state-manager.js';
 import { syncModelFEMSetup, sectionTypeToTopology, topologyToSectionType, normalizeFEMHourglassModel } from './fem-setup-types.js';
 import { isIdealGasChargeMaterial as isIdealGasChargeModel, isGeomaterialModel } from './mpm-presets.js';
+import { resolveTransferScheme } from './transfer-scheme.js';
 
 export function isAirMaterialNode(node: any): boolean {
     if (!node || node.type !== 'Material') return false;
@@ -522,18 +523,15 @@ export function serializeMPMObjectsWithSleeve(
         } else if (!objParams['material_model']) {
             objParams['material_model'] = objNode.parameters?.['material_model'] || 'Hypoelastic';
         }
-        const domainTransferScheme = mpmDomain?.parameters?.transfer_scheme || 'BSpline';
-        const objTransferScheme = objNode.parameters?.transfer_scheme;
-        const matTransferScheme = matNode?.parameters?.transfer_scheme;
-        if (objTransferScheme && objTransferScheme !== 'Default') {
-            objParams['transfer_scheme'] = objTransferScheme;
-        } else if (matTransferScheme && matTransferScheme !== 'Default') {
-            objParams['transfer_scheme'] = matTransferScheme;
-        } else if (domainTransferScheme && domainTransferScheme !== 'Default') {
-            objParams['transfer_scheme'] = domainTransferScheme;
-        } else {
-            objParams['transfer_scheme'] = 'BSpline';
-        }
+        // Single precedence rule (transfer-scheme.ts): object > material > domain > solver default. 'Default' = inherit.
+        const resolvedScheme = resolveTransferScheme(
+            objNode.parameters?.transfer_scheme,
+            matNode?.parameters?.transfer_scheme,
+            mpmDomain?.parameters?.transfer_scheme,
+            { object: objNode.parameters?.name ?? objNode.id, material: matNode?.parameters?.name ?? matNode?.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id }
+        );
+        objParams['transfer_scheme'] = resolvedScheme.scheme;
+        objParams['transfer_scheme_source'] = resolvedScheme.source;
         if (!objParams['particle_distribution'] && domainParticleDist) {
             objParams['particle_distribution'] = domainParticleDist;
         }
@@ -4020,11 +4018,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 });
             }
 
-            let chosenTransferScheme2D = mpmDomain.parameters?.['transfer_scheme'] || 'BSpline';
-            if ((!mpmDomain.parameters?.['transfer_scheme'] || mpmDomain.parameters?.['transfer_scheme'] === 'Default') &&
-                mpmObjects.length > 0 && mpmObjects[0].transfer_scheme && mpmObjects[0].transfer_scheme !== 'Default') {
-                chosenTransferScheme2D = mpmObjects[0].transfer_scheme;
-            }
+            const chosenTransferScheme2D = resolveTransferScheme(undefined, undefined, mpmDomain.parameters?.['transfer_scheme'], { domain: mpmDomain.parameters?.['name'] ?? mpmDomain.id }).scheme;
             flattenedParams['transfer_scheme'] = chosenTransferScheme2D;
 
             flattenedParams['mpm_objects'] = mpmObjects;
@@ -4300,18 +4294,15 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     objParams['product_model'] = objNode.parameters['product_model'];
                 }
 
-                const domainTransferScheme = mpmDomain?.parameters?.transfer_scheme || 'BSpline';
-                const objTransferScheme = objNode.parameters?.transfer_scheme;
-                const matTransferScheme = matNode?.parameters?.transfer_scheme;
-                if (objTransferScheme && objTransferScheme !== 'Default') {
-                    objParams['transfer_scheme'] = objTransferScheme;
-                } else if (matTransferScheme && matTransferScheme !== 'Default') {
-                    objParams['transfer_scheme'] = matTransferScheme;
-                } else if (domainTransferScheme && domainTransferScheme !== 'Default') {
-                    objParams['transfer_scheme'] = domainTransferScheme;
-                } else {
-                    objParams['transfer_scheme'] = 'BSpline';
-                }
+                // Single precedence rule (transfer-scheme.ts): object > material > domain > solver default. 'Default' = inherit.
+                const resolvedScheme = resolveTransferScheme(
+                    objNode.parameters?.transfer_scheme,
+                    matNode?.parameters?.transfer_scheme,
+                    mpmDomain?.parameters?.transfer_scheme,
+                    { object: objNode.parameters?.name ?? objNode.id, material: matNode?.parameters?.name ?? matNode?.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id }
+                );
+                objParams['transfer_scheme'] = resolvedScheme.scheme;
+                objParams['transfer_scheme_source'] = resolvedScheme.source;
                 if (!objParams['particle_distribution'] && domainParticleDist) {
                     objParams['particle_distribution'] = domainParticleDist;
                 }
@@ -4411,11 +4402,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 });
             }
 
-            let chosenTransferScheme3D = mpmDomain.parameters?.['transfer_scheme'] || 'BSpline';
-            if ((!mpmDomain.parameters?.['transfer_scheme'] || mpmDomain.parameters?.['transfer_scheme'] === 'Default') &&
-                mpmObjects.length > 0 && mpmObjects[0].transfer_scheme && mpmObjects[0].transfer_scheme !== 'Default') {
-                chosenTransferScheme3D = mpmObjects[0].transfer_scheme;
-            }
+            const chosenTransferScheme3D = resolveTransferScheme(undefined, undefined, mpmDomain.parameters?.['transfer_scheme'], { domain: mpmDomain.parameters?.['name'] ?? mpmDomain.id }).scheme;
             flattenedParams['transfer_scheme'] = chosenTransferScheme3D;
 
             flattenedParams['mpm_objects'] = mpmObjects;

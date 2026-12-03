@@ -85,6 +85,38 @@ void voxelize_flat_boundary(
     double xmin, double ymin, double zmin
 );
 
+// Patch-origin-invariant, thread-deterministic per-patch voxelizer for NestedCFDSolver3D.
+// Evaluates world coordinates strictly from (root_xmin, root_ymin, root_zmin) + 64-bit global
+// allocated cell indices [global_alloc_i0, global_alloc_i0 + nx) with a 4-cell stencil pad so
+// shared cells across coarse-fine halos and abutting sibling seams are bitwise identical.
+void voxelize_patch_geometry(
+    const std::vector<Triangle>& triangles,
+    const std::string& geometry_hash,
+    const std::string& voxelization_method,
+    std::vector<GeometryTile3D>& geom_pool,
+    int nx, int ny, int nz,
+    int64_t global_alloc_i0, int64_t global_alloc_j0, int64_t global_alloc_k0,
+    double cellSize,
+    double root_xmin, double root_ymin, double root_zmin,
+    int n_tiles_x, int n_tiles_y, int n_tiles_z,
+    const std::atomic<bool>* terminate_flag = nullptr
+);
+
+void voxelize_patch_stl(
+    const std::string& stl_filepath,
+    const std::string& geometry_hash,
+    const std::string& voxelization_method,
+    std::vector<GeometryTile3D>& geom_pool,
+    int nx, int ny, int nz,
+    int64_t global_alloc_i0, int64_t global_alloc_j0, int64_t global_alloc_k0,
+    double cellSize,
+    double root_xmin, double root_ymin, double root_zmin,
+    int n_tiles_x, int n_tiles_y, int n_tiles_z,
+    const std::atomic<bool>* terminate_flag = nullptr
+);
+
+void clear_patch_geometry_cache();
+
 
 
 HD_FUNC inline GeometryPayload pack_geometry_payload(bool is_boundary, float nx, float ny, float nz, float solid_fraction = 1.0f) {

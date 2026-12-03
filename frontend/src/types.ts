@@ -175,6 +175,8 @@ export interface Model {
     activeViewId?: string | null;
     refresh_rate?: number;
     fps?: number;
+    /** Data-model version gating one-time load migrations (see transfer-scheme.ts MODEL_SCHEMA_VERSION). */
+    schema_version?: number;
 }
 
 export interface Workspace {

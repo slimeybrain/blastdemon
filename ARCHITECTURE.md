@@ -18,7 +18,7 @@ These architectural rules are absolute, immutable, and strictly enforced across 
 | **Single Source of Truth (SSOT)** | The UI state is an immutable Directed Acyclic Graph (DAG) of `Node` and `Connection` objects synchronized across the Visual Node Graph, Tree Outliner, Property Inspector, and Telemetry Viewers. |
 | **Mandatory State Invalidation** | Modifying any physical solver parameter (dimensions, cell size, charge mass, material EOS, detonator location, boundary conditions, CFL, flux scheme, solver order, hardware device/precision, MPM properties, FEM properties, FSI coupling parameters) MUST explicitly invalidate the model status via `setModelStatus(modelId, 'UNINITIALIZED')`. |
 | **Mandatory Minimum 2nd-Order Temporal Accuracy** | 1st-order time integration schemes (Forward Euler or 1st-order un-staggered steps) are **strictly prohibited** as defaults. Lagrangian solvers (FEM and MPM) default to **2nd-Order Symplectic Central Difference / Staggered Leapfrog** (`O(dt^2)` trajectory accuracy and exact Hamiltonian phase/energy preservation). Eulerian CFD fluid solvers default to **2nd-Order ADER-2** or **2nd-Order TVD/SSP-RK2**. |
-| **3D Uniform Grid Only (Purge of 3D AMR/Subgrids)** | Dynamic 3D AMR, nested 3D subgrids, submeshes, restriction, and prolongated ghost fills have been completely purged from the 3D solver and UI. 3D CFD executes strictly on single-block uniform Cartesian grids (`DomainMesh3D`). 1D and 2D solvers retain their existing AMR/subgrid features as-is. |
+| **Static Nested 3D Submeshes (No Dynamic 3D AMR)** | Dynamic runtime 3D AMR remains disabled. Static cell-aligned nested 3D finite volume submeshes (`SubMesh3D`, arbitrary `N` levels, abutting `gap == 0` or disjoint `gap >= 2` siblings, integer ratios `R ∈ {2, 4}`) are supported in 3D CFD via patch-reuse (`CFDSolver3DImpl`/`CFDSolver3DCuda`), 64-bit integer index snapping, 10-component FP64 Berger-Colella refluxing, and per-patch `GeometryTile3D` ownership. 1D and 2D retain existing AMR/subgrid features as-is. |
 | **Node Parameter Alignment & Unified Casting** | Every numeric parameter key defined on a node MUST be registered in all 4 `numericKeys` lists: [serialization.ts](file:///home/chris/antigrav/blastdemon/frontend/src/serialization.ts), [property-editor.ts](file:///home/chris/antigrav/blastdemon/frontend/src/property-editor.ts), [node-viewer.ts](file:///home/chris/antigrav/blastdemon/frontend/src/node-viewer.ts), and [graph-renderer.ts](file:///home/chris/antigrav/blastdemon/frontend/src/graph-renderer.ts). Default parameter values must be identical between [state-manager.ts](file:///home/chris/antigrav/blastdemon/frontend/src/state-manager.ts) and [graph-renderer.ts](file:///home/chris/antigrav/blastdemon/frontend/src/graph-renderer.ts). |
 | **Master Parameter & Node Type Documentation** | All node types (38 types) and physical parameters (250+ properties) must be documented in [parameter-definitions.ts](file:///home/chris/antigrav/blastdemon/frontend/src/parameter-definitions.ts) with complete engineering descriptions, physical units, governing equations, and stability criteria. |
 | **Strict Prohibition of Raw LaTeX Math** | NEVER emit raw LaTeX delimiters (`$`, `$$`, `\(`, `\)`, `\[`, `\]`, `\frac`, etc.) in documentation or chat responses. All mathematical formulas must use inline code, standard Unicode math symbols (`Δt`, `ρ`, `σ`, `γ`, `∇·u`, `√`), or fenced code blocks. |
@@ -84,8 +84,12 @@ blastdemon/
 │       └── AsyncVTKWriter.hpp                # Asynchronous background VTK disk streaming
 │   ├── BlastCLI/                             # Standalone C++20 Multi-Physics Command-Line Interface
 │   │   └── main.cpp                          # Interactive REPL & Headless SLURM/PBS Cluster Batch Runner
-│   └── BlastStudio/                          # Standalone Native Desktop Application Shell
-│       └── main.cpp                          # Embedded Workstation Platform Desktop Binary
+│   ├── BlastStudio/                          # Standalone Native Desktop Application Shell
+│   │   └── main.cpp                          # Embedded Workstation Platform Desktop Binary
+│   └── BlastPost/                            # Standalone CUDA/OpenMP VTU Post-Processing CLI (blastpost)
+│       ├── include/blastpost/                # Core types, VTU reader, mesh ops, writers, pipeline headers
+│       ├── src/                              # Sparse 8x8x8 active-brick CUDA/CPU MPM surface reconstruction
+│       └── tests/                            # Unit tests (VTU reader, mesh ops, CUDA/CPU parity, Blender PLY)
 ├── frontend/
 │   ├── index.html                            # App entry shell
 │   ├── styles.css                            # Comprehensive CSS styling & design tokens (~54 KB)
@@ -119,6 +123,7 @@ blastdemon/
 ├── CMakeLists.txt                            # CMake build definition (Broker C++17, BlastSolver C++20+CUDA)
 ├── AGENTS.md                                 # Master Agent Directives (Enforced)
 ├── BLASTDAEMON_SPECIFICATION.md              # Master CAE Workstation Specification (BD-CAE-SPEC-2026-REV1)
+├── BLASTPOST_USER_GUIDE.md                   # Canonical Living User Guide for blastpost CLI
 └── ARCHITECTURE.md                           # Master Architecture Reference Document (This file)
 ```
 
@@ -332,7 +337,7 @@ Active tiles are indexed via a fast spatial lookup map. Ambient and unreached ti
 
 ### 6.4 3D Uniform Cartesian CFD Solver (`cfd_solver_3d.hpp/.cpp`, `cfd_solver_3d_cuda_impl.cuh`)
 
-- **Uniform Domain Architecture:** Executed exclusively on single-block uniform Cartesian grids (`DomainMesh3D`), with all 3D AMR and submesh hierarchy code completely purged per Directive 9.
+- **Single-Block & Static Nested Patch Architecture:** Single-mesh models execute directly on uniform `8×8×8` SoA tiled Cartesian grids (`DomainMesh3D`, `SparseDomainMesh3D`, `MarineHarbourDomain`) with zero wrapper overhead; localized refinement models compose multiple `CFDSolver3D` patch instances via `NestedCFDSolver3D` (arbitrary `N` levels, abutting or disjoint `SubMesh3D` nests, 64-bit integer index alignment, and 10-component FP64 Berger-Colella flux refluxing; dynamic runtime 3D AMR remains disabled).
 - **Precision & Material Templates:** Supports 4 compiled variants across CPU OpenMP and CUDA GPU:
   - `CFDSolver3D<float, false>`: FP32 Single-Material Ideal Gas (extreme throughput).
   - `CFDSolver3D<float, true>`: FP32 Multi-Material JWL + Air.
@@ -669,3 +674,10 @@ cd ../frontend && npx tsc --noEmit
 3. **ArrayBuffer Cloning for Web Workers:** Before passing telemetry `ArrayBuffer` payloads to Web Workers via `postMessage()`, call `data.slice(0)` to prevent neutering when multiple panels view the same data stream.
 4. **Exact Inverse Mixture EOS:** `getMixturePressure()` and `getMixtureEnergy()` in `materials.hpp` use identical `S1/S2` linear ramps and `f(V)` terms to prevent artificial energy drift at material interfaces.
 5. **No LaTeX in Documentation:** All mathematical formulations must strictly use inline code or standard Unicode characters. Raw LaTeX delimiters (`$`, `$$`, `\frac`) are prohibited repository-wide.
+
+## Material Preset Application & MPM Transfer-Scheme Resolution (regression-guarded)
+
+- **Preset application is authoritative in one place:** `syncMPMMaterialParameters` (state-manager.ts) calls `applyPresetPhysicsToParameters` (material-preset-apply.ts). Every preset-settable physics key is first reset to a baseline (node default, JC-neutral damage, or removed) and then overlaid with the preset, so the result never depends on the previously selected preset. Presets never carry `transfer_scheme`.
+- **Transfer scheme precedence:** object > material > domain > solver default (`BSpline`). `Default` means inherit. Implemented once in `transfer-scheme.ts` (`resolveTransferScheme`); unknown values throw (frontend and backend). The backend logs `[MPM-SCHEME]` per material and honours explicit schemes (no hidden rewrites). Missing JSON keys are reported by `[JSON-DEFAULTS]`.
+- **Migration:** models with `schema_version < 2` have a legacy material `BSpline` converted to `Default` once (`healModelGraph`).
+- **Regression tests:** `cd frontend && npm test`. Saved-model audit: `npm run audit-model -- model.json` (after `npm test` has built `.test-build`).

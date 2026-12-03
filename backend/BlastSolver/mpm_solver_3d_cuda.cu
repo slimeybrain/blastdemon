@@ -1527,6 +1527,263 @@ __global__ void kernel_grid_update_3d(MPMGridNode3D* grid, int num_nodes, int nx
     }
 }
 
+// ===========================================================================
+// Opt-in MPM Stencil, Fallback & Energy Ledger Diagnostics (BLAST_MPM_DIAG=1)
+// Zero-allocation / zero-overhead when BLAST_MPM_DIAG is unset.
+// ===========================================================================
+constexpr int MPM_DIAG_MAX_OBJS = 8;
+constexpr int MPM_DIAG_CUM_STRIDE = 10;
+constexpr int MPM_DIAG_CUM_TOTAL = MPM_DIAG_MAX_OBJS * MPM_DIAG_CUM_STRIDE; // 80
+constexpr int MPM_DIAG_STEP_STRIDE = 18;
+constexpr int MPM_DIAG_CONTACT_OFFSET = MPM_DIAG_MAX_OBJS * MPM_DIAG_STEP_STRIDE; // 144
+constexpr int MPM_DIAG_CONTACT_SLOTS = 16;
+constexpr int MPM_DIAG_STEP_TOTAL = MPM_DIAG_CONTACT_OFFSET + MPM_DIAG_CONTACT_SLOTS; // 160
+constexpr int MPM_DIAG_OBJ_ECUM_BASE = 24;
+constexpr int MPM_DIAG_OBJ_ECUM_STRIDE = 10;
+constexpr int MPM_DIAG_CORE_PARTNER_BASE = MPM_DIAG_OBJ_ECUM_BASE + MPM_DIAG_MAX_OBJS * MPM_DIAG_OBJ_ECUM_STRIDE; // 104
+constexpr int MPM_DIAG_WBARD_BASE = MPM_DIAG_CORE_PARTNER_BASE + 16; // 120: [120]=W_mid_bard, [121..128]=obj W_mid_bard, [129]=-dt*f*(v_corr-v_star), [130]=-0.5*dt*f*(v_star-v_0)
+constexpr int MPM_DIAG_ENERGY_CUM_TOTAL = MPM_DIAG_WBARD_BASE + 11; // 131
+constexpr int MPM_DIAG_KIN_STRIDE = 9;
+constexpr int MPM_DIAG_KIN_TOTAL = MPM_DIAG_MAX_OBJS * MPM_DIAG_KIN_STRIDE; // 72
+
+__device__ __forceinline__ void mpm_diag_warp_add_double(double* buf, int slot, double val) {
+    unsigned int active = __activemask();
+    if (active == 0xffffffffu) {
+        val += __shfl_down_sync(0xffffffffu, val, 16);
+        val += __shfl_down_sync(0xffffffffu, val, 8);
+        val += __shfl_down_sync(0xffffffffu, val, 4);
+        val += __shfl_down_sync(0xffffffffu, val, 2);
+        val += __shfl_down_sync(0xffffffffu, val, 1);
+        if ((threadIdx.x & 31) == 0 && val != 0.0) {
+            atomicAdd(&buf[slot], val);
+        }
+    } else if (val != 0.0) {
+        atomicAdd(&buf[slot], val);
+    }
+}
+
+__device__ __forceinline__ void mpm_diag_warp_add_double_obj(double* buf, int oid, int subslot, double val) {
+    if (val == 0.0) return;
+    unsigned int active = __activemask();
+    if (active == 0xffffffffu) {
+        int first_oid = __shfl_sync(0xffffffffu, oid, 0);
+        if (__ballot_sync(0xffffffffu, oid == first_oid) == 0xffffffffu) {
+            val += __shfl_down_sync(0xffffffffu, val, 16);
+            val += __shfl_down_sync(0xffffffffu, val, 8);
+            val += __shfl_down_sync(0xffffffffu, val, 4);
+            val += __shfl_down_sync(0xffffffffu, val, 2);
+            val += __shfl_down_sync(0xffffffffu, val, 1);
+            if ((threadIdx.x & 31) == 0 && val != 0.0) {
+                atomicAdd(&buf[MPM_DIAG_OBJ_ECUM_BASE + first_oid * MPM_DIAG_OBJ_ECUM_STRIDE + subslot], val);
+            }
+            return;
+        }
+    }
+    atomicAdd(&buf[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + subslot], val);
+}
+
+__device__ __noinline__ void mpm_diag_warp_add_global(unsigned long long* buf, int slot, bool pred) {
+    unsigned int active = __activemask();
+    unsigned int m = __ballot_sync(active, pred);
+    if (m == 0u) return;
+    int leader = __ffs(m) - 1;
+    if ((threadIdx.x & 31) == leader) {
+        atomicAdd(&buf[slot], static_cast<unsigned long long>(__popc(m)));
+    }
+}
+
+__device__ __noinline__ void mpm_diag_warp_add_obj(unsigned long long* buf, int stride, int oid, int slot, bool pred) {
+    unsigned int active = __activemask();
+    unsigned int m = __ballot_sync(active, pred);
+    if (m == 0u) return;
+    int first_lane = __ffs(active) - 1;
+    int first_oid = __shfl_sync(active, oid, first_lane);
+    unsigned int same_oid = __ballot_sync(active, oid == first_oid);
+    if (same_oid == active) {
+        int leader = __ffs(m) - 1;
+        if ((threadIdx.x & 31) == leader) {
+            atomicAdd(&buf[first_oid * stride + slot], static_cast<unsigned long long>(__popc(m)));
+        }
+    } else if (pred) {
+        atomicAdd(&buf[oid * stride + slot], 1ULL);
+    }
+}
+
+__device__ __noinline__ void mpm_diag_record_g2p(
+    unsigned long long* d_cum, unsigned long long* d_step,
+    int raw_obj_id, uint32_t mask)
+{
+    int oid = (raw_obj_id >= 0 && raw_obj_id < MPM_DIAG_MAX_OBJS) ? raw_obj_id : 0;
+    if (d_cum != nullptr) {
+        // Cumulative step-integrated fallback counters (bits 4..5, 8..14, 17)
+        if ((mask & 0x00027F30u) != 0u) {
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 0, (mask & (1u << 4)) != 0u);  // any_missing_node
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 1, (mask & (1u << 5)) != 0u);  // truncated_open_bc
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 2, (mask & (1u << 8)) != 0u);  // bdy_fit_well_cond
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 3, (mask & (1u << 9)) != 0u);  // bdy_fit_well_cond_contact
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 4, (mask & (1u << 10)) != 0u); // bdy_fit_ill_cond_all
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 5, (mask & (1u << 11)) != 0u); // bdy_fit_ill_cond_intact
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 6, (mask & (1u << 12)) != 0u); // bdy_fit_ill_cond_contact
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 7, (mask & (1u << 13)) != 0u); // interior_gimp_ill_cond
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 8, (mask & (1u << 14)) != 0u); // bspline_mass_override
+            mpm_diag_warp_add_obj(d_cum, MPM_DIAG_CUM_STRIDE, oid, 9, (mask & (1u << 17)) != 0u); // clamp_hit
+        }
+    }
+    if (d_step != nullptr) {
+        for (int b = 0; b < MPM_DIAG_STEP_STRIDE; ++b) {
+            mpm_diag_warp_add_obj(d_step, MPM_DIAG_STEP_STRIDE, oid, b, (mask & (1u << b)) != 0u);
+        }
+    }
+}
+
+__global__ void kernel_mpm_diag_kinematics_3d(
+    MPMParticle3DSoA soa, int num_particles, double* d_kin,
+    float xmin, float ymin, float zmin, float dx, float dy, float dz,
+    int default_scheme, int velocity_scheme, const MaterialTable3D* d_mat_tables)
+{
+    __shared__ double s_kin[MPM_DIAG_KIN_TOTAL];
+    for (int i = threadIdx.x; i < MPM_DIAG_KIN_TOTAL; i += blockDim.x) {
+        s_kin[i] = 0.0;
+    }
+    __syncthreads();
+
+    int p_idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (p_idx < num_particles && (!soa.state || soa.state[p_idx] != 2) && soa.m[p_idx] > 0.0f) {
+        int raw_oid = soa.object_id ? soa.object_id[p_idx] : 0;
+        int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+        double m = static_cast<double>(soa.m[p_idx]);
+        double vx = static_cast<double>(soa.v[0][p_idx]);
+        double vy = static_cast<double>(soa.v[1][p_idx]);
+        double vz = static_cast<double>(soa.v[2][p_idx]);
+        double ke_x = 0.5 * m * vx * vx;
+        double ke = ke_x + 0.5 * m * (vy * vy + vz * vz);
+        double ie = soa.e_int ? (m * static_cast<double>(soa.e_int[p_idx])) : 0.0;
+        double ep = soa.ep_bar ? static_cast<double>(soa.ep_bar[p_idx]) : 0.0;
+        bool failed = (soa.has_failed && soa.has_failed[p_idx] != 0) || (soa.damage && soa.damage[p_idx] >= 0.99f);
+
+        double kea = 0.0;
+        if (velocity_scheme == 0 && soa.B[0][0] != nullptr && dx > 0.0f && dy > 0.0f && dz > 0.0f) {
+            int eff_scheme = (d_mat_tables && d_mat_tables[raw_oid].transfer_scheme >= 0)
+                           ? d_mat_tables[raw_oid].transfer_scheme : default_scheme;
+            float px = soa.x[0][p_idx] - xmin;
+            float py = soa.x[1][p_idx] - ymin;
+            float pz = soa.x[2][p_idx] - zmin;
+            int bi = static_cast<int>(floorf(px / dx));
+            int bj = static_cast<int>(floorf(py / dy));
+            int bk = static_cast<int>(floorf(pz / dz));
+            double mxx = 0.0, myy = 0.0, mzz = 0.0;
+            if (eff_scheme == 0 || eff_scheme == 1 || eff_scheme == 2) {
+                float lpx = soa.lp[0][p_idx], lpy = soa.lp[1][p_idx], lpz = soa.lp[2][p_idx];
+                for (int off = -1; off <= 2; ++off) {
+                    float nx_v = (static_cast<float>(bi + off) + 0.5f) * dx;
+                    float ny_v = (static_cast<float>(bj + off) + 0.5f) * dy;
+                    float nz_v = (static_cast<float>(bk + off) + 0.5f) * dz;
+                    float sx = (eff_scheme == 1) ? evalGIMP_S_dev(px, nx_v, dx, lpx)
+                             : ((eff_scheme == 2) ? evalBSpline_S_dev(px, nx_v, dx) : evalLinear_S_dev(px, nx_v, dx));
+                    float sy = (eff_scheme == 1) ? evalGIMP_S_dev(py, ny_v, dy, lpy)
+                             : ((eff_scheme == 2) ? evalBSpline_S_dev(py, ny_v, dy) : evalLinear_S_dev(py, ny_v, dy));
+                    float sz = (eff_scheme == 1) ? evalGIMP_S_dev(pz, nz_v, dz, lpz)
+                             : ((eff_scheme == 2) ? evalBSpline_S_dev(pz, nz_v, dz) : evalLinear_S_dev(pz, nz_v, dz));
+                    double dxp = static_cast<double>(nx_v - px);
+                    double dyp = static_cast<double>(ny_v - py);
+                    double dzp = static_cast<double>(nz_v - pz);
+                    mxx += static_cast<double>(sx) * dxp * dxp;
+                    myy += static_cast<double>(sy) * dyp * dyp;
+                    mzz += static_cast<double>(sz) * dzp * dzp;
+                }
+            } else if (eff_scheme == 4) {
+                mxx = static_cast<double>(dx * dx) / 3.0;
+                myy = static_cast<double>(dy * dy) / 3.0;
+                mzz = static_cast<double>(dz * dz) / 3.0;
+            } else {
+                mxx = static_cast<double>(dx * dx) / 5.5;
+                myy = static_cast<double>(dy * dy) / 5.5;
+                mzz = static_cast<double>(dz * dz) / 5.5;
+            }
+            double c0 = 0.0, c1 = 0.0, c2 = 0.0;
+            for (int r = 0; r < 3; ++r) {
+                double b0 = static_cast<double>(soa.B[r][0][p_idx]);
+                double b1 = static_cast<double>(soa.B[r][1][p_idx]);
+                double b2 = static_cast<double>(soa.B[r][2][p_idx]);
+                c0 += b0 * b0; c1 += b1 * b1; c2 += b2 * b2;
+            }
+            kea = 0.5 * m * (c0 * mxx + c1 * myy + c2 * mzz);
+        }
+
+        int base = oid * MPM_DIAG_KIN_STRIDE;
+        atomicAdd(&s_kin[base + 0], m);
+        atomicAdd(&s_kin[base + 1], m * vx);
+        atomicAdd(&s_kin[base + 2], ke);
+        atomicAdd(&s_kin[base + 3], ie);
+        atomicAdd(&s_kin[base + 4], ep);
+        atomicAdd(&s_kin[base + 5], ke_x);
+        if (failed) {
+            atomicAdd(&s_kin[base + 6], m);
+            atomicAdd(&s_kin[base + 7], m * vx);
+        }
+        atomicAdd(&s_kin[base + 8], kea);
+    }
+    __syncthreads();
+
+    for (int i = threadIdx.x; i < MPM_DIAG_KIN_TOTAL; i += blockDim.x) {
+        if (s_kin[i] != 0.0) {
+            atomicAdd(&d_kin[i], s_kin[i]);
+        }
+    }
+}
+
+namespace {
+struct MPMDiagDeviceBuffers {
+    const MPMSolver3DCUDA* owner{nullptr};
+    unsigned long long* d_cum{nullptr};
+    unsigned long long* d_step{nullptr};
+    double* d_energy_cum{nullptr};
+    double* d_kin{nullptr};
+
+    static bool isEnvEnabled() {
+        static const bool enabled = []() {
+            const char* v = std::getenv("BLAST_MPM_DIAG");
+            return v != nullptr && std::string(v) == "1";
+        }();
+        return enabled;
+    }
+
+    bool ensureAllocated(const MPMSolver3DCUDA* solver) {
+        if (!isEnvEnabled()) return false;
+        if (owner == solver && d_cum && d_step && d_energy_cum && d_kin) return true;
+        releaseAll();
+        cudaError_t e1 = cudaMalloc(&d_cum, MPM_DIAG_CUM_TOTAL * sizeof(unsigned long long));
+        cudaError_t e2 = cudaMalloc(&d_step, MPM_DIAG_STEP_TOTAL * sizeof(unsigned long long));
+        cudaError_t e3 = cudaMalloc(&d_energy_cum, MPM_DIAG_ENERGY_CUM_TOTAL * sizeof(double));
+        cudaError_t e4 = cudaMalloc(&d_kin, MPM_DIAG_KIN_TOTAL * sizeof(double));
+        if (e1 != cudaSuccess || e2 != cudaSuccess || e3 != cudaSuccess || e4 != cudaSuccess) {
+            releaseAll();
+            throw std::runtime_error("[MPMSolver3DCUDA] Failed to allocate BLAST_MPM_DIAG buffers");
+        }
+        cudaMemset(d_cum, 0, MPM_DIAG_CUM_TOTAL * sizeof(unsigned long long));
+        cudaMemset(d_step, 0, MPM_DIAG_STEP_TOTAL * sizeof(unsigned long long));
+        cudaMemset(d_energy_cum, 0, MPM_DIAG_ENERGY_CUM_TOTAL * sizeof(double));
+        cudaMemset(d_kin, 0, MPM_DIAG_KIN_TOTAL * sizeof(double));
+        owner = solver;
+        return true;
+    }
+
+    void releaseIfOwner(const MPMSolver3DCUDA* solver) {
+        if (owner == solver) releaseAll();
+    }
+
+    void releaseAll() {
+        if (d_cum) { cudaFree(d_cum); d_cum = nullptr; }
+        if (d_step) { cudaFree(d_step); d_step = nullptr; }
+        if (d_energy_cum) { cudaFree(d_energy_cum); d_energy_cum = nullptr; }
+        if (d_kin) { cudaFree(d_kin); d_kin = nullptr; }
+        owner = nullptr;
+    }
+};
+
+MPMDiagDeviceBuffers g_mpm_diag_buffers;
+} // namespace
+
 // 2b. Bardenhagen Multi-Velocity Field Contact Grid Kinematics Kernel
 // d_mat_tag == nullptr: dense material layout (row = mat * N + node).
 // d_mat_tag != nullptr: compact material layout (see "Compact multi-material storage").
@@ -1556,7 +1813,9 @@ __global__ void kernel_bardenhagen_grid_update_3d(
     bool enable_frictional_heating = false,
     const unsigned int* d_tie_mask = nullptr,
     MPMGridView3D gv = {},
-    int default_transfer_scheme = 0)
+    int default_transfer_scheme = 0,
+    double* d_diag_energy_cum = nullptr,
+    unsigned long long* d_diag_contact_step = nullptr)
 {
     int logical_idx;
     if (active_nodes && num_active > 0) {
@@ -1635,19 +1894,23 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             const float mat_mass = node.m;
             const float inv_m = 1.0f / mat_mass;
             const float v_old[3] = {node.p[0] * inv_m, node.p[1] * inv_m, node.p[2] * inv_m};
+            const float ke_raw_orig = node.ke_p2g_raw;
             float ke_res = 0.5f * mat_mass * (v_old[0] * v_old[0] + v_old[1] * v_old[1] + v_old[2] * v_old[2]);
             node.ke_p2g_raw = fmaxf(0.0f, node.ke_p2g_raw - ke_res) * inv_m;
 
             float m_ref = (node.w_sum > 1.0e-20f) ? (node.m / node.w_sum) : fmaxf(avg_p_mass, 1.0e-12f);
-            float m_tol = 1.0e-8f * m_ref;
+            float m_tol = 1.0e-3f * m_ref;
             float reg = (mat_mass * mat_mass) / (mat_mass * mat_mass + m_tol * m_tol);
 
+            const float fint_x_orig = node.f_int[0];
             float p0 = node.p[0] + dt * (reg * node.f_int[0] + node.f_ext[0]);
             float p1 = node.p[1] + dt * (reg * node.f_int[1] + node.f_ext[1]);
             float p2 = node.p[2] + dt * (reg * node.f_int[2] + node.f_ext[2]);
+            const float p0_pre_bc = p0;
 
             m_cm = mat_mass;
             float vx = p0 * inv_m, vy = p1 * inv_m, vz = p2 * inv_m;
+            const float vx_star = vx, vy_star = vy, vz_star = vz;
             applyBC(vx, vy, vz);
             applyBC(p0, p1, p2);
 
@@ -1656,6 +1919,36 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             node.f_int[0] = vx - v_old[0];
             node.f_int[1] = vy - v_old[1];
             node.f_int[2] = vz - v_old[2];
+            if (d_diag_energy_cum != nullptr && mat_mass > 1.0e-20f) {
+                double m_d = static_cast<double>(mat_mass);
+                double ke_0_d = 0.5 * m_d * (static_cast<double>(v_old[0]) * v_old[0] + static_cast<double>(v_old[1]) * v_old[1] + static_cast<double>(v_old[2]) * v_old[2]);
+                double ke_star_d = 0.5 * m_d * (static_cast<double>(vx_star) * vx_star + static_cast<double>(vy_star) * vy_star + static_cast<double>(vz_star) * vz_star);
+                double ke_bc_d = 0.5 * m_d * (static_cast<double>(vx) * vx + static_cast<double>(vy) * vy + static_cast<double>(vz) * vz);
+                double de_f = ke_0_d - ke_star_d;
+                double dp_f_raw = static_cast<double>(dt) * static_cast<double>(fint_x_orig);
+                double dp_f_reg = static_cast<double>(dt) * static_cast<double>(reg - 1.0f) * static_cast<double>(fint_x_orig);
+                double dp_bc = static_cast<double>(p0) - static_cast<double>(p0_pre_bc);
+                double dv0x_s = static_cast<double>(vx_star) - static_cast<double>(v_old[0]);
+                double dv0y_s = static_cast<double>(vy_star) - static_cast<double>(v_old[1]);
+                double dv0z_s = static_cast<double>(vz_star) - static_cast<double>(v_old[2]);
+                double de_stag_1 = -0.5 * m_d * (dv0x_s * dv0x_s + dv0y_s * dv0y_s + dv0z_s * dv0z_s);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 4, static_cast<double>(ke_raw_orig) - ke_0_d);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 5, de_f);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 7, ke_star_d - ke_bc_d);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 14, dp_f_raw);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 15, dp_f_reg);
+                mpm_diag_warp_add_double(d_diag_energy_cum, 18, dp_bc);
+                mpm_diag_warp_add_double(d_diag_energy_cum, MPM_DIAG_WBARD_BASE + 10, de_stag_1);
+                int raw_oid = d_mat_to_obj ? d_mat_to_obj[tag] : (tag + 1);
+                int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid, 0, de_f);
+                mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid, 2, dp_f_raw);
+                mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid, 3, dp_f_reg);
+                mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid, 6, dp_bc);
+            }
+            if (d_diag_contact_step != nullptr && mat_mass > 1.0e-20f) {
+                mpm_diag_warp_add_global(d_diag_contact_step, 0, true);
+            }
             return;
         }
         slot_base = static_cast<long long>(tag - num_materials) * num_materials;
@@ -1675,6 +1968,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
     const float cell_vol_f = fmaxf(dx * eff_dy_f * eff_dz_f, 1.0e-20f);
 
     float ke_res_mat = 0.0f;
+    double ke_0_mm_d = 0.0, ke_star_mm_d = 0.0, px_star_mm_d = 0.0, dp_fint_raw_d = 0.0, dp_fint_reg_d = 0.0, de_stag_mm_d = 0.0;
     for (int m = 0; m < num_materials; ++m) {
         size_t mn_idx = row(m);
         float mat_mass = d_mat_m[mn_idx];
@@ -1694,7 +1988,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             }
 
             float m_ref = (node.w_sum > 1.0e-20f) ? (node.m / node.w_sum) : fmaxf(avg_p_mass, 1.0e-12f);
-            float m_tol = 1.0e-8f * m_ref;
+            float m_tol = 1.0e-3f * m_ref;
             if (multi_mat_count >= 2) {
                 int obj_id = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
                 int eff_mat_scheme = (d_mat_tables && d_mat_tables[obj_id].transfer_scheme >= 0)
@@ -1712,18 +2006,58 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             float f_ext_y = node.f_ext[1] * (mat_mass / node.m);
             float f_ext_z = node.f_ext[2] * (mat_mass / node.m);
 
-            d_mat_p[mn_idx * 3 + 0] += dt * (reg * d_mat_f[mn_idx * 3 + 0] + f_ext_x);
+            const float f_int_mx = d_mat_f[mn_idx * 3 + 0];
+            d_mat_p[mn_idx * 3 + 0] += dt * (reg * f_int_mx + f_ext_x);
             d_mat_p[mn_idx * 3 + 1] += dt * (reg * d_mat_f[mn_idx * 3 + 1] + f_ext_y);
             d_mat_p[mn_idx * 3 + 2] += dt * (reg * d_mat_f[mn_idx * 3 + 2] + f_ext_z);
 
             p_cm[0] += d_mat_p[mn_idx * 3 + 0];
             p_cm[1] += d_mat_p[mn_idx * 3 + 1];
             p_cm[2] += d_mat_p[mn_idx * 3 + 2];
+
+            if (d_diag_energy_cum != nullptr) {
+                double m_d = static_cast<double>(mat_mass);
+                double ke0_m = 0.5 * m_d * (static_cast<double>(vx_old_m) * vx_old_m + static_cast<double>(vy_old_m) * vy_old_m + static_cast<double>(vz_old_m) * vz_old_m);
+                double vxs = static_cast<double>(d_mat_p[mn_idx * 3 + 0]) * static_cast<double>(inv_m);
+                double vys = static_cast<double>(d_mat_p[mn_idx * 3 + 1]) * static_cast<double>(inv_m);
+                double vzs = static_cast<double>(d_mat_p[mn_idx * 3 + 2]) * static_cast<double>(inv_m);
+                double kes_m = 0.5 * m_d * (vxs * vxs + vys * vys + vzs * vzs);
+                double dv0x = vxs - static_cast<double>(vx_old_m);
+                double dv0y = vys - static_cast<double>(vy_old_m);
+                double dv0z = vzs - static_cast<double>(vz_old_m);
+                de_stag_mm_d += -0.5 * m_d * (dv0x * dv0x + dv0y * dv0y + dv0z * dv0z);
+                double dp_r = static_cast<double>(dt) * static_cast<double>(f_int_mx);
+                double dp_g = static_cast<double>(dt) * static_cast<double>(reg - 1.0f) * static_cast<double>(f_int_mx);
+                ke_0_mm_d += ke0_m;
+                ke_star_mm_d += kes_m;
+                px_star_mm_d += m_d * vxs;
+                dp_fint_raw_d += dp_r;
+                dp_fint_reg_d += dp_g;
+                int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+                int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                if (ke0_m != kes_m) atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 0], ke0_m - kes_m);
+                if (dp_r != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 2], dp_r);
+                if (dp_g != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 3], dp_g);
+            }
         } else if (d_mat_dv) {
             d_mat_dv[mn_idx * 3 + 0] = 0.0f;
             d_mat_dv[mn_idx * 3 + 1] = 0.0f;
             d_mat_dv[mn_idx * 3 + 2] = 0.0f;
         }
+    }
+
+    if (d_diag_energy_cum != nullptr && m_cm > 1.0e-20f) {
+        double de_p2g_s = static_cast<double>(node.ke_p2g_raw) - ke_0_mm_d;
+        if (multi_mat_count >= 2) {
+            if (de_p2g_s != 0.0) atomicAdd(&d_diag_energy_cum[0], de_p2g_s);
+        } else {
+            if (de_p2g_s != 0.0) atomicAdd(&d_diag_energy_cum[4], de_p2g_s);
+        }
+        double de_f = ke_0_mm_d - ke_star_mm_d;
+        if (de_f != 0.0) atomicAdd(&d_diag_energy_cum[5], de_f);
+        if (dp_fint_raw_d != 0.0) atomicAdd(&d_diag_energy_cum[14], dp_fint_raw_d);
+        if (dp_fint_reg_d != 0.0) atomicAdd(&d_diag_energy_cum[15], dp_fint_reg_d);
+        if (de_stag_mm_d != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_WBARD_BASE + 10], de_stag_mm_d);
     }
 
     node.ke_p2g_raw = (multi_mat_count == 1 && m_cm > 1.0e-20f)
@@ -1733,6 +2067,9 @@ __global__ void kernel_bardenhagen_grid_update_3d(
     if (m_cm <= 1.0e-20f) {
         node.p[0] = 0.0f; node.p[1] = 0.0f; node.p[2] = 0.0f;
         return;
+    }
+    if (d_diag_contact_step != nullptr) {
+        atomicAdd(&d_diag_contact_step[0], 1ULL);
     }
 
     float inv_m_cm = 1.0f / m_cm;
@@ -1784,7 +2121,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
     const float phi_total = phi_max1 + phi_max2;
     const float beta_fringe = fminf(fmaxf((phi_max2 - 0.05f) / 0.05f, 0.0f), 1.0f);
     const float beta_core   = fminf(fmaxf((phi_total - 0.40f) / 0.15f, 0.0f), 1.0f) *
-                              fminf(fmaxf((phi_max2 - 1.0e-3f) / 4.0e-3f, 0.0f), 1.0f);
+                              fminf(fmaxf((phi_max2 - 0.01f) / 0.02f, 0.0f), 1.0f);
     const float beta_contact = fmaxf(beta_fringe, beta_core);
 
     // A node carrying two or more tied (initially touching, co-moving) velocity fields must take the
@@ -1796,7 +2133,25 @@ __global__ void kernel_bardenhagen_grid_update_3d(
         for (int m = 0; m < num_materials && !tie_node; ++m)
             if ((present_t >> m) & 1u) tie_node = ((d_tie_mask[m] & present_t & ~(1u << m)) != 0u);
     }
+    if (d_diag_contact_step != nullptr && sig_count >= 2) {
+        atomicAdd(&d_diag_contact_step[1], 1ULL);
+        if (beta_contact <= 0.0f && !tie_node) {
+            atomicAdd(&d_diag_contact_step[2], 1ULL);
+        } else {
+            if (beta_contact > 0.0f && beta_fringe <= 0.0f) {
+                atomicAdd(&d_diag_contact_step[3], 1ULL);
+            } else if (beta_fringe > 0.0f) {
+                atomicAdd(&d_diag_contact_step[4], 1ULL);
+            }
+            if (sig_count == 2) {
+                atomicAdd(&d_diag_contact_step[11], 1ULL);
+            } else {
+                atomicAdd(&d_diag_contact_step[12], 1ULL);
+            }
+        }
+    }
     if ((sig_count <= 1 || beta_contact <= 0.0f) && !tie_node) {
+        double ke_bc_mm_d = 0.0, px_bc_mm_d = 0.0;
         for (int m = 0; m < num_materials; ++m) {
             size_t mn_idx = row(m);
             float mat_mass = d_mat_m[mn_idx];
@@ -1805,7 +2160,19 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 float vx = d_mat_p[mn_idx * 3 + 0] * inv_m;
                 float vy = d_mat_p[mn_idx * 3 + 1] * inv_m;
                 float vz = d_mat_p[mn_idx * 3 + 2] * inv_m;
+                const float vx_pre = vx;
                 applyBC(vx, vy, vz);
+                if (d_diag_energy_cum != nullptr) {
+                    double m_d = static_cast<double>(mat_mass);
+                    ke_bc_mm_d += 0.5 * m_d * (static_cast<double>(vx) * vx + static_cast<double>(vy) * vy + static_cast<double>(vz) * vz);
+                    px_bc_mm_d += m_d * static_cast<double>(vx);
+                    double dp_bc_m = m_d * (static_cast<double>(vx) - static_cast<double>(vx_pre));
+                    if (dp_bc_m != 0.0) {
+                        int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+                        int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                        atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 6], dp_bc_m);
+                    }
+                }
                 d_mat_v[mn_idx * 3 + 0] = vx;
                 d_mat_v[mn_idx * 3 + 1] = vy;
                 d_mat_v[mn_idx * 3 + 2] = vz;
@@ -1824,6 +2191,12 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                     d_mat_dv[mn_idx * 3 + 2] = 0.0f;
                 }
             }
+        }
+        if (d_diag_energy_cum != nullptr) {
+            double de_bc = ke_star_mm_d - ke_bc_mm_d;
+            double dp_bc = px_bc_mm_d - px_star_mm_d;
+            if (de_bc != 0.0) atomicAdd(&d_diag_energy_cum[7], de_bc);
+            if (dp_bc != 0.0) atomicAdd(&d_diag_energy_cum[18], dp_bc);
         }
         float p0 = p_cm[0], p1 = p_cm[1], p2 = p_cm[2];
         applyBC(p0, p1, p2);
@@ -2084,8 +2457,31 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                     }
                 }
             }
+            if (n_cl >= 2) {
+                double R_cl[3] = {0.0, 0.0, 0.0};
+                double m_cl_d = 0.0;
+                for (int r = 0; r < num_materials; ++r) {
+                    if (c_mass[r] <= 1.0e-20f) continue;
+                    const double md = static_cast<double>(c_mass[r]);
+                    m_cl_d += md;
+                    for (int d = 0; d < 3; ++d)
+                        R_cl[d] += md * (static_cast<double>(c_corr[r][d]) - static_cast<double>(c_v[r][d]));
+                }
+                if (m_cl_d > 1.0e-20 && (R_cl[0] != 0.0 || R_cl[1] != 0.0 || R_cl[2] != 0.0)) {
+                    const float dv_shift[3] = {
+                        static_cast<float>(R_cl[0] / m_cl_d),
+                        static_cast<float>(R_cl[1] / m_cl_d),
+                        static_cast<float>(R_cl[2] / m_cl_d)
+                    };
+                    for (int r = 0; r < num_materials; ++r) {
+                        if (c_mass[r] <= 1.0e-20f) continue;
+                        for (int d = 0; d < 3; ++d) c_corr[r][d] -= dv_shift[d];
+                    }
+                }
+            }
 
             // Write back: every member of a cluster receives the cluster's corrected velocity
+            double ke_tie_bard_d = 0.0, ke_tie_bc_d = 0.0, px_tie_bard_d = 0.0, px_tie_bc_d = 0.0;
             for (int m = 0; m < num_materials; ++m) {
                 const size_t mn = row(m);
                 if (!((present >> m) & 1u)) {
@@ -2095,6 +2491,11 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 }
                 const int r = find_root(m);
                 float vc[3] = {c_corr[r][0], c_corr[r][1], c_corr[r][2]};
+                if (d_diag_energy_cum != nullptr) {
+                    double m_d = static_cast<double>(f_mass[m]);
+                    ke_tie_bard_d += 0.5 * m_d * (static_cast<double>(vc[0]) * vc[0] + static_cast<double>(vc[1]) * vc[1] + static_cast<double>(vc[2]) * vc[2]);
+                    px_tie_bard_d += m_d * static_cast<double>(vc[0]);
+                }
                 if (enable_frictional_heating && n_cl > 1) {
                     float b = 0.0f, a_ = 0.0f;
                     for (int d = 0; d < 3; ++d) {
@@ -2104,12 +2505,27 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                     if (b > a_) E_fric_node += 0.5f * f_mass[m] * (b - a_);
                 }
                 applyBC(vc[0], vc[1], vc[2]);
+                if (d_diag_energy_cum != nullptr) {
+                    double m_d = static_cast<double>(f_mass[m]);
+                    ke_tie_bc_d += 0.5 * m_d * (static_cast<double>(vc[0]) * vc[0] + static_cast<double>(vc[1]) * vc[1] + static_cast<double>(vc[2]) * vc[2]);
+                    px_tie_bc_d += m_d * static_cast<double>(vc[0]);
+                }
                 d_mat_v[mn * 3 + 0] = vc[0]; d_mat_v[mn * 3 + 1] = vc[1]; d_mat_v[mn * 3 + 2] = vc[2];
                 if (d_mat_dv) {
                     d_mat_dv[mn * 3 + 0] = vc[0] - d_mat_dv[mn * 3 + 0];
                     d_mat_dv[mn * 3 + 1] = vc[1] - d_mat_dv[mn * 3 + 1];
                     d_mat_dv[mn * 3 + 2] = vc[2] - d_mat_dv[mn * 3 + 2];
                 }
+            }
+            if (d_diag_energy_cum != nullptr) {
+                double de_bt = ke_star_mm_d - ke_tie_bard_d;
+                double de_bc = ke_tie_bard_d - ke_tie_bc_d;
+                double dp_bt = px_tie_bard_d - px_star_mm_d;
+                double dp_bc = px_tie_bc_d - px_tie_bard_d;
+                if (de_bt != 0.0) atomicAdd(&d_diag_energy_cum[6], de_bt);
+                if (de_bc != 0.0) atomicAdd(&d_diag_energy_cum[7], de_bc);
+                if (dp_bt != 0.0) atomicAdd(&d_diag_energy_cum[(n_cl <= 2) ? 16 : 17], dp_bt);
+                if (dp_bc != 0.0) atomicAdd(&d_diag_energy_cum[18], dp_bc);
             }
             if (enable_frictional_heating && E_fric_node > 0.0f && node.m > 1.0e-20f) node.q_fric = E_fric_node / node.m;
             float tp0 = p_cm[0], tp1 = p_cm[1], tp2 = p_cm[2];
@@ -2118,6 +2534,12 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             return;
         }
     }
+
+    double dE_norm_node = 0.0, dE_fric_diag_node = 0.0, dE_degen_node = 0.0, dw_fbard_node = 0.0;
+    double ke_post_bard_d = 0.0, ke_post_bc_d = 0.0, px_post_bard_d = 0.0, px_post_bc_d = 0.0;
+    unsigned int obj_present_mask = 0u;
+    double core_dp_bard_node = 0.0, core_de_bard_node = 0.0;
+    unsigned int c_app = 0, c_sep = 0, c_degen = 0, c_stick = 0, c_slip = 0, c_weld = 0;
 
     for (int m = 0; m < num_materials; ++m) {
         size_t mn_idx = row(m);
@@ -2179,6 +2601,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             float v_approach = v_rel[0] * n[0] + v_rel[1] * n[1] + v_rel[2] * n[2];
 
             if (v_approach > 0.0f && beta_contact > 0.0f) {
+                c_app++;
                 float v_cm_n = v_cm[0] * n[0] + v_cm[1] * n[1] + v_cm[2] * n[2];
                 float eff_rest = rest * (1.0f - alpha_weld);
                 float v_norm = v_cm_n - eff_rest * v_approach;
@@ -2199,10 +2622,12 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 float max_friction_dv = eff_friction * v_approach;
                 float v_tang_corr[3];
                 if (slip_speed <= max_friction_dv || slip_speed < 1.0e-7f) {
+                    c_stick++;
                     v_tang_corr[0] = v_cm_tang[0];
                     v_tang_corr[1] = v_cm_tang[1];
                     v_tang_corr[2] = v_cm_tang[2];
                 } else {
+                    c_slip++;
                     float factor = (eff_friction > 0.0f) ? (1.0f - max_friction_dv / slip_speed) : 1.0f;
                     v_tang_corr[0] = v_cm_tang[0] + factor * v_slip[0];
                     v_tang_corr[1] = v_cm_tang[1] + factor * v_slip[1];
@@ -2210,6 +2635,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 }
 
                 if (alpha_weld > 0.0f) {
+                    c_weld++;
                     v_tang_corr[0] = (1.0f - alpha_weld) * v_tang_corr[0] + alpha_weld * v_cm_tang[0];
                     v_tang_corr[1] = (1.0f - alpha_weld) * v_tang_corr[1] + alpha_weld * v_cm_tang[1];
                     v_tang_corr[2] = (1.0f - alpha_weld) * v_tang_corr[2] + alpha_weld * v_cm_tang[2];
@@ -2221,6 +2647,21 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 v_corr[0] = v_star[0] + beta_contact * (v_bard[0] - v_star[0]);
                 v_corr[1] = v_star[1] + beta_contact * (v_bard[1] - v_star[1]);
                 v_corr[2] = v_star[2] + beta_contact * (v_bard[2] - v_star[2]);
+
+                if (d_diag_energy_cum != nullptr) {
+                    float vn_after = v_corr[0] * n[0] + v_corr[1] * n[1] + v_corr[2] * n[2];
+                    float dvn0 = v_star_n - v_cm_n;
+                    float dvn1 = vn_after - v_cm_n;
+                    dE_norm_node += 0.5 * static_cast<double>(mat_mass) * static_cast<double>(dvn0 * dvn0 - dvn1 * dvn1);
+                    float vt_after[3] = {v_corr[0] - vn_after * n[0] - v_cm_tang[0],
+                                         v_corr[1] - vn_after * n[1] - v_cm_tang[1],
+                                         v_corr[2] - vn_after * n[2] - v_cm_tang[2]};
+                    float dvt0_sq = v_slip[0] * v_slip[0] + v_slip[1] * v_slip[1] + v_slip[2] * v_slip[2];
+                    float dvt1_sq = vt_after[0] * vt_after[0] + vt_after[1] * vt_after[1] + vt_after[2] * vt_after[2];
+                    dE_fric_diag_node += 0.5 * static_cast<double>(mat_mass) * static_cast<double>(dvt0_sq - dvt1_sq);
+                }
+            } else if (beta_contact > 0.0f) {
+                c_sep++;
             }
             if (alpha_weld > 0.0f) {
                 v_corr[0] += alpha_weld * (v_cm[0] - v_corr[0]);
@@ -2229,16 +2670,60 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             }
         } else {
             if (beta_contact > 0.0f) {
+                c_degen++;
                 // Degenerate surface normal: materials are co-located in cell.
                 // Move together at center of mass velocity to conserve total momentum
                 v_corr[0] = v_star[0] + beta_contact * (v_cm[0] - v_star[0]);
                 v_corr[1] = v_star[1] + beta_contact * (v_cm[1] - v_star[1]);
                 v_corr[2] = v_star[2] + beta_contact * (v_cm[2] - v_star[2]);
+                if (d_diag_energy_cum != nullptr) {
+                    float dv0_sq = (v_star[0] - v_cm[0]) * (v_star[0] - v_cm[0]) +
+                                   (v_star[1] - v_cm[1]) * (v_star[1] - v_cm[1]) +
+                                   (v_star[2] - v_cm[2]) * (v_star[2] - v_cm[2]);
+                    float dv1_sq = (v_corr[0] - v_cm[0]) * (v_corr[0] - v_cm[0]) +
+                                   (v_corr[1] - v_cm[1]) * (v_corr[1] - v_cm[1]) +
+                                   (v_corr[2] - v_cm[2]) * (v_corr[2] - v_cm[2]);
+                    dE_degen_node += 0.5 * static_cast<double>(mat_mass) * static_cast<double>(dv0_sq - dv1_sq);
+                }
             }
             if (alpha_weld > 0.0f) {
                 v_corr[0] += alpha_weld * (v_cm[0] - v_corr[0]);
                 v_corr[1] += alpha_weld * (v_cm[1] - v_corr[1]);
                 v_corr[2] += alpha_weld * (v_cm[2] - v_corr[2]);
+            }
+        }
+        if (sig_count >= 3) {
+            d_mat_v[mn_idx * 3 + 0] = v_corr[0];
+            d_mat_v[mn_idx * 3 + 1] = v_corr[1];
+            d_mat_v[mn_idx * 3 + 2] = v_corr[2];
+            continue;
+        }
+
+        if (d_diag_energy_cum != nullptr) {
+            double m_d = static_cast<double>(mat_mass);
+            double ke_star_m = 0.5 * m_d * (static_cast<double>(v_star[0]) * v_star[0] + static_cast<double>(v_star[1]) * v_star[1] + static_cast<double>(v_star[2]) * v_star[2]);
+            double ke_bard_m = 0.5 * m_d * (static_cast<double>(v_corr[0]) * v_corr[0] + static_cast<double>(v_corr[1]) * v_corr[1] + static_cast<double>(v_corr[2]) * v_corr[2]);
+            double px_star_m = m_d * static_cast<double>(v_star[0]);
+            double px_bard_m = m_d * static_cast<double>(v_corr[0]);
+            double de_b_m = ke_star_m - ke_bard_m;
+            double dp_b_m = px_bard_m - px_star_m;
+            ke_post_bard_d += ke_bard_m;
+            px_post_bard_d += px_bard_m;
+            int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+            int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+            obj_present_mask |= (1u << oid);
+            if (oid == 1) {
+                core_dp_bard_node += dp_b_m;
+                core_de_bard_node += de_b_m;
+            }
+            if (de_b_m != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 1], de_b_m);
+            if (dp_b_m != 0.0) {
+                atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + ((sig_count <= 2) ? 4 : 5)], dp_b_m);
+                if (sig_count >= 3) {
+                    if (oid == 2) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 13], dp_b_m);
+                    else if (oid == 5) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 14], dp_b_m);
+                    else if (oid == 3 || oid == 4) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 15], dp_b_m);
+                }
             }
         }
 
@@ -2254,7 +2739,28 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             }
         }
 
+        const float vx_pre_bc = v_corr[0];
         applyBC(v_corr[0], v_corr[1], v_corr[2]);
+
+        if (d_diag_energy_cum != nullptr) {
+            double m_d = static_cast<double>(mat_mass);
+            ke_post_bc_d += 0.5 * m_d * (static_cast<double>(v_corr[0]) * v_corr[0] + static_cast<double>(v_corr[1]) * v_corr[1] + static_cast<double>(v_corr[2]) * v_corr[2]);
+            px_post_bc_d += m_d * static_cast<double>(v_corr[0]);
+            if (d_mat_dv) {
+                double df0 = m_d * (static_cast<double>(v_star[0]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 0]));
+                double df1 = m_d * (static_cast<double>(v_star[1]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 1]));
+                double df2 = m_d * (static_cast<double>(v_star[2]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 2]));
+                dw_fbard_node += -(df0 * (static_cast<double>(v_corr[0]) - static_cast<double>(v_star[0])) +
+                                   df1 * (static_cast<double>(v_corr[1]) - static_cast<double>(v_star[1])) +
+                                   df2 * (static_cast<double>(v_corr[2]) - static_cast<double>(v_star[2])));
+            }
+            double dp_bc_m = m_d * (static_cast<double>(v_corr[0]) - static_cast<double>(vx_pre_bc));
+            if (dp_bc_m != 0.0) {
+                int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+                int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 6], dp_bc_m);
+            }
+        }
 
         d_mat_v[mn_idx * 3 + 0] = v_corr[0];
         d_mat_v[mn_idx * 3 + 1] = v_corr[1];
@@ -2264,6 +2770,126 @@ __global__ void kernel_bardenhagen_grid_update_3d(
             d_mat_dv[mn_idx * 3 + 1] = v_corr[1] - d_mat_dv[mn_idx * 3 + 1];
             d_mat_dv[mn_idx * 3 + 2] = v_corr[2] - d_mat_dv[mn_idx * 3 + 2];
         }
+    }
+
+    if (sig_count >= 3) {
+        double R_pf[3] = {0.0, 0.0, 0.0};
+        double m_pf_d = 0.0;
+        for (int m = 0; m < num_materials; ++m) {
+            const size_t mn_idx = row(m);
+            const float mat_mass = d_mat_m[mn_idx];
+            if (mat_mass <= 1.0e-20f) continue;
+            const double md = static_cast<double>(mat_mass);
+            m_pf_d += md;
+            for (int d = 0; d < 3; ++d)
+                R_pf[d] += md * static_cast<double>(d_mat_v[mn_idx * 3 + d]) - static_cast<double>(d_mat_p[mn_idx * 3 + d]);
+        }
+        const float dv_shift[3] = {
+            (m_pf_d > 1.0e-20) ? static_cast<float>(R_pf[0] / m_pf_d) : 0.0f,
+            (m_pf_d > 1.0e-20) ? static_cast<float>(R_pf[1] / m_pf_d) : 0.0f,
+            (m_pf_d > 1.0e-20) ? static_cast<float>(R_pf[2] / m_pf_d) : 0.0f
+        };
+        for (int m = 0; m < num_materials; ++m) {
+            const size_t mn_idx = row(m);
+            const float mat_mass = d_mat_m[mn_idx];
+            if (mat_mass <= 1.0e-20f) continue;
+            const float inv_m = 1.0f / mat_mass;
+            const float v_star[3] = {d_mat_p[mn_idx * 3 + 0] * inv_m, d_mat_p[mn_idx * 3 + 1] * inv_m, d_mat_p[mn_idx * 3 + 2] * inv_m};
+            float v_corr[3] = {d_mat_v[mn_idx * 3 + 0] - dv_shift[0], d_mat_v[mn_idx * 3 + 1] - dv_shift[1], d_mat_v[mn_idx * 3 + 2] - dv_shift[2]};
+            if (d_diag_energy_cum != nullptr) {
+                double m_d = static_cast<double>(mat_mass);
+                double ke_star_m = 0.5 * m_d * (static_cast<double>(v_star[0]) * v_star[0] + static_cast<double>(v_star[1]) * v_star[1] + static_cast<double>(v_star[2]) * v_star[2]);
+                double ke_bard_m = 0.5 * m_d * (static_cast<double>(v_corr[0]) * v_corr[0] + static_cast<double>(v_corr[1]) * v_corr[1] + static_cast<double>(v_corr[2]) * v_corr[2]);
+                double px_star_m = m_d * static_cast<double>(v_star[0]);
+                double px_bard_m = m_d * static_cast<double>(v_corr[0]);
+                double de_b_m = ke_star_m - ke_bard_m;
+                double dp_b_m = px_bard_m - px_star_m;
+                ke_post_bard_d += ke_bard_m;
+                px_post_bard_d += px_bard_m;
+                int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+                int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                obj_present_mask |= (1u << oid);
+                if (oid == 1) { core_dp_bard_node += dp_b_m; core_de_bard_node += de_b_m; }
+                if (de_b_m != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 1], de_b_m);
+                if (dp_b_m != 0.0) {
+                    atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 5], dp_b_m);
+                    if (oid == 2) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 13], dp_b_m);
+                    else if (oid == 5) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 14], dp_b_m);
+                    else if (oid == 3 || oid == 4) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 15], dp_b_m);
+                }
+            }
+            if (enable_frictional_heating) {
+                float v_rel_before_sq = (v_star[0] - v_cm[0]) * (v_star[0] - v_cm[0]) + (v_star[1] - v_cm[1]) * (v_star[1] - v_cm[1]) + (v_star[2] - v_cm[2]) * (v_star[2] - v_cm[2]);
+                float v_rel_after_sq = (v_corr[0] - v_cm[0]) * (v_corr[0] - v_cm[0]) + (v_corr[1] - v_cm[1]) * (v_corr[1] - v_cm[1]) + (v_corr[2] - v_cm[2]) * (v_corr[2] - v_cm[2]);
+                if (v_rel_before_sq > v_rel_after_sq) E_fric_node += 0.5f * mat_mass * (v_rel_before_sq - v_rel_after_sq);
+            }
+            const float vx_pre_bc = v_corr[0];
+            applyBC(v_corr[0], v_corr[1], v_corr[2]);
+            if (d_diag_energy_cum != nullptr) {
+                double m_d = static_cast<double>(mat_mass);
+                ke_post_bc_d += 0.5 * m_d * (static_cast<double>(v_corr[0]) * v_corr[0] + static_cast<double>(v_corr[1]) * v_corr[1] + static_cast<double>(v_corr[2]) * v_corr[2]);
+                px_post_bc_d += m_d * static_cast<double>(v_corr[0]);
+                if (d_mat_dv) {
+                    double df0 = m_d * (static_cast<double>(v_star[0]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 0]));
+                    double df1 = m_d * (static_cast<double>(v_star[1]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 1]));
+                    double df2 = m_d * (static_cast<double>(v_star[2]) - static_cast<double>(d_mat_dv[mn_idx * 3 + 2]));
+                    dw_fbard_node += -(df0 * (static_cast<double>(v_corr[0]) - static_cast<double>(v_star[0])) +
+                                       df1 * (static_cast<double>(v_corr[1]) - static_cast<double>(v_star[1])) +
+                                       df2 * (static_cast<double>(v_corr[2]) - static_cast<double>(v_star[2])));
+                }
+                double dp_bc_m = m_d * (static_cast<double>(v_corr[0]) - static_cast<double>(vx_pre_bc));
+                if (dp_bc_m != 0.0) {
+                    int raw_oid = d_mat_to_obj ? d_mat_to_obj[m] : (m + 1);
+                    int oid = (raw_oid >= 0 && raw_oid < MPM_DIAG_MAX_OBJS) ? raw_oid : 0;
+                    atomicAdd(&d_diag_energy_cum[MPM_DIAG_OBJ_ECUM_BASE + oid * MPM_DIAG_OBJ_ECUM_STRIDE + 6], dp_bc_m);
+                }
+            }
+            d_mat_v[mn_idx * 3 + 0] = v_corr[0];
+            d_mat_v[mn_idx * 3 + 1] = v_corr[1];
+            d_mat_v[mn_idx * 3 + 2] = v_corr[2];
+            if (d_mat_dv) {
+                d_mat_dv[mn_idx * 3 + 0] = v_corr[0] - d_mat_dv[mn_idx * 3 + 0];
+                d_mat_dv[mn_idx * 3 + 1] = v_corr[1] - d_mat_dv[mn_idx * 3 + 1];
+                d_mat_dv[mn_idx * 3 + 2] = v_corr[2] - d_mat_dv[mn_idx * 3 + 2];
+            }
+        }
+    }
+
+    if (d_diag_energy_cum != nullptr) {
+        if (dE_norm_node != 0.0) atomicAdd(&d_diag_energy_cum[1], dE_norm_node);
+        if (dE_fric_diag_node != 0.0) atomicAdd(&d_diag_energy_cum[2], dE_fric_diag_node);
+        if (dE_degen_node != 0.0) atomicAdd(&d_diag_energy_cum[3], dE_degen_node);
+        double de_bt = ke_star_mm_d - ke_post_bard_d;
+        double de_bc = ke_post_bard_d - ke_post_bc_d;
+        double dp_bt = px_post_bard_d - px_star_mm_d;
+        double dp_bc = px_post_bc_d - px_post_bard_d;
+        if (de_bt != 0.0) atomicAdd(&d_diag_energy_cum[6], de_bt);
+        if (de_bc != 0.0) atomicAdd(&d_diag_energy_cum[7], de_bc);
+        if (dp_bt != 0.0) atomicAdd(&d_diag_energy_cum[(sig_count <= 2) ? 16 : 17], dp_bt);
+        if (dp_bc != 0.0) atomicAdd(&d_diag_energy_cum[18], dp_bc);
+        if (dw_fbard_node != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_WBARD_BASE + 9], dw_fbard_node);
+        if ((obj_present_mask & (1u << 1)) != 0u) {
+            if (sig_count == 2) {
+                unsigned int others = obj_present_mask & ~(1u << 1);
+                int poid = (others != 0u) ? (__ffs(static_cast<int>(others)) - 1) : 1;
+                if (core_dp_bard_node != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + poid], core_dp_bard_node);
+                if (core_de_bard_node != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 11], core_de_bard_node);
+            } else if (sig_count >= 3) {
+                int cslot = 10;
+                if ((obj_present_mask & ((1u << 2) | (1u << 5))) == ((1u << 2) | (1u << 5)) && (obj_present_mask & (1u << 4)) == 0u) cslot = 8;
+                else if ((obj_present_mask & ((1u << 2) | (1u << 4))) == ((1u << 2) | (1u << 4))) cslot = 9;
+                if (core_dp_bard_node != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + cslot], core_dp_bard_node);
+                if (core_de_bard_node != 0.0) atomicAdd(&d_diag_energy_cum[MPM_DIAG_CORE_PARTNER_BASE + 12], core_de_bard_node);
+            }
+        }
+    }
+    if (d_diag_contact_step != nullptr) {
+        if (c_app) atomicAdd(&d_diag_contact_step[5], static_cast<unsigned long long>(c_app));
+        if (c_sep) atomicAdd(&d_diag_contact_step[6], static_cast<unsigned long long>(c_sep));
+        if (c_degen) atomicAdd(&d_diag_contact_step[7], static_cast<unsigned long long>(c_degen));
+        if (c_stick) atomicAdd(&d_diag_contact_step[8], static_cast<unsigned long long>(c_stick));
+        if (c_slip) atomicAdd(&d_diag_contact_step[9], static_cast<unsigned long long>(c_slip));
+        if (c_weld) atomicAdd(&d_diag_contact_step[10], static_cast<unsigned long long>(c_weld));
     }
 
     if (enable_frictional_heating && E_fric_node > 0.0f && node.m > 1.0e-20f) {
@@ -2574,12 +3200,17 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                                        bool enable_impact_welding = false,
                                        MPMGridView3D gv = {},
                                        size_t num_pool_nodes = 0,
-                                       bool defer_fv_erosion_to_coupler = false) {
+                                       bool defer_fv_erosion_to_coupler = false,
+                                       unsigned long long* d_diag_cum = nullptr,
+                                       unsigned long long* d_diag_step = nullptr,
+                                       double* d_diag_energy_cum = nullptr,
+                                       const float* d_mat_grid_p = nullptr) {
     int p_idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (p_idx >= num_particles) return;
 
     if ((soa.state && soa.state[p_idx] == 2) || soa.m[p_idx] <= 0.0f) return;
 
+    const float m_p_diag = soa.m[p_idx];
     size_t num_nodes_total = (num_pool_nodes > 0) ? num_pool_nodes : (static_cast<size_t>(nx) * ny * nz);
     int p_mat = (soa.material_id && num_materials > 0) ? min(max(soa.material_id[p_idx], 0), num_materials - 1) : 0;
     bool is_multi_mat = (d_mat_grid_m != nullptr && d_mat_grid_v != nullptr);
@@ -2614,6 +3245,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float v_prev_z = soa.v[2][p_idx];
 
     float v_pic_x = 0.0f; float v_pic_y = 0.0f; float v_pic_z = 0.0f;
+    float v_pic_raw_x = 0.0f;
     float v_grad_x = 0.0f; float v_grad_y = 0.0f; float v_grad_z = 0.0f;
     float delta_v_grid_x = 0.0f; float delta_v_grid_y = 0.0f; float delta_v_grid_z = 0.0f;
     float weight_sum = 0.0f;
@@ -2624,6 +3256,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float t_interp_grid = 0.0f;
     float dt_cond_grid = 0.0f;
     float sum_w_v2 = 0.0f;
+    float sum_w_v2_raw = 0.0f;
     float ke_p2g_diss_p = 0.0f;
     bool b_fit_valid = true;
 
@@ -2635,6 +3268,9 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float L_work[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
     float A_mat[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
     float A_dv[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
+    float v_bard_pic[3] = {0.0f, 0.0f, 0.0f};
+    float L_bard[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
+    float A_bard[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
     float sum_wd_x = 0.0f, sum_wd_y = 0.0f, sum_wd_z = 0.0f;
     float sum_wxx = 0.0f, sum_wxy = 0.0f, sum_wxz = 0.0f;
     float sum_wyy = 0.0f, sum_wyz = 0.0f, sum_wzz = 0.0f;
@@ -2642,6 +3278,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float sum_l_grad_x = 0.0f, sum_l_grad_y = 0.0f, sum_l_grad_z = 0.0f;
     float geom_delta_x = 0.0f, geom_delta_y = 0.0f, geom_delta_z = 0.0f;
     bool truncated_open_bc = false;
+    bool any_missing_node = false;
     float sum_wgd_x = 0.0f, sum_wgd_y = 0.0f, sum_wgd_z = 0.0f;
     float sum_wgxx = 0.0f, sum_wgxy = 0.0f, sum_wgxz = 0.0f;
     float sum_wgyy = 0.0f, sum_wgyz = 0.0f, sum_wgzz = 0.0f;
@@ -3298,6 +3935,22 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                         L_dv[2][0] += eff_dvz * dN_dx;
                         L_dv[2][1] += eff_dvz * dN_dy;
                         L_dv[2][2] += eff_dvz * dN_dz;
+                        if (d_diag_energy_cum != nullptr && is_multi_mat && d_mat_grid_p != nullptr && m_val > 1.0e-20f) {
+                            long long mrow = mpm_mat_row(d_mat_tag, num_materials, num_nodes_total, p_mat, node_idx);
+                            if (mrow >= 0) {
+                                float inv_mv = 1.0f / m_val;
+                                float dvb[3] = {
+                                    eff_vx - sign_x * (d_mat_grid_p[mrow * 3 + 0] * inv_mv),
+                                    eff_vy - sign_y * (d_mat_grid_p[mrow * 3 + 1] * inv_mv),
+                                    eff_vz - sign_z * (d_mat_grid_p[mrow * 3 + 2] * inv_mv)
+                                };
+                                for (int r = 0; r < 3; ++r) {
+                                    v_bard_pic[r] += weight * dvb[r];
+                                    L_bard[r][0] += dvb[r] * dN_dx; L_bard[r][1] += dvb[r] * dN_dy; L_bard[r][2] += dvb[r] * dN_dz;
+                                    A_bard[r][0] += weight * dvb[r] * dist_x; A_bard[r][1] += weight * dvb[r] * dist_y; A_bard[r][2] += weight * dvb[r] * dist_z;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3360,7 +4013,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
             }
         }
 
-        bool any_missing_node = false;
+        any_missing_node = false;
         for (int offset_i = -1; offset_i <= 2; ++offset_i) {
             int i_idx = offset_i + 1;
             float Sx = Sx_arr[i_idx];
@@ -3466,6 +4119,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                             float r_max_n = fmaxf(rx_n, fmaxf(ry_n, rz_n));
                             w_sym = fminf(fmaxf(1.0f - r_max_n, 0.0f) * 2.0f, 1.0f);
                         }
+                        float raw_vx = eff_vx, raw_vy = eff_vy, raw_vz = eff_vz;
                         if (!is_engaged_contact && is_standard) {
                             // On non-contact or trace-fringe Standard (linear-tent) nodes, dN_dx = +/-1/dx is O(1) even as
                             // the nodal weight Sx -> 0, so a fringe node with m_val = eps * m_p experiences an unphysical 1/eps
@@ -3495,6 +4149,10 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                         v_pic_x += weight * eff_vx;
                         v_pic_y += weight * eff_vy;
                         v_pic_z += weight * eff_vz;
+                        if (d_diag_energy_cum != nullptr) {
+                            v_pic_raw_x += weight * raw_vx;
+                            sum_w_v2_raw += weight * (raw_vx * raw_vx + raw_vy * raw_vy + raw_vz * raw_vz);
+                        }
 
                         delta_v_grid_x += weight * eff_dvx;
                         delta_v_grid_y += weight * eff_dvy;
@@ -3624,6 +4282,22 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                         L_dv[2][0] += eff_dvz * dN_dx;
                         L_dv[2][1] += eff_dvz * dN_dy;
                         L_dv[2][2] += eff_dvz * dN_dz;
+                        if (d_diag_energy_cum != nullptr && is_multi_mat && d_mat_grid_p != nullptr && m_val > 1.0e-20f) {
+                            long long mrow = mpm_mat_row(d_mat_tag, num_materials, num_nodes_total, p_mat, node_idx);
+                            if (mrow >= 0) {
+                                float inv_mv = 1.0f / m_val;
+                                float dvb[3] = {
+                                    eff_vx - sign_x * (d_mat_grid_p[mrow * 3 + 0] * inv_mv),
+                                    eff_vy - sign_y * (d_mat_grid_p[mrow * 3 + 1] * inv_mv),
+                                    eff_vz - sign_z * (d_mat_grid_p[mrow * 3 + 2] * inv_mv)
+                                };
+                                for (int r = 0; r < 3; ++r) {
+                                    v_bard_pic[r] += weight * dvb[r];
+                                    L_bard[r][0] += dvb[r] * dN_dx; L_bard[r][1] += dvb[r] * dN_dy; L_bard[r][2] += dvb[r] * dN_dz;
+                                    A_bard[r][0] += weight * dvb[r] * dist_x; A_bard[r][1] += weight * dvb[r] * dist_y; A_bard[r][2] += weight * dvb[r] * dist_z;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3639,14 +4313,34 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float dt_cond_p = (weight_sum > 1.0e-7f) ? (dt_cond_grid / weight_sum) : 0.0f;
     float ke_diss_total = 0.0f;
 
+    const bool diag_is_failed = has_failed_p || (soa.damage && soa.damage[p_idx] >= 0.99f);
+    const bool diag_contact_any = (contact_weight_sum > 0.0f);
+    uint32_t diag_mask = (1u << 0) |
+                         (diag_is_failed ? (1u << 1) : 0u) |
+                         (diag_contact_any ? (1u << 2) : 0u) |
+                         ((weight_sum > 1.0e-7f && contact_weight_sum > 0.10f * weight_sum) ? (1u << 3) : 0u) |
+                         (any_missing_node ? (1u << 4) : 0u);
+
+    if (eff_transfer_scheme == 3 || eff_transfer_scheme == 4) {
+        v_pic_raw_x = v_pic_x;
+        sum_w_v2_raw = sum_w_v2;
+    }
+    float inv_w_diag = 0.0f;
+    float v_pic_eff_x_diag = v_prev_x;
+    float delta_x_diag = 0.0f, delta_y_diag = 0.0f, delta_z_diag = 0.0f;
+
     if (weight_sum <= 1.0e-7f) {
         v_pic_x = v_prev_x; v_pic_y = v_prev_y; v_pic_z = v_prev_z;
+        v_pic_raw_x = v_prev_x;
         delta_v_grid_x = 0.0f; delta_v_grid_y = 0.0f; delta_v_grid_z = 0.0f;
     } else {
         float inv_w = 1.0f / weight_sum;
+        inv_w_diag = inv_w;
         v_pic_x *= inv_w;
         v_pic_y *= inv_w;
         v_pic_z *= inv_w;
+        v_pic_raw_x *= inv_w;
+        v_pic_eff_x_diag = v_pic_x;
         delta_v_grid_x *= inv_w;
         delta_v_grid_y *= inv_w;
         delta_v_grid_z *= inv_w;
@@ -3654,11 +4348,13 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
         float delta_x = sum_wd_x * inv_w;
         float delta_y = sum_wd_y * inv_w;
         float delta_z = sum_wd_z * inv_w;
+        delta_x_diag = delta_x; delta_y_diag = delta_y; delta_z_diag = delta_z;
         float shift_x = delta_x - geom_delta_x;
         float shift_y = delta_y - geom_delta_y;
         float shift_z = delta_z - geom_delta_z;
 
         if (truncated_open_bc) {
+            diag_mask |= (1u << 5);
             // Stencil overhangs an open (Transmitting / Lysmer / Terminate) boundary:
             // shift v_pic back from the active centroid to the P2G scatter center (x_p + geom_delta)
             // using the particle's affine gradient B_p, and preserve B_p with zero artificial boundary strain.
@@ -3672,6 +4368,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     B_new[r][c] = soa.B[r][c][p_idx];
                     L_new[r][c] = 0.5f * (soa.B[r][c][p_idx] - soa.B[c][r][p_idx]);
                     L_work[r][c] = 0.0f;
+                    L_bard[r][c] = 0.0f;
                 }
             }
         } else {
@@ -3690,14 +4387,29 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     A_dv[r][c]  -= dv_g[r] * sum_wd[c];
                 }
             }
+            if (d_diag_energy_cum != nullptr) {
+                float vbp[3] = {v_bard_pic[0] * inv_w, v_bard_pic[1] * inv_w, v_bard_pic[2] * inv_w};
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 3; ++c) {
+                        L_bard[r][c] -= vbp[r] * lg[c];
+                        A_bard[r][c] -= vbp[r] * sum_wd[c];
+                    }
+                }
+            }
 
             // Detect boundary stencil truncation where centroid is offset from particle position,
-            // or GIMP transfer scheme where D is non-constant across cell.
-            // Note: Standard trilinear already evaluates exact B_new = L_new = sum v_i * dN_i on interior 2x2x2 stencils.
-            bool is_boundary_stencil = (weight_sum < 0.999f ||
-                                        fabsf(shift_x) > 1.0e-4f * dx ||
-                                        fabsf(shift_y) > 1.0e-4f * dy ||
-                                        fabsf(shift_z) > 1.0e-4f * dz);
+            // or GIMP transfer scheme where D is non-constant across cell (requiring D^{-1} for APIC B_new).
+            // Note: Interior GIMP and Standard stencils already evaluate exact work-conjugate L_new = sum v_i * dN_i.
+            const bool bdy_w_lt = (weight_sum < 0.999f);
+            const bool bdy_shift = (fabsf(shift_x) > 1.0e-4f * dx ||
+                                    fabsf(shift_y) > 1.0e-4f * dy ||
+                                    fabsf(shift_z) > 1.0e-4f * dz);
+            bool is_boundary_stencil = (bdy_w_lt || bdy_shift);
+            if (bdy_w_lt) diag_mask |= (1u << 6);
+            if (bdy_shift) diag_mask |= (1u << 7);
+            if (!is_boundary_stencil && weight_grad_sum < 0.999f * weight_sum) diag_mask |= (1u << 15);
+            if (diag_contact_any && weight_grad_sum < 0.999f * weight_sum) diag_mask |= (1u << 16);
+
             if (is_boundary_stencil || eff_transfer_scheme == 1) {
                 float D00 = sum_wxx - weight_sum * delta_x * delta_x;
                 float D01 = sum_wxy - weight_sum * delta_x * delta_y;
@@ -3719,6 +4431,10 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                                            (Dn_min_diag > 0.12f * Dn_max_diag);
 
                 if (is_well_conditioned) {
+                    if (is_boundary_stencil) {
+                        diag_mask |= (1u << 8);
+                        if (diag_contact_any) diag_mask |= (1u << 9);
+                    }
                     float inv_det = 1.0f / det_D;
                     float D_inv_mat[3][3];
                     D_inv_mat[0][0] =  (D11 * D22 - D12 * D12) * inv_det;
@@ -3734,18 +4450,36 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     for (int r = 0; r < 3; ++r) {
                         for (int c = 0; c < 3; ++c) {
                             float val = A_mat[r][0] * D_inv_mat[0][c] + A_mat[r][1] * D_inv_mat[1][c] + A_mat[r][2] * D_inv_mat[2][c];
-                            L_new[r][c] = val;
                             B_new[r][c] = val;
-                            L_dv[r][c] = A_dv[r][0] * D_inv_mat[0][c] + A_dv[r][1] * D_inv_mat[1][c] + A_dv[r][2] * D_inv_mat[2][c];
+                            if (is_boundary_stencil) {
+                                L_new[r][c] = val;
+                                L_dv[r][c] = A_dv[r][0] * D_inv_mat[0][c] + A_dv[r][1] * D_inv_mat[1][c] + A_dv[r][2] * D_inv_mat[2][c];
+                                if (d_diag_energy_cum != nullptr) {
+                                    L_bard[r][c] = A_bard[r][0] * D_inv_mat[0][c] + A_bard[r][1] * D_inv_mat[1][c] + A_bard[r][2] * D_inv_mat[2][c];
+                                }
+                            }
                         }
                     }
                 } else {
                     b_fit_valid = false;
-                    for (int r = 0; r < 3; ++r) {
-                        for (int c = 0; c < 3; ++c) {
-                            B_new[r][c] = soa.B[r][c][p_idx];
-                            L_new[r][c] = 0.5f * (soa.B[r][c][p_idx] - soa.B[c][r][p_idx]);
-                            L_dv[r][c] = 0.0f;
+                    if (is_boundary_stencil) {
+                        diag_mask |= (1u << 10);
+                        if (!diag_is_failed) diag_mask |= (1u << 11);
+                        if (diag_contact_any) diag_mask |= (1u << 12);
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 3; ++c) {
+                                B_new[r][c] = soa.B[r][c][p_idx];
+                                L_new[r][c] = 0.5f * (soa.B[r][c][p_idx] - soa.B[c][r][p_idx]);
+                                L_dv[r][c] = 0.0f;
+                                L_bard[r][c] = 0.0f;
+                            }
+                        }
+                    } else {
+                        diag_mask |= (1u << 13);
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 3; ++c) {
+                                B_new[r][c] = L_new[r][c];
+                            }
                         }
                     }
                 }
@@ -3785,6 +4519,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                 float Dn_min_diag = fminf(Dn00, fminf(Dn11, Dn22));
                 float Dn_max_diag = fmaxf(Dn00, fmaxf(Dn11, Dn22));
                 if (det_D > 1.0e-3f * det_ref_abs && Dn_min_diag > 0.05f * 0.25f && Dn_min_diag > 0.12f * Dn_max_diag) {
+                    diag_mask |= (1u << 14);
                     float inv_det = 1.0f / det_D;
                     float D_inv_mat[3][3];
                     D_inv_mat[0][0] =  (D11 * D22 - D12 * D12) * inv_det;
@@ -3916,6 +4651,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float L_eff[3][3];
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
+            if (fabsf(B_new[r][c]) > max_B || fabsf(L_new[r][c]) > max_B) diag_mask |= (1u << 17);
             float b_val = fminf(fmaxf(B_new[r][c], -max_B), max_B);
             soa.B[r][c][p_idx] = (velocity_scheme == 0) ? b_val : 0.0f;
             float l_val = fminf(fmaxf(L_new[r][c], -max_B), max_B);
@@ -3928,6 +4664,31 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
             }
         }
     }
+
+    if (d_diag_cum != nullptr || d_diag_step != nullptr) {
+        mpm_diag_record_g2p(d_diag_cum, d_diag_step, obj_id, diag_mask);
+    }
+
+    double ke_aff_g2p_diag = 0.0;
+    if (d_diag_energy_cum != nullptr && velocity_scheme == 0 && weight_sum > 1.0e-7f) {
+        double Dc00 = static_cast<double>(sum_wxx * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_x_diag);
+        double Dc01 = static_cast<double>(sum_wxy * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_y_diag);
+        double Dc02 = static_cast<double>(sum_wxz * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_z_diag);
+        double Dc11 = static_cast<double>(sum_wyy * inv_w_diag) - static_cast<double>(delta_y_diag) * static_cast<double>(delta_y_diag);
+        double Dc12 = static_cast<double>(sum_wyz * inv_w_diag) - static_cast<double>(delta_y_diag) * static_cast<double>(delta_z_diag);
+        double Dc22 = static_cast<double>(sum_wzz * inv_w_diag) - static_cast<double>(delta_z_diag) * static_cast<double>(delta_z_diag);
+        double tr_bdb = 0.0;
+        for (int r = 0; r < 3; ++r) {
+            double b0 = static_cast<double>(soa.B[r][0][p_idx]);
+            double b1 = static_cast<double>(soa.B[r][1][p_idx]);
+            double b2 = static_cast<double>(soa.B[r][2][p_idx]);
+            tr_bdb += b0 * (Dc00 * b0 + Dc01 * b1 + Dc02 * b2)
+                    + b1 * (Dc01 * b0 + Dc11 * b1 + Dc12 * b2)
+                    + b2 * (Dc02 * b0 + Dc12 * b1 + Dc22 * b2);
+        }
+        ke_aff_g2p_diag = 0.5 * static_cast<double>(m_p_diag) * tr_bdb;
+    }
+    const float pre_bc_vx = final_vx, pre_bc_vy = final_vy, pre_bc_vz = final_vz;
 
     integrate_particle_position_and_bc(p_idx, dt, final_vx, final_vy, final_vz,
                                        soa, nx, ny, nz, dx, dy, dz, xmin, ymin, zmin,
@@ -3958,8 +4719,38 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
         }
     }
 
+    double w_mid_diag = 0.0, w_old_diag = 0.0, w_vol_diag = 0.0, w_mid_bard_diag = 0.0;
     if constexpr (FUSE_STRESS) {
+        float V_prev_diag = 0.0f;
+        float sig_old_diag[3][3] = {{0,0,0},{0,0,0},{0,0,0}};
+        const bool alive_pre_stress = (d_diag_energy_cum != nullptr) && (!soa.state || soa.state[p_idx] != 2) && (soa.m[p_idx] > 0.0f);
+        if (alive_pre_stress) {
+            V_prev_diag = soa.V[p_idx];
+            load_particle_stress_matrix(soa, p_idx, sig_old_diag);
+        }
         update_particle_stress_constitutive(p_idx, dt, L_eff, soa, mat, ep_smoothed, enable_impact_welding, fminf(dx, fminf(dy, dz)), (eff_transfer_scheme == 1), L_work, ke_diss_total);
+        if (alive_pre_stress) {
+            float V_new_diag = soa.V[p_idx];
+            float sig_new_diag[3][3];
+            load_particle_stress_matrix(soa, p_idx, sig_new_diag);
+            double V_mid = 0.5 * (static_cast<double>(V_prev_diag) + static_cast<double>(V_new_diag));
+            double tr_deps_d = 0.0;
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    double de = 0.5 * (static_cast<double>(L_eff[r][c]) + static_cast<double>(L_eff[c][r])) * static_cast<double>(dt);
+                    double de_b = 0.5 * (static_cast<double>(L_bard[r][c]) + static_cast<double>(L_bard[c][r])) * static_cast<double>(dt);
+                    if (r == c) tr_deps_d += de;
+                    double so = static_cast<double>(sig_old_diag[r][c]);
+                    double sn = static_cast<double>(sig_new_diag[r][c]);
+                    w_old_diag += static_cast<double>(V_prev_diag) * so * de;
+                    w_mid_diag += V_mid * 0.5 * (so + sn) * de;
+                    w_mid_bard_diag += V_mid * 0.5 * (so + sn) * de_b;
+                }
+            }
+            double tr_sig_mid = 0.5 * (static_cast<double>(sig_old_diag[0][0] + sig_old_diag[1][1] + sig_old_diag[2][2]) +
+                                       static_cast<double>(sig_new_diag[0][0] + sig_new_diag[1][1] + sig_new_diag[2][2]));
+            w_vol_diag = V_mid * (tr_sig_mid / 3.0) * tr_deps_d;
+        }
     } else if (is_energetic_p && soa.e_int && ke_diss_total > 0.0f) {
         soa.e_int[p_idx] = fmaxf(0.0f, soa.e_int[p_idx] + ke_diss_total);
     }
@@ -3991,6 +4782,52 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     d_boundary_flags[1] = 1;
                 }
             }
+        }
+    }
+
+    if (d_diag_energy_cum != nullptr) {
+        const double m_d = static_cast<double>(m_p_diag);
+        const double v_pre_sq = static_cast<double>(pre_bc_vx) * pre_bc_vx +
+                                static_cast<double>(pre_bc_vy) * pre_bc_vy +
+                                static_cast<double>(pre_bc_vz) * pre_bc_vz;
+        double de_regdv = 0.0, de_proj = 0.0, dp_regdv = 0.0;
+        if (weight_sum > 1.0e-7f) {
+            de_regdv = 0.5 * m_d * (static_cast<double>(sum_w_v2_raw) - static_cast<double>(sum_w_v2)) * static_cast<double>(inv_w_diag);
+            de_proj = 0.5 * m_d * static_cast<double>(sum_w_v2) * static_cast<double>(inv_w_diag) - (0.5 * m_d * v_pre_sq + ke_aff_g2p_diag);
+            dp_regdv = m_d * static_cast<double>(v_pic_eff_x_diag - v_pic_raw_x);
+        }
+        const bool exited_now = ((soa.state && soa.state[p_idx] == 2) || soa.m[p_idx] <= 0.0f);
+        double de_pbc = 0.0, dp_pbc = 0.0, m_exit = 0.0, px_exit = 0.0, e_exit = 0.0;
+        if (exited_now) {
+            m_exit = m_d;
+            px_exit = m_d * static_cast<double>(pre_bc_vx);
+            double ie_exit = soa.e_int ? (m_d * static_cast<double>(soa.e_int[p_idx])) : 0.0;
+            e_exit = 0.5 * m_d * v_pre_sq + ke_aff_g2p_diag + ie_exit;
+        } else {
+            double vx_post = static_cast<double>(soa.v[0][p_idx]);
+            double vy_post = static_cast<double>(soa.v[1][p_idx]);
+            double vz_post = static_cast<double>(soa.v[2][p_idx]);
+            de_pbc = 0.5 * m_d * (v_pre_sq - (vx_post * vx_post + vy_post * vy_post + vz_post * vz_post));
+            dp_pbc = m_d * (vx_post - static_cast<double>(pre_bc_vx));
+        }
+        mpm_diag_warp_add_double(d_diag_energy_cum, 8, de_regdv);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 9, de_proj);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 10, w_mid_diag);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 11, w_old_diag);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 12, w_vol_diag);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 13, de_pbc);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 19, dp_regdv);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 20, dp_pbc);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 21, m_exit);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 22, px_exit);
+        mpm_diag_warp_add_double(d_diag_energy_cum, 23, e_exit);
+        mpm_diag_warp_add_double(d_diag_energy_cum, MPM_DIAG_WBARD_BASE, w_mid_bard_diag);
+        const int oid_d = (obj_id >= 0 && obj_id < MPM_DIAG_MAX_OBJS) ? obj_id : 0;
+        mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid_d, 7, dp_regdv);
+        mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid_d, 8, w_mid_diag);
+        mpm_diag_warp_add_double_obj(d_diag_energy_cum, oid_d, 9, de_proj);
+        if (w_mid_bard_diag != 0.0) {
+            atomicAdd(&d_diag_energy_cum[MPM_DIAG_WBARD_BASE + 1 + oid_d], w_mid_bard_diag);
         }
     }
 }
@@ -4048,13 +4885,17 @@ __global__ void kernel_g2p_stress_update_3d(MPMParticle3DSoA soa, int num_partic
                                             bool enable_impact_welding = false,
                                             MPMGridView3D gv = {},
                                             size_t num_pool_nodes = 0,
-                                            bool defer_fv_erosion_to_coupler = false) {
+                                            bool defer_fv_erosion_to_coupler = false,
+                                            unsigned long long* d_diag_cum = nullptr,
+                                            unsigned long long* d_diag_step = nullptr,
+                                            double* d_diag_energy_cum = nullptr,
+                                            const float* d_mat_grid_p = nullptr) {
     g2p_device_impl<true>(soa, num_particles, grid, nx, ny, nz, dx, dy, dz, dt, transfer_scheme,
                           velocity_scheme, flip_blend, xmin, ymin, zmin,
                           bc_x_min, bc_x_max, bc_y_min, bc_y_max, bc_z_min, bc_z_max, d_mat_tables,
                           d_mat_grid_m, d_mat_grid_v, d_mat_grid_dv, num_materials, zonal_params, d_boundary_flags, d_mat_tag,
                           enable_frictional_heating, enable_thermal_conduction, enable_impact_welding,
-                          gv, num_pool_nodes, defer_fv_erosion_to_coupler);
+                          gv, num_pool_nodes, defer_fv_erosion_to_coupler, d_diag_cum, d_diag_step, d_diag_energy_cum, d_mat_grid_p);
 }
 
 // 4. Stress Update Constitutive Routine (Shared by Fused G2P-Stress and Standalone Stress Update)
@@ -4088,20 +4929,23 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
         soa.V[p_idx] = V_p;
     }
 
-    if (is_gimp && fabsf(tr_deps) > 1.0e-12f) {
-        if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_prev_step > 1.0e-30f) {
-            float lp_scale = cbrtf(V_p / V_prev_step);
+    bool has_failed_p = (soa.has_failed[p_idx] != 0);
+    const bool cap_failed_lp_prev = has_failed_p && is_solid_mat && !isConcreteModel(mat.material_model);
+    const float V_lp_prev = cap_failed_lp_prev ? fminf(V_prev_step, V0_p) : V_prev_step;
+    const float V_lp_cur_pre = cap_failed_lp_prev ? fminf(V_p, V0_p) : V_p;
+
+    if (is_gimp && fabsf(tr_deps) > 1.0e-12f && V_lp_cur_pre != V_lp_prev) {
+        if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_prev > 1.0e-30f) {
+            float lp_scale = cbrtf(V_lp_cur_pre / V_lp_prev);
             soa.lp[0][p_idx] *= lp_scale; soa.lp[1][p_idx] *= lp_scale; soa.lp[2][p_idx] *= lp_scale;
         } else {
-            float lp_val = 0.5f * cbrtf(V_p);
+            float lp_val = 0.5f * cbrtf(V_lp_cur_pre);
             soa.lp[0][p_idx] = lp_val; soa.lp[1][p_idx] = lp_val; soa.lp[2][p_idx] = lp_val;
         }
     }
 
     float sigma_p[3][3];
     load_particle_stress_matrix(soa, p_idx, sigma_p);
-
-    bool has_failed_p = (soa.has_failed[p_idx] != 0);
     float damage_p = soa.damage[p_idx];
     float ep_bar_p = soa.ep_bar[p_idx];
     float temperature_p = soa.temperature[p_idx];
@@ -4201,26 +5045,28 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
         soa.temperature[p_idx] = st.temperature;
         soa.has_failed[p_idx] = st.has_failed ? 1 : 0;
 
+        const bool cap_failed_lp_now = st.has_failed && is_solid_mat && !isConcreteModel(mat.material_model);
         if (isHyperelasticModel(mat.material_model)) {
-            float V_before_hyper = V_p;
             float V_hyper = fminf(fmaxf(st.J * V0_p, V_min_limit), V_max_limit);
             soa.V[p_idx] = V_hyper;
-            if (is_gimp) {
-                if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_before_hyper > 1.0e-30f) {
-                    float lp_scale = cbrtf(V_hyper / V_before_hyper);
+            float V_lp_hyper = cap_failed_lp_now ? fminf(V_hyper, V0_p) : V_hyper;
+            if (is_gimp && V_lp_hyper != V_lp_cur_pre) {
+                if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
+                    float lp_scale = cbrtf(V_lp_hyper / V_lp_cur_pre);
                     soa.lp[0][p_idx] *= lp_scale; soa.lp[1][p_idx] *= lp_scale; soa.lp[2][p_idx] *= lp_scale;
                 } else {
-                    float lp_h = 0.5f * cbrtf(V_hyper);
+                    float lp_h = 0.5f * cbrtf(V_lp_hyper);
                     soa.lp[0][p_idx] = lp_h; soa.lp[1][p_idx] = lp_h; soa.lp[2][p_idx] = lp_h;
                 }
             }
-        } else if (st.has_failed && is_solid_mat && !isConcreteModel(mat.material_model) && V_p > V0_p) {
-            if (is_gimp) {
-                if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_p > 1.0e-30f) {
-                    float lp_scale = cbrtf(V0_p / V_p);
+        } else if (is_gimp) {
+            const float V_lp_final = cap_failed_lp_now ? fminf(V_p, V0_p) : V_p;
+            if (V_lp_final != V_lp_cur_pre) {
+                if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
+                    float lp_scale = cbrtf(V_lp_final / V_lp_cur_pre);
                     soa.lp[0][p_idx] *= lp_scale; soa.lp[1][p_idx] *= lp_scale; soa.lp[2][p_idx] *= lp_scale;
                 } else {
-                    float lp_f = 0.5f * cbrtf(V0_p);
+                    float lp_f = 0.5f * cbrtf(V_lp_final);
                     soa.lp[0][p_idx] = lp_f; soa.lp[1][p_idx] = lp_f; soa.lp[2][p_idx] = lp_f;
                 }
             }
@@ -5622,6 +6468,7 @@ void MPMSolver3DCUDA::freeDeviceMemory() {
     freeMatGridBuffers();
     if (d_mat_to_obj) { cudaFree(d_mat_to_obj); d_mat_to_obj = nullptr; }
     if (d_tie_mask) { cudaFree(d_tie_mask); d_tie_mask = nullptr; }
+    g_mpm_diag_buffers.releaseIfOwner(this);
     m_allocated_grid_nodes = 0;
     m_allocated_particles = 0;
     m_allocated_material_tables = 0;
@@ -7143,6 +7990,18 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                       : blocks_nodes;
     };
 
+    const bool diag_active = g_mpm_diag_buffers.ensureAllocated(this);
+    auto matDiagP = [&]() -> const float* { return (diag_active && use_bardenhagen) ? d_mat_grid_p : nullptr; };
+    const bool diag_sample = diag_active && (m_step_count == 1 || (m_step_count % 50 == 0));
+    if (diag_sample) {
+        cudaMemsetAsync(g_mpm_diag_buffers.d_step, 0, MPM_DIAG_STEP_TOTAL * sizeof(unsigned long long));
+        cudaMemsetAsync(g_mpm_diag_buffers.d_kin, 0, MPM_DIAG_KIN_TOTAL * sizeof(double));
+    }
+    double* d_ecum_ptr = diag_active ? g_mpm_diag_buffers.d_energy_cum : nullptr;
+    unsigned long long* d_cstep_ptr = diag_sample ? (g_mpm_diag_buffers.d_step + MPM_DIAG_CONTACT_OFFSET) : nullptr;
+    unsigned long long* d_gcum_ptr = diag_active ? g_mpm_diag_buffers.d_cum : nullptr;
+    unsigned long long* d_gstep_ptr = diag_sample ? g_mpm_diag_buffers.d_step : nullptr;
+
     if (m_time_scheme == MPMTimeIntegrationScheme::RK2) {
         // --- 2nd-Order Midpoint RK2 ---
         // 1. Predictor Stage (Half-step dt/2)
@@ -7251,7 +8110,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                 m_lysmer_params.normal_relaxation, m_lysmer_params.shear_relaxation,
                 matTag(),
                 m_enable_impact_welding, m_enable_frictional_heating,
-                d_tie_mask, getDeviceGridView(), static_cast<int>(m_transfer_scheme));
+                d_tie_mask, getDeviceGridView(), static_cast<int>(m_transfer_scheme),
+                d_ecum_ptr, d_cstep_ptr);
         } else {
             kernel_grid_update_3d<<<blocks_active, threads_per_block>>>(d_grid, static_cast<int>(num_nodes), m_nx, m_ny, m_nz,
                                                                        dt, avg_p_mass,
@@ -7283,7 +8143,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                                                                              matM(), matV(), matDV(), m_num_materials,
                                                                              m_zonal_params, d_boundary_flags, matTag(),
                                                                              m_enable_frictional_heating, m_enable_thermal_conduction, m_enable_impact_welding,
-                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler);
+                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler,
+                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP());
     } else {
         // --- 1st-Order USL / USF ---
         if (run_p2g) {
@@ -7322,7 +8183,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                 m_lysmer_params.normal_relaxation, m_lysmer_params.shear_relaxation,
                 matTag(),
                 m_enable_impact_welding, m_enable_frictional_heating,
-                d_tie_mask, getDeviceGridView(), static_cast<int>(m_transfer_scheme));
+                d_tie_mask, getDeviceGridView(), static_cast<int>(m_transfer_scheme),
+                d_ecum_ptr, d_cstep_ptr);
         } else {
             kernel_grid_update_3d<<<blocks_active, threads_per_block>>>(d_grid, static_cast<int>(num_nodes), m_nx, m_ny, m_nz,
                                                                        dt, avg_p_mass,
@@ -7354,7 +8216,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                                                                              matM(), matV(), matDV(), m_num_materials,
                                                                              m_zonal_params, d_boundary_flags, matTag(),
                                                                              m_enable_frictional_heating, m_enable_thermal_conduction, m_enable_impact_welding,
-                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler);
+                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler,
+                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP());
     }
 
     // Resolve Discrete Element (DEM) Contact & Collisions on GPU
@@ -7376,6 +8239,77 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
         }
     } else if (m_step_count % 50 == 0) {
         compactTerminatedParticlesDevice();
+    }
+
+    if (diag_sample) {
+        size_t p_now = (m_num_active_particles > 0) ? m_num_active_particles : m_host_particles.size();
+        int b_p_now = (static_cast<int>(p_now) + threads_per_block - 1) / threads_per_block;
+        if (b_p_now > 0) {
+            kernel_mpm_diag_kinematics_3d<<<b_p_now, threads_per_block>>>(
+                d_soa, static_cast<int>(p_now), g_mpm_diag_buffers.d_kin,
+                m_xmin, m_ymin, m_zmin, m_dx, m_dy, (m_dz > 0.0f ? m_dz : m_dx),
+                static_cast<int>(m_transfer_scheme), static_cast<int>(m_velocity_scheme), d_material_tables);
+        }
+        unsigned long long h_cum[MPM_DIAG_CUM_TOTAL]{};
+        unsigned long long h_step[MPM_DIAG_STEP_TOTAL]{};
+        double h_ecum[MPM_DIAG_ENERGY_CUM_TOTAL]{};
+        double h_kin[MPM_DIAG_KIN_TOTAL]{};
+        cudaMemcpy(h_cum, g_mpm_diag_buffers.d_cum, sizeof(h_cum), cudaMemcpyDeviceToHost);
+        cudaMemcpy(h_step, g_mpm_diag_buffers.d_step, sizeof(h_step), cudaMemcpyDeviceToHost);
+        cudaMemcpy(h_ecum, g_mpm_diag_buffers.d_energy_cum, sizeof(h_ecum), cudaMemcpyDeviceToHost);
+        cudaMemcpy(h_kin, g_mpm_diag_buffers.d_kin, sizeof(h_kin), cudaMemcpyDeviceToHost);
+
+        const auto prev_prec = std::cerr.precision(10);
+        std::cerr << "[MPM_DIAG] {\"step\":" << m_step_count
+                  << ",\"t\":" << m_sim_time
+                  << ",\"dt\":" << dt
+                  << ",\"scheme\":" << static_cast<int>(m_transfer_scheme)
+                  << ",\"ecum\":[";
+        for (int e = 0; e < MPM_DIAG_ENERGY_CUM_TOTAL; ++e) {
+            if (e > 0) std::cerr << ",";
+            std::cerr << h_ecum[e];
+        }
+        std::cerr << "],\"cnode\":[";
+        for (int c = 0; c <= 12; ++c) {
+            if (c > 0) std::cerr << ",";
+            std::cerr << h_step[MPM_DIAG_CONTACT_OFFSET + c];
+        }
+        std::cerr << "],\"objs\":{";
+        bool first_obj = true;
+        for (int oid = 0; oid < MPM_DIAG_MAX_OBJS; ++oid) {
+            unsigned long long act = h_step[oid * MPM_DIAG_STEP_STRIDE + 0];
+            double mass = h_kin[oid * MPM_DIAG_KIN_STRIDE + 0];
+            if (act == 0 && mass <= 0.0) continue;
+            if (!first_obj) std::cerr << ",";
+            first_obj = false;
+            const double px_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 1];
+            const double ke_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 2];
+            const double ie_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 3];
+            const double ep_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 4];
+            const double kex_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 5];
+            const double fm_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 6];
+            const double fpx_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 7];
+            const double kea_s = h_kin[oid * MPM_DIAG_KIN_STRIDE + 8];
+            const double vx_mean = (mass > 0.0) ? (px_s / mass) : 0.0;
+            std::cerr << "\"" << oid << "\":{\"vx\":" << vx_mean
+                      << ",\"m\":" << mass << ",\"px\":" << px_s
+                      << ",\"ke\":" << ke_s << ",\"kea\":" << kea_s << ",\"kex\":" << kex_s
+                      << ",\"ie\":" << ie_s << ",\"ep\":" << ep_s
+                      << ",\"fm\":" << fm_s << ",\"fpx\":" << fpx_s
+                      << ",\"s\":[";
+            for (int s = 0; s < MPM_DIAG_STEP_STRIDE; ++s) {
+                if (s > 0) std::cerr << ",";
+                std::cerr << h_step[oid * MPM_DIAG_STEP_STRIDE + s];
+            }
+            std::cerr << "],\"c\":[";
+            for (int c = 0; c < MPM_DIAG_CUM_STRIDE; ++c) {
+                if (c > 0) std::cerr << ",";
+                std::cerr << h_cum[oid * MPM_DIAG_CUM_STRIDE + c];
+            }
+            std::cerr << "]}";
+        }
+        std::cerr << "}}" << std::endl;
+        std::cerr.precision(prev_prec);
     }
 }
 

@@ -9,6 +9,7 @@ import { FEMSetupModal } from './fem-setup-modal.js';
 import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, MPM_MATERIAL_CATEGORIES, MPM_MATERIAL_PARAM_INFO, getConstitutiveModels, getPresetsForConstitutiveModel, getCategorizedPresetsForModel, getDefaultPresetForModel, isIdealGasAirMaterial, isWaterMaterialModel, isGeomaterialModel } from './mpm-presets.js';
 import { EXPLOSIVE_PRESETS } from './property-grid.js';
 import { PARAMETER_DEFINITIONS, getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, showNodeDetailsModal, getSolverScope, getSolverBadgeHTML, getParamKeysForNode, shouldSkipNodeParameter, getNodeSectionInfo, resolveModelContext } from './parameter-definitions.js';
+import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
 
 export class PropertyEditor {
     public container: HTMLElement;
@@ -1109,9 +1110,9 @@ export class PropertyEditor {
         form.onsubmit = (e) => e.preventDefault();
 
         const tabs = node.type === 'Telemetry3DViewport' 
-            ? ['VIEWPORT', 'SLICES', 'EXPORTS', 'QUANTITIES'] 
+            ? ['VIEWPORT', 'SLICES', 'QUANTITIES'] 
             : (node.type === 'VTKOutput' ? ['FORMATS & FILES', 'DOMAINS & STRIDES', 'PHYSICS FIELDS'] : ['FORMATS', 'CONFIG', 'QUANTITIES']);
-        const activeTabIdx = this.activeTabIdx;
+        const activeTabIdx = Math.min(this.activeTabIdx, tabs.length - 1);
 
         // Create Tab Bar
         const tabBar = document.createElement('div');
@@ -2193,31 +2194,6 @@ export class PropertyEditor {
             // SLICES Tab
             this.renderTelemetry3DViewportSlices(node, panels[1]);
 
-            // EXPORTS Tab
-            const formatEl = this.createInputElement(node, 'vtk_format', node.parameters['vtk_format'] ?? 'Binary');
-            addRowToPanel('vtk_format', 'VTK FORMAT', formatEl, 2);
-
-            const stepEl = this.createInputElement(node, 'step_interval', node.parameters['step_interval'] ?? 10);
-            addRowToPanel('step_interval', 'STEP INTERVAL', stepEl, 2);
-
-            const timeEl = this.createInputElement(node, 'time_interval', node.parameters['time_interval'] ?? 0.0);
-            addRowToPanel('time_interval', 'TIME INTERVAL', timeEl, 2);
-
-            const fileEl = this.createInputElement(node, 'custom_filename', node.parameters['custom_filename'] ?? 'vtk_output');
-            addRowToPanel('custom_filename', 'CUSTOM FILENAME', fileEl, 2);
-
-            const dirEl = this.createInputElement(node, 'vtk_dir', node.parameters['vtk_dir'] ?? '');
-            addRowToPanel('vtk_dir', 'VTK DIR', dirEl, 2);
-
-            const exportGrid = document.createElement('div');
-            exportGrid.style.display = 'grid';
-            exportGrid.style.gridTemplateColumns = 'repeat(2, 1fr)';
-            exportGrid.style.gap = '8px';
-            exportGrid.style.marginTop = '8px';
-            exportGrid.appendChild(createCheckboxField('export_slices', !!node.parameters['export_slices'], 'Export Slices'));
-            exportGrid.appendChild(createCheckboxField('export_volumes', !!node.parameters['export_volumes'], 'Export Volumes'));
-            panels[2].appendChild(exportGrid);
-
             // QUANTITIES Tab
             const qtyGrid = document.createElement('div');
             qtyGrid.style.display = 'grid';
@@ -2233,7 +2209,7 @@ export class PropertyEditor {
             qtyGrid.appendChild(createCheckboxField('qty_air', node.parameters['qty_air'] !== false, 'Air'));
             qtyGrid.appendChild(createCheckboxField('qty_overpressure', node.parameters['qty_overpressure'] !== false, 'Overpressure'));
             qtyGrid.appendChild(createCheckboxField('qty_impulse', node.parameters['qty_impulse'] !== false, 'Impulse'));
-            panels[3].appendChild(qtyGrid);
+            panels[2].appendChild(qtyGrid);
         }
 
         if (node.type !== 'Telemetry3DViewport') {
@@ -2522,9 +2498,7 @@ export class PropertyEditor {
             'mpm_topology': ['Individual Vertices', 'Single PolyVertex', 'Zero-Cell Point Cloud'],
             'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
-            'transfer_scheme': (node.type === 'Material') ? 
-                ['Default', 'BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'] : 
-                ['BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'],
+            'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
             'particle_distribution': ['Cartesian', 'Hexagonal'],
             'boundary_filling': ['Stairstepped', 'Partial'],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],

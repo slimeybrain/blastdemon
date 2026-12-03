@@ -1,0 +1,187 @@
+// Regression suite: material preset application + transfer scheme resolution.
+// Run with `npm test` (compiles to .test-build via tsc, then runs this with plain node).
+import { pathToFileURL } from 'node:url';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const build = join(here, '..', '.test-build');
+const imp = (f) => import(pathToFileURL(join(build, f)).href);
+const P = await imp('mpm-presets.js');
+const S = await imp('state-manager.js');
+const T = await imp('transfer-scheme.js');
+const A = await imp('material-preset-apply.js');
+
+let pass = 0, fail = 0;
+function check(name, cond, detail = '') {
+    if (cond) pass++; else { fail++; console.error(`FAIL: ${name} ${detail}`); }
+}
+function throws(fn) { try { fn(); return false; } catch { return true; } }
+
+const D = S.NODE_DEFAULT_PARAMETERS.Material;
+const names = Object.keys(P.MPM_MATERIAL_PRESETS);
+const fresh = () => ({ id: 'm', type: 'Material', inputs: [], outputs: [], parameters: structuredClone(D) });
+function apply(node, name) {
+    const p = { ...node.parameters, preset: name };
+    S.syncMPMMaterialParameters(node, p, 'preset');
+    node.parameters = p;
+    return node;
+}
+function edit(node, key, value) {
+    const p = { ...node.parameters, [key]: value };
+    S.syncMPMMaterialParameters(node, p, key);
+    node.parameters = p;
+    return node;
+}
+const physics = (n) => {
+    const o = {};
+    for (const k of Object.keys(n.parameters)) if (!A.PRESET_NON_PHYSICS_KEYS.has(k)) o[k] = n.parameters[k];
+    return JSON.stringify(Object.entries(o).sort());
+};
+
+// 1. Preset hygiene
+for (const n of names) {
+    check(`preset '${n}' has no transfer_scheme`, !('transfer_scheme' in P.MPM_MATERIAL_PRESETS[n]));
+}
+
+// 2. History independence (poison with several different presets) + idempotence
+const poisons = ['Weldox 700E', 'Lead (Chemical Pure)', 'Structural Steel (A36)', names[names.length - 1], names[Math.floor(names.length / 2)]]
+    .filter((n) => P.MPM_MATERIAL_PRESETS[n]);
+let checked = 0;
+for (const n of names) {
+    const a = apply(fresh(), n);
+    const ref = physics(a);
+    for (const poison of poisons) {
+        const b = apply(apply(fresh(), poison), n);
+        check(`history-independence '${n}' after '${poison}'`, physics(b) === ref);
+    }
+    check(`idempotence '${n}'`, physics(apply(a, n)) === ref);
+    checked++;
+    if (P.MPM_MATERIAL_PRESETS[n].material_model === 'Johnson-Cook') {
+        const p = a.parameters;
+        check(`JC '${n}' has explicit jc_d1..d5`, ['jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5'].every((k) => typeof p[k] === 'number'));
+    }
+}
+check('checked every preset', checked === names.length && names.length > 100);
+
+// 3. Transfer-scheme resolution table
+const R = T.resolveTransferScheme;
+const eq = (r, scheme, source) => r.scheme === scheme && r.source === source;
+check('object wins', eq(R('GIMP', 'Radial MLS', 'Standard'), 'GIMP', 'object'));
+check('material beats domain', eq(R('Default', 'Radial MLS', 'Standard'), 'Radial MLS', 'material'));
+check('domain when inherit', eq(R('Default', 'Default', 'GIMP'), 'GIMP', 'domain'));
+check('undefined inherits', eq(R(undefined, undefined, 'GIMP'), 'GIMP', 'domain'));
+check('solver default', eq(R('Default', 'Default', 'Default'), 'BSpline', 'solver-default'));
+check('unknown throws (object)', throws(() => R('Bogus', 'Default', 'Default')));
+check('unknown throws (domain)', throws(() => R('Default', 'Default', 'Bogus')));
+check('describe mentions source', T.describeResolvedTransferScheme(R('Default', 'Default', 'GIMP')).includes('domain'));
+
+// 4. Migration
+{
+    const m = { transfer_scheme: 'BSpline' };
+    check('migration BSpline->Default', T.migrateLegacyMaterialTransferScheme(m) && m.transfer_scheme === 'Default');
+    const g = { transfer_scheme: 'GIMP' };
+    check('migration leaves GIMP', !T.migrateLegacyMaterialTransferScheme(g) && g.transfer_scheme === 'GIMP');
+    check('schema version >= 2', T.MODEL_SCHEMA_VERSION >= 2);
+}
+
+// 5. base_preset / modified behaviour
+{
+    const n = apply(fresh(), 'Weldox 700E');
+    check('base_preset set', n.parameters.base_preset === 'Weldox 700E' && n.parameters.preset === 'Weldox 700E');
+    const orig = n.parameters.yield_stress;
+    edit(n, 'yield_stress', orig * 1.1);
+    check('edit -> Custom', n.parameters.preset === 'Custom');
+    check('edit keeps base_preset', n.parameters.base_preset === 'Weldox 700E');
+    const diff = S.getMaterialPresetDiff(n.parameters);
+    check('diff lists changed key', diff.modifiedParams.some((m) => (m.key ?? m) === 'yield_stress' || String(JSON.stringify(m)).includes('yield_stress')));
+    edit(n, 'yield_stress', orig);
+    check('revert restores preset', n.parameters.preset === 'Weldox 700E');
+    edit(n, 'yield_stress', orig * 2);
+    const p = { ...n.parameters, preset: 'Custom' };
+    S.syncMPMMaterialParameters(n, p, 'preset');
+    check('select Custom detaches', p.base_preset === undefined);
+
+    // Editing a neutral JC damage key on a preset without D-values must flag Modified & keep base_preset
+    const lead = fresh();
+    lead.parameters.material_model = 'Johnson-Cook + Mie-Grüneisen';
+    apply(lead, 'Lead (Chemical Pure)');
+    check('Lead unmodified initially', !S.getMaterialPresetDiff(lead.parameters).isModified);
+    edit(lead, 'jc_d1', 0.42);
+    const leadDiff = S.getMaterialPresetDiff(lead.parameters);
+    check('Lead jc_d1 edit -> Custom', lead.parameters.preset === 'Custom');
+    check('Lead jc_d1 edit keeps base_preset', lead.parameters.base_preset === 'Lead (Chemical Pure)');
+    check('Lead jc_d1 edit appears in diff', leadDiff.modifiedParams.some((m) => m.key === 'jc_d1'));
+
+    // Changing transfer_scheme must NOT dirty the material preset
+    const steel = apply(fresh(), 'Weldox 700E');
+    edit(steel, 'transfer_scheme', 'GIMP');
+    check('changing transfer_scheme keeps preset intact', steel.parameters.preset === 'Weldox 700E' && !S.getMaterialPresetDiff(steel.parameters).isModified);
+}
+
+// 5b. Unmodified preset diff check across EVERY preset + cross-model switching (Solid -> Air / JWL / Ideal Gas Charge)
+for (const n of names) {
+    const m = P.MPM_MATERIAL_PRESETS[n];
+    const node = fresh();
+    node.parameters.material_model = m.material_model;
+    apply(node, n);
+    const d = S.getMaterialPresetDiff(node.parameters);
+    check(`unmodified preset '${n}' has empty diff`, !d.isModified && d.modifiedParams.length === 0,
+        d.modifiedParams.length ? JSON.stringify(d.modifiedParams.map(x => `${x.key}:${x.currentVal}!=${x.standardVal}`)) : '');
+}
+{
+    // Solid (Steel density 7850) -> Ideal Gas (Air) must compute air density ~1.225, NOT keep 7850
+    const airFromFresh = fresh();
+    airFromFresh.parameters.material_model = 'Ideal Gas';
+    S.syncMPMMaterialParameters(airFromFresh, airFromFresh.parameters, 'material_model');
+    const airFromSteel = apply(fresh(), 'Weldox 700E');
+    airFromSteel.parameters.material_model = 'Ideal Gas';
+    S.syncMPMMaterialParameters(airFromSteel, airFromSteel.parameters, 'material_model');
+    check('Air after Steel has air density (<2 kg/m^3)', airFromSteel.parameters.density < 2.0, `got ${airFromSteel.parameters.density}`);
+    check('Air after Steel matches fresh Air', physics(airFromSteel) === physics(airFromFresh));
+
+    // Solid -> JWL Detonation Gas: history-independent across JWL presets
+    const jwlNames = names.filter((k) => P.MPM_MATERIAL_PRESETS[k].material_model === 'JWL Detonation Gas');
+    for (const jn of jwlNames) {
+        const a = fresh(); a.parameters.material_model = 'JWL Detonation Gas'; apply(a, jn);
+        const b = apply(fresh(), 'Weldox 700E'); b.parameters.material_model = 'JWL Detonation Gas'; apply(b, jn);
+        check(`JWL '${jn}' after Solid matches fresh`, physics(a) === physics(b));
+    }
+}
+
+// 5c. UI effective transfer-scheme display (Material, MPMObject, MPMDomain)
+{
+    const dom = { id: 'dom1', type: 'MPMDomain3D', inputs: [], outputs: [], parameters: { name: 'Domain', transfer_scheme: 'GIMP' } };
+    const matDef = { id: 'mat1', type: 'Material', inputs: [], outputs: [], parameters: { ...structuredClone(D), name: 'CoreMat', transfer_scheme: 'Default' } };
+    const matOvr = { id: 'mat2', type: 'Material', inputs: [], outputs: [], parameters: { ...structuredClone(D), name: 'TipMat', transfer_scheme: 'Radial MLS' } };
+    const obj1 = { id: 'obj1', type: 'MPMObject3D', inputs: [], outputs: [], parameters: { name: 'Core' } };
+    const obj2 = { id: 'obj2', type: 'MPMObject3D', inputs: [], outputs: [], parameters: { name: 'Tip' } };
+    const state = { nodes: [dom, matDef, matOvr, obj1, obj2], connections: [{ id: 'c1', fromNode: 'mat1', fromPort: 'material', toNode: 'obj1', toPort: 'material' }, { id: 'c2', fromNode: 'mat2', fromPort: 'material', toNode: 'obj2', toPort: 'material' }] };
+    const matHtml = S.getMaterialDisplayHTML(matDef, state);
+    const matOvrHtml = S.getMaterialDisplayHTML(matOvr, state);
+    const obj1Html = S.getMPMDisplayHTML(obj1, state);
+    const obj2Html = S.getMPMDisplayHTML(obj2, state);
+    const domHtml = S.getMPMDisplayHTML(dom, state);
+    check('Material UI shows Default -> GIMP (inherited from domain)', matHtml.includes('Default → GIMP (inherited from domain)'));
+    check('Material UI shows Radial MLS (set on material)', matOvrHtml.includes('Radial MLS (set on material)'));
+    check('MPMObject UI shows GIMP (inherited from domain)', obj1Html.includes('GIMP (inherited from domain)'));
+    check('MPMObject UI shows Radial MLS (set on material)', obj2Html.includes('Radial MLS (set on material)'));
+    check('MPMDomain UI shows GIMP and 1 override', domHtml.includes('GIMP') && domHtml.includes('1 override'));
+}
+
+// 6. Static guard: no new ad-hoc preset merges in UI files (legacy sites allowlisted by count).
+const LEGACY_MAX = { 'property-editor.ts': 7, 'property-grid.ts': 10, 'node-viewer.ts': 7, 'graph-renderer.ts': 7 };
+for (const [file, max] of Object.entries(LEGACY_MAX)) {
+    const src = readFileSync(join(here, '..', 'src', file), 'utf8');
+    const count = (src.match(/Object\.assign\(\s*\w+\s*,\s*presetData\s*\)/g) || []).length;
+    check(`${file}: preset merge sites (${count}) <= ${max}`, count <= max);
+    check(`${file}: no hard-coded transfer_scheme option list`, !/\[\s*'Default'\s*,\s*'BSpline'/.test(src));
+}
+{
+    const src = readFileSync(join(here, '..', 'src', 'mpm-presets.ts'), 'utf8');
+    check('mpm-presets.ts has no transfer_scheme values', !/transfer_scheme\s*:\s*'/.test(src));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

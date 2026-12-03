@@ -1,4 +1,6 @@
 #include "system_memory_guard.hpp"
+#include "nested_submesh_types.hpp"
+#include "cfd_tile.hpp"
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -262,6 +264,89 @@ void validateMemoryBudget(size_t required_ram_bytes, size_t required_vram_bytes,
             throw std::runtime_error(err_msg);
         }
 #endif
+    }
+}
+
+MemoryEstimate estimateNestedCFD3DMemory(const NestedHierarchyPlan3D& plan, bool is_cuda, bool is_double, bool is_multimat) {
+    MemoryEstimate total{0, 0};
+    const size_t num_comp = is_multimat ? 10ULL : 5ULL;
+
+    for (size_t idx = 0; idx < plan.patches.size(); ++idx) {
+        const auto& p = plan.patches[idx];
+        int ntx = (p.nx_tot + 7) / 8;
+        int nty = (p.ny_tot + 7) / 8;
+        int ntz = (p.nz_tot + 7) / 8;
+        size_t tiles = static_cast<size_t>(ntx) * static_cast<size_t>(nty) * static_cast<size_t>(ntz);
+
+        size_t real_size = is_double ? sizeof(double) : sizeof(float);
+        size_t prim_vars = is_multimat ? 12ULL : 8ULL;
+        size_t cons_vars = is_multimat ? 9ULL : 5ULL;
+
+        size_t gpu_tile_bytes = 512ULL * real_size * (prim_vars + cons_vars * 2ULL) + (512ULL * sizeof(GeometryPayload)) + 64ULL;
+        // CPU CFDSolver3DImpl allocates states_pool + states_pred (2 * prim_vars) + U_pool + states_int + dW_dt_pool (3 * cons_vars)
+        // plus NestedCFDSolver3D flat_to_slot (4 B/cell) and covered_cells_mask (2 B/cell)
+        size_t cpu_cell_vol = static_cast<size_t>(p.nx_tot) * static_cast<size_t>(p.ny_tot) * static_cast<size_t>(p.nz_tot);
+        size_t cpu_tile_bytes = 512ULL * real_size * (2ULL * prim_vars + 3ULL * cons_vars) +
+                                512ULL * (sizeof(GeometryPayload) + 4ULL) + 64ULL;
+        size_t cpu_meta_bytes = cpu_cell_vol * sizeof(int32_t);
+
+        // Collar snapshot + FP64 FluxRegister3D surface overhead for child patches
+        size_t coupling_bytes = 0;
+        if (idx > 0) {
+            size_t face_xy = static_cast<size_t>(p.nx_int) * static_cast<size_t>(p.ny_int);
+            size_t face_xz = static_cast<size_t>(p.nx_int) * static_cast<size_t>(p.nz_int);
+            size_t face_yz = static_cast<size_t>(p.ny_int) * static_cast<size_t>(p.nz_int);
+            size_t fine_surface_cells = 2ULL * (face_xy + face_xz + face_yz);
+            coupling_bytes = fine_surface_cells * num_comp * sizeof(double) * 3ULL;
+            if (idx < plan.prolong_lists.size()) {
+                coupling_bytes += plan.prolong_lists[idx].size() * sizeof(ProlongGhostCell3D);
+            }
+            if (idx < plan.restrict_blocks_by_child.size()) {
+                coupling_bytes += plan.restrict_blocks_by_child[idx].size() * sizeof(RestrictBlock3D);
+            }
+        }
+
+        if (is_cuda) {
+            total.vram_bytes += tiles * gpu_tile_bytes + coupling_bytes;
+            total.ram_bytes  += coupling_bytes + (tiles * 64ULL);
+        } else {
+            total.ram_bytes  += static_cast<size_t>((tiles * cpu_tile_bytes + cpu_meta_bytes) * 1.05) + coupling_bytes;
+        }
+    }
+
+    if (is_cuda) {
+        total.vram_bytes += 96ULL * 1024ULL * 1024ULL;
+        total.ram_bytes  += 64ULL * 1024ULL * 1024ULL;
+    } else {
+        total.ram_bytes  += 32ULL * 1024ULL * 1024ULL;
+    }
+    return total;
+}
+
+void validateNestedMemoryBudget(size_t required_ram_bytes, size_t required_vram_bytes, bool is_cuda, const std::string& solver_name) {
+    validateMemoryBudget(required_ram_bytes, required_vram_bytes, is_cuda, solver_name);
+
+    // Enforce hard workstation responsiveness floor: keep >= 6.00 GiB MemAvailable after allocation and >= 3.50 GiB VRAM free
+    const size_t min_free_ram_floor = 6ULL * 1024ULL * 1024ULL * 1024ULL;
+    size_t avail_ram = getAvailableHostMemoryBytes();
+    if (avail_ram <= min_free_ram_floor || required_ram_bytes > (avail_ram - min_free_ram_floor)) {
+        std::string err = "[NESTED MEMORY GUARD] " + solver_name + " estimated " + formatMBorGB(required_ram_bytes) +
+                          " Host RAM would breach the 6.00 GB workstation responsiveness floor (MemAvailable=" +
+                          formatMBorGB(avail_ram) + "). Reduce submesh bounds or refinement depth.";
+        std::cerr << err << std::endl;
+        throw std::runtime_error(err);
+    }
+
+    if (is_cuda) {
+        size_t free_vram = getAvailableCUDAMemoryBytes();
+        const size_t min_free_vram_floor = 3584ULL * 1024ULL * 1024ULL; // 3.5 GiB free floor on 16 GB GPU
+        if (free_vram > 0 && (free_vram <= min_free_vram_floor || required_vram_bytes > (free_vram - min_free_vram_floor))) {
+            std::string err = "[NESTED VRAM GUARD] " + solver_name + " estimated " + formatMBorGB(required_vram_bytes) +
+                              " GPU VRAM would breach the 3.50 GB workstation VRAM floor (FreeVRAM=" +
+                              formatMBorGB(free_vram) + "). Reduce submesh bounds or refinement depth.";
+            std::cerr << err << std::endl;
+            throw std::runtime_error(err);
+        }
     }
 }
 

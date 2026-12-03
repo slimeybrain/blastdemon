@@ -1090,6 +1090,411 @@ void voxelize_flat_boundary(
     }
 }
 
+namespace {
+std::mutex g_patch_geom_cache_mutex;
+std::unordered_map<std::string, std::vector<GeometryTile3D>> g_patch_geom_cache;
+} // namespace
+
+void clear_patch_geometry_cache() {
+    std::lock_guard<std::mutex> lk(g_patch_geom_cache_mutex);
+    g_patch_geom_cache.clear();
+}
+
+void voxelize_patch_geometry(
+    const std::vector<Triangle>& triangles,
+    const std::string& geometry_hash,
+    const std::string& voxelization_method,
+    std::vector<GeometryTile3D>& geom_pool,
+    int nx, int ny, int nz,
+    int64_t global_alloc_i0, int64_t global_alloc_j0, int64_t global_alloc_k0,
+    double cellSize,
+    double root_xmin, double root_ymin, double root_zmin,
+    int n_tiles_x, int n_tiles_y, int n_tiles_z,
+    const std::atomic<bool>* terminate_flag
+) {
+    const int total_tiles = n_tiles_x * n_tiles_y * n_tiles_z;
+    std::string cache_key;
+    if (!geometry_hash.empty()) {
+        std::ostringstream oss;
+        oss << geometry_hash << "|" << voxelization_method << "|"
+            << global_alloc_i0 << "," << global_alloc_j0 << "," << global_alloc_k0 << "|"
+            << nx << "x" << ny << "x" << nz << "|" << std::hexfloat << cellSize
+            << "|" << root_xmin << "," << root_ymin << "," << root_zmin;
+        cache_key = oss.str();
+        std::lock_guard<std::mutex> lk(g_patch_geom_cache_mutex);
+        auto it = g_patch_geom_cache.find(cache_key);
+        if (it != g_patch_geom_cache.end() && static_cast<int>(it->second.size()) == total_tiles) {
+            geom_pool = it->second;
+            return;
+        }
+    }
+
+    GeometryPayload empty_payload = pack_geometry_payload(false, 0.0f, 0.0f, 0.0f, 0.0f);
+    geom_pool.assign(static_cast<size_t>(total_tiles), GeometryTile3D{});
+    for (int t = 0; t < total_tiles; ++t) {
+        for (int c = 0; c < TILE_CELLS_3D; ++c) {
+            geom_pool[t].cells[c] = empty_payload;
+        }
+    }
+    if (triangles.empty()) {
+        if (!cache_key.empty()) {
+            std::lock_guard<std::mutex> lk(g_patch_geom_cache_mutex);
+            if (g_patch_geom_cache.size() >= 64) g_patch_geom_cache.clear();
+            g_patch_geom_cache[cache_key] = geom_pool;
+        }
+        return;
+    }
+
+    // 4-cell stencil pad (1 cell for 26-neighbor normal inheritance + 3 iterations of dead-end pruning)
+    // guarantees bitwise identical GeometryPayload across any shared cell of two patches!
+    constexpr int PAD = 4;
+    const int pnx = nx + 2 * PAD;
+    const int pny = ny + 2 * PAD;
+    const int pnz = nz + 2 * PAD;
+    const int64_t gi_base = global_alloc_i0 - PAD;
+    const int64_t gj_base = global_alloc_j0 - PAD;
+    const int64_t gk_base = global_alloc_k0 - PAD;
+
+    const size_t p_total = static_cast<size_t>(pnx) * static_cast<size_t>(pny) * static_cast<size_t>(pnz);
+    auto pidx = [&](int px, int py, int pz) -> size_t {
+        return static_cast<size_t>(px) + static_cast<size_t>(py) * static_cast<size_t>(pnx) +
+               static_cast<size_t>(pz) * static_cast<size_t>(pnx) * static_cast<size_t>(pny);
+    };
+
+    // Global mesh X-minimum for patch-independent ray origin
+    float global_tri_xmin = triangles[0].v0.x;
+    for (const auto& tri : triangles) {
+        global_tri_xmin = std::min({global_tri_xmin, tri.v0.x, tri.v1.x, tri.v2.x});
+    }
+    const float ray_origin_x = static_cast<float>(std::min(root_xmin, static_cast<double>(global_tri_xmin)) - std::max(1.0, cellSize * 8.0));
+    const float box_half = static_cast<float>(0.5 * cellSize);
+
+    const double pad_xmin = root_xmin + static_cast<double>(gi_base) * cellSize;
+    const double pad_xmax = root_xmin + static_cast<double>(gi_base + pnx) * cellSize;
+    const double pad_ymin = root_ymin + static_cast<double>(gj_base) * cellSize;
+    const double pad_ymax = root_ymin + static_cast<double>(gj_base + pny) * cellSize;
+    const double pad_zmin = root_zmin + static_cast<double>(gk_base) * cellSize;
+    const double pad_zmax = root_zmin + static_cast<double>(gk_base + pnz) * cellSize;
+
+    // Bin triangles overlapping padded patch into Y-Z columns (ascending triangle index -> deterministic!)
+    std::vector<std::vector<int>> yz_surf_bins(static_cast<size_t>(pny) * static_cast<size_t>(pnz));
+    std::vector<std::vector<int>> yz_ray_bins(static_cast<size_t>(pny) * static_cast<size_t>(pnz));
+
+    const bool is_surface_only = (voxelization_method == "surface_only" ||
+                                  voxelization_method == "flat" ||
+                                  voxelization_method == "thin_shell");
+    const bool is_winding = (voxelization_method == "winding_number");
+
+    for (int ti = 0; ti < static_cast<int>(triangles.size()); ++ti) {
+        const auto& tri = triangles[ti];
+        double t_xmin = std::min({tri.v0.x, tri.v1.x, tri.v2.x});
+        double t_xmax = std::max({tri.v0.x, tri.v1.x, tri.v2.x});
+        double t_ymin = std::min({tri.v0.y, tri.v1.y, tri.v2.y});
+        double t_ymax = std::max({tri.v0.y, tri.v1.y, tri.v2.y});
+        double t_zmin = std::min({tri.v0.z, tri.v1.z, tri.v2.z});
+        double t_zmax = std::max({tri.v0.z, tri.v1.z, tri.v2.z});
+
+        if (t_ymax < pad_ymin - cellSize || t_ymin > pad_ymax + cellSize ||
+            t_zmax < pad_zmin - cellSize || t_zmin > pad_zmax + cellSize) {
+            continue;
+        }
+
+        int64_t gj0 = static_cast<int64_t>(std::floor((t_ymin - root_ymin) / cellSize)) - 1;
+        int64_t gj1 = static_cast<int64_t>(std::floor((t_ymax - root_ymin) / cellSize)) + 1;
+        int64_t gk0 = static_cast<int64_t>(std::floor((t_zmin - root_zmin) / cellSize)) - 1;
+        int64_t gk1 = static_cast<int64_t>(std::floor((t_zmax - root_zmin) / cellSize)) + 1;
+
+        int py0 = std::max(0, static_cast<int>(gj0 - gj_base));
+        int py1 = std::min(pny - 1, static_cast<int>(gj1 - gj_base));
+        int pz0 = std::max(0, static_cast<int>(gk0 - gk_base));
+        int pz1 = std::min(pnz - 1, static_cast<int>(gk1 - gk_base));
+
+        const bool overlaps_x_surf = !(t_xmax < pad_xmin - cellSize || t_xmin > pad_xmax + cellSize);
+        const bool overlaps_x_ray  = !(t_xmin > pad_xmax + cellSize); // Keep all tris to the left of pad_xmax for +X rays!
+
+        for (int pz = pz0; pz <= pz1; ++pz) {
+            for (int py = py0; py <= py1; ++py) {
+                size_t col = static_cast<size_t>(py) + static_cast<size_t>(pz) * static_cast<size_t>(pny);
+                if (overlaps_x_surf) yz_surf_bins[col].push_back(ti);
+                if (!is_surface_only && !is_winding && overlaps_x_ray) yz_ray_bins[col].push_back(ti);
+            }
+        }
+    }
+
+    std::vector<uint8_t> has_boundary(p_total, 0);
+    std::vector<uint8_t> is_inside(p_total, 0);
+    std::vector<Point3D> accum_normals(p_total, Point3D{0.0f, 0.0f, 0.0f});
+
+    // Pass 1: Lock-free, thread-deterministic surface rasterization + interior classification per (py, pz) column
+#ifdef _OPENMP
+    #pragma omp parallel for collapse(2) schedule(dynamic, 4)
+#endif
+    for (int pz = 0; pz < pnz; ++pz) {
+        for (int py = 0; py < pny; ++py) {
+            if (terminate_flag && terminate_flag->load()) continue;
+            const int64_t gj = gj_base + py;
+            const int64_t gk = gk_base + pz;
+            const float y_c = static_cast<float>(root_ymin + (static_cast<double>(gj) + 0.5) * cellSize);
+            const float z_c = static_cast<float>(root_zmin + (static_cast<double>(gk) + 0.5) * cellSize);
+            const size_t col = static_cast<size_t>(py) + static_cast<size_t>(pz) * static_cast<size_t>(pny);
+
+            // 1a. Surface triangles in ascending triangle index order
+            for (int ti : yz_surf_bins[col]) {
+                const auto& tri = triangles[ti];
+                Point3D e1 = {tri.v1.x - tri.v0.x, tri.v1.y - tri.v0.y, tri.v1.z - tri.v0.z};
+                Point3D e2 = {tri.v2.x - tri.v0.x, tri.v2.y - tri.v0.y, tri.v2.z - tri.v0.z};
+                Point3D n_raw = {
+                    e1.y * e2.z - e1.z * e2.y,
+                    e1.z * e2.x - e1.x * e2.z,
+                    e1.x * e2.y - e1.y * e2.x
+                };
+                float n_len = std::sqrt(n_raw.x * n_raw.x + n_raw.y * n_raw.y + n_raw.z * n_raw.z);
+                Point3D n_unit = (n_len > 1.0e-12f)
+                    ? Point3D{n_raw.x / n_len, n_raw.y / n_len, n_raw.z / n_len}
+                    : tri.normal;
+
+                int64_t vx0 = static_cast<int64_t>(std::floor((std::min({tri.v0.x, tri.v1.x, tri.v2.x}) - root_xmin) / cellSize));
+                int64_t vx1 = static_cast<int64_t>(std::floor((std::max({tri.v0.x, tri.v1.x, tri.v2.x}) - root_xmin) / cellSize));
+                int px0 = std::max(0, static_cast<int>(vx0 - gi_base));
+                int px1 = std::min(pnx - 1, static_cast<int>(vx1 - gi_base));
+
+                int64_t v0i = static_cast<int64_t>(std::floor((tri.v0.x - root_xmin) / cellSize));
+                int64_t v0j = static_cast<int64_t>(std::floor((tri.v0.y - root_ymin) / cellSize));
+                int64_t v0k = static_cast<int64_t>(std::floor((tri.v0.z - root_zmin) / cellSize));
+                int64_t v1i = static_cast<int64_t>(std::floor((tri.v1.x - root_xmin) / cellSize));
+                int64_t v1j = static_cast<int64_t>(std::floor((tri.v1.y - root_ymin) / cellSize));
+                int64_t v1k = static_cast<int64_t>(std::floor((tri.v1.z - root_zmin) / cellSize));
+                int64_t v2i = static_cast<int64_t>(std::floor((tri.v2.x - root_xmin) / cellSize));
+                int64_t v2j = static_cast<int64_t>(std::floor((tri.v2.y - root_ymin) / cellSize));
+                int64_t v2k = static_cast<int64_t>(std::floor((tri.v2.z - root_zmin) / cellSize));
+
+                for (int px = px0; px <= px1; ++px) {
+                    const int64_t gi = gi_base + px;
+                    bool hit = ((gi == v0i && gj == v0j && gk == v0k) ||
+                                (gi == v1i && gj == v1j && gk == v1k) ||
+                                (gi == v2i && gj == v2j && gk == v2k));
+                    if (!hit) {
+                        float x_c = static_cast<float>(root_xmin + (static_cast<double>(gi) + 0.5) * cellSize);
+                        Point3D P = {x_c, y_c, z_c};
+                        hit = tri_box_overlap(P, box_half, tri);
+                    }
+                    if (hit) {
+                        size_t idx = pidx(px, py, pz);
+                        has_boundary[idx] = 1;
+                        Point3D aligned = n_unit;
+                        float dot = accum_normals[idx].x * aligned.x +
+                                    accum_normals[idx].y * aligned.y +
+                                    accum_normals[idx].z * aligned.z;
+                        if (dot < 0.0f) {
+                            aligned.x = -aligned.x;
+                            aligned.y = -aligned.y;
+                            aligned.z = -aligned.z;
+                        }
+                        accum_normals[idx].x += aligned.x;
+                        accum_normals[idx].y += aligned.y;
+                        accum_normals[idx].z += aligned.z;
+                    }
+                }
+            }
+
+            // 1b. Interior classification (patch-independent!)
+            if (!is_surface_only) {
+                if (is_winding) {
+                    for (int px = 0; px < pnx; ++px) {
+                        size_t idx = pidx(px, py, pz);
+                        if (has_boundary[idx]) continue;
+                        const int64_t gi = gi_base + px;
+                        float x_c = static_cast<float>(root_xmin + (static_cast<double>(gi) + 0.5) * cellSize);
+                        Point3D P = {x_c, y_c, z_c};
+                        float sum = 0.0f;
+                        for (const auto& tri : triangles) {
+                            sum += signed_solid_angle(P, tri.v0, tri.v1, tri.v2);
+                        }
+                        if (std::abs(sum / (4.0f * static_cast<float>(M_PI))) > 0.5f) {
+                            is_inside[idx] = 1;
+                        }
+                    }
+                } else if (!yz_ray_bins[col].empty()) {
+                    // Deterministic global +X ray parity from ray_origin_x
+                    float y_ray = static_cast<float>(root_ymin + (static_cast<double>(gj) + 0.5 + 1.234e-4) * cellSize);
+                    float z_ray = static_cast<float>(root_zmin + (static_cast<double>(gk) + 0.5 + 5.678e-4) * cellSize);
+                    Point3D O = {ray_origin_x, y_ray, z_ray};
+                    Point3D D = {1.0f, 0.0f, 0.0f};
+                    std::vector<float> hits;
+                    for (int ti : yz_ray_bins[col]) {
+                        const auto& tri = triangles[ti];
+                        float t = 0.0f;
+                        if (ray_triangle_intersect(O, D, tri.v0, tri.v1, tri.v2, t)) {
+                            hits.push_back(O.x + t);
+                        }
+                    }
+                    if (!hits.empty()) {
+                        std::sort(hits.begin(), hits.end());
+                        // Deduplicate grazing double-edge hits within 1e-5 * dx
+                        const float dedup_eps = static_cast<float>(1.0e-5 * cellSize);
+                        std::vector<float> clean_hits;
+                        clean_hits.reserve(hits.size());
+                        for (float hx : hits) {
+                            if (clean_hits.empty() || std::abs(hx - clean_hits.back()) > dedup_eps) {
+                                clean_hits.push_back(hx);
+                            }
+                        }
+                        for (int px = 0; px < pnx; ++px) {
+                            size_t idx = pidx(px, py, pz);
+                            if (has_boundary[idx]) continue;
+                            const int64_t gi = gi_base + px;
+                            float x_c = static_cast<float>(root_xmin + (static_cast<double>(gi) + 0.5) * cellSize);
+                            int cnt = 0;
+                            for (float hx : clean_hits) {
+                                if (hx < x_c) ++cnt;
+                                else break;
+                            }
+                            if ((cnt & 1) != 0) {
+                                is_inside[idx] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Pass 2: Pack padded GeometryPayload array (with 26-neighbor normal inheritance on padded grid)
+    std::vector<GeometryPayload> pad_payload(p_total, empty_payload);
+#ifdef _OPENMP
+    #pragma omp parallel for collapse(3) schedule(static)
+#endif
+    for (int pz = 0; pz < pnz; ++pz) {
+        for (int py = 0; py < pny; ++py) {
+            for (int px = 0; px < pnx; ++px) {
+                size_t idx = pidx(px, py, pz);
+                if (has_boundary[idx]) {
+                    float nx_v = accum_normals[idx].x;
+                    float ny_v = accum_normals[idx].y;
+                    float nz_v = accum_normals[idx].z;
+                    float nlen = std::sqrt(nx_v * nx_v + ny_v * ny_v + nz_v * nz_v);
+                    if (nlen > 1.0e-6f) {
+                        nx_v /= nlen; ny_v /= nlen; nz_v /= nlen;
+                    } else {
+                        float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+                        for (int dz = -1; dz <= 1; ++dz) {
+                            int nz_i = pz + dz;
+                            if (nz_i < 0 || nz_i >= pnz) continue;
+                            for (int dy = -1; dy <= 1; ++dy) {
+                                int ny_i = py + dy;
+                                if (ny_i < 0 || ny_i >= pny) continue;
+                                for (int dx_i = -1; dx_i <= 1; ++dx_i) {
+                                    if (dx_i == 0 && dy == 0 && dz == 0) continue;
+                                    int nx_i = px + dx_i;
+                                    if (nx_i < 0 || nx_i >= pnx) continue;
+                                    size_t nidx = pidx(nx_i, ny_i, nz_i);
+                                    if (has_boundary[nidx]) {
+                                        float nnx = accum_normals[nidx].x;
+                                        float nny = accum_normals[nidx].y;
+                                        float nnz = accum_normals[nidx].z;
+                                        float nnl = std::sqrt(nnx * nnx + nny * nny + nnz * nnz);
+                                        if (nnl > 1.0e-4f) {
+                                            sx += nnx / nnl; sy += nny / nnl; sz += nnz / nnl;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        float sl = std::sqrt(sx * sx + sy * sy + sz * sz);
+                        if (sl > 1.0e-4f) {
+                            nx_v = sx / sl; ny_v = sy / sl; nz_v = sz / sl;
+                        } else {
+                            nx_v = 1.0f; ny_v = 0.0f; nz_v = 0.0f;
+                        }
+                    }
+                    pad_payload[idx] = pack_geometry_payload(true, nx_v, ny_v, nz_v, 1.0f);
+                } else if (is_inside[idx]) {
+                    pad_payload[idx] = pack_geometry_payload(true, 0.0f, 0.0f, 0.0f, 1.0f);
+                }
+            }
+        }
+    }
+
+    // Pass 3: 3-iteration dead-end fluid cell pruning on the padded volume
+    for (int iter = 0; iter < 3; ++iter) {
+        int removed = 0;
+        std::vector<GeometryPayload> next_payload = pad_payload;
+#ifdef _OPENMP
+        #pragma omp parallel for collapse(3) reduction(+:removed) schedule(static)
+#endif
+        for (int pz = 1; pz < pnz - 1; ++pz) {
+            for (int py = 1; py < pny - 1; ++py) {
+                for (int px = 1; px < pnx - 1; ++px) {
+                    size_t idx = pidx(px, py, pz);
+                    if (!pad_payload[idx].is_boundary) {
+                        int s_px = pad_payload[pidx(px + 1, py, pz)].is_boundary;
+                        int s_mx = pad_payload[pidx(px - 1, py, pz)].is_boundary;
+                        int s_py = pad_payload[pidx(px, py + 1, pz)].is_boundary;
+                        int s_my = pad_payload[pidx(px, py - 1, pz)].is_boundary;
+                        int s_pz = pad_payload[pidx(px, py, pz + 1)].is_boundary;
+                        int s_mz = pad_payload[pidx(px, py, pz - 1)].is_boundary;
+                        int solid_nb = s_px + s_mx + s_py + s_my + s_pz + s_mz;
+                        if (solid_nb >= 5) {
+                            float nox = (!s_px ? 1.0f : 0.0f) - (!s_mx ? 1.0f : 0.0f);
+                            float noy = (!s_py ? 1.0f : 0.0f) - (!s_my ? 1.0f : 0.0f);
+                            float noz = (!s_pz ? 1.0f : 0.0f) - (!s_mz ? 1.0f : 0.0f);
+                            float nlen = std::sqrt(nox * nox + noy * noy + noz * noz);
+                            if (nlen > 1.0e-4f) {
+                                nox /= nlen; noy /= nlen; noz /= nlen;
+                            }
+                            next_payload[idx] = pack_geometry_payload(true, nox, noy, noz, 1.0f);
+                            ++removed;
+                        }
+                    }
+                }
+            }
+        }
+        pad_payload.swap(next_payload);
+        if (removed == 0) break;
+    }
+
+    // Extract interior + halo [0, nx) x [0, ny) x [0, nz) from [PAD, PAD + n) into tiled geom_pool
+#ifdef _OPENMP
+    #pragma omp parallel for collapse(3) schedule(static)
+#endif
+    for (int gz = 0; gz < nz; ++gz) {
+        for (int gy = 0; gy < ny; ++gy) {
+            for (int gx = 0; gx < nx; ++gx) {
+                int t_idx = (gx >> 3) + (gy >> 3) * n_tiles_x + (gz >> 3) * n_tiles_x * n_tiles_y;
+                int c_idx = (gx & 7) + ((gy & 7) << 3) + ((gz & 7) << 6);
+                geom_pool[t_idx].cells[c_idx] = pad_payload[pidx(gx + PAD, gy + PAD, gz + PAD)];
+            }
+        }
+    }
+
+    if (!cache_key.empty()) {
+        std::lock_guard<std::mutex> lk(g_patch_geom_cache_mutex);
+        if (g_patch_geom_cache.size() >= 64) g_patch_geom_cache.clear();
+        g_patch_geom_cache[cache_key] = geom_pool;
+    }
+}
+
+void voxelize_patch_stl(
+    const std::string& stl_filepath,
+    const std::string& geometry_hash,
+    const std::string& voxelization_method,
+    std::vector<GeometryTile3D>& geom_pool,
+    int nx, int ny, int nz,
+    int64_t global_alloc_i0, int64_t global_alloc_j0, int64_t global_alloc_k0,
+    double cellSize,
+    double root_xmin, double root_ymin, double root_zmin,
+    int n_tiles_x, int n_tiles_y, int n_tiles_z,
+    const std::atomic<bool>* terminate_flag
+) {
+    std::vector<Triangle> tris = read_stl(stl_filepath);
+    voxelize_patch_geometry(
+        tris, geometry_hash, voxelization_method, geom_pool,
+        nx, ny, nz, global_alloc_i0, global_alloc_j0, global_alloc_k0,
+        cellSize, root_xmin, root_ymin, root_zmin,
+        n_tiles_x, n_tiles_y, n_tiles_z, terminate_flag
+    );
+}
+
 
 
 

@@ -13,6 +13,7 @@ import { FEMSetupModal } from './fem-setup-modal.js';
 import { syncModelFEMSetup, FEMSetupConfig, FEMSectionType, syncFEMPartAndNodeParams, sectionTypeToTopology, normalizeFEMHourglassModel } from './fem-setup-types.js';
 import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, getExplosiveCompositionTable, getConstitutiveModels, getPresetsForConstitutiveModel, getCategorizedPresetsForModel, getDefaultPresetForModel } from './mpm-presets.js';
 import { getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, showNodeDetailsModal, getSolverBadgeHTML, getSolverScope, shouldSkipNodeParameter, PARAMETER_DEFINITIONS, resolveModelContext } from './parameter-definitions.js';
+import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
 
 export const EXPLOSIVE_PRESETS: Record<string, Record<string, number>> = getExplosiveCompositionTable();
 
@@ -5095,9 +5096,7 @@ export class PropertyGrid {
             'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
-            'transfer_scheme': (node.type === 'Material') ? 
-                ['Default', 'BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'] : 
-                ['BSpline', 'Radial MLS', 'Cubic BSpline', 'GIMP', 'Standard'],
+            'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
             'particle_distribution': ['Cartesian', 'Hexagonal'],
             'boundary_filling': ['Stairstepped', 'Partial'],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],

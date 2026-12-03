@@ -39,6 +39,24 @@ std::string get_absolute_path(const std::string& path, const std::string& base_d
 int get_json_int(const nlohmann::json& j, const std::string& key, int default_val);
 double get_json_double(const nlohmann::json& j, const std::string& key, double default_val);
 bool get_json_bool(const nlohmann::json& j, const std::string& key, bool default_val);
+
+// RAII recorder: while alive on the current thread, every get_json_{int,double,bool} call whose key is ABSENT from
+// the JSON (i.e. silently falls back to a compiled-in default) is recorded. Used to make "the solver invented a
+// value for you" visible instead of silent (Directive 6 - zero parameter drift). Nests safely (innermost wins).
+class JsonDefaultRecorder {
+public:
+    explicit JsonDefaultRecorder(std::string label);
+    ~JsonDefaultRecorder();  // prints a [JSON-DEFAULTS] warning to stderr if any key was defaulted
+    JsonDefaultRecorder(const JsonDefaultRecorder&) = delete;
+    JsonDefaultRecorder& operator=(const JsonDefaultRecorder&) = delete;
+    void setLabel(std::string label) { m_label = std::move(label); }
+    const std::vector<std::string>& defaultedKeys() const { return m_keys; }
+    static void note(const std::string& key);
+private:
+    std::string m_label;
+    std::vector<std::string> m_keys;
+    JsonDefaultRecorder* m_prev;
+};
 size_t estimateMPMTotalParticles(const nlohmann::json& msg, float dx, float dy, float dz);
 
 // Worker thread forward declarations

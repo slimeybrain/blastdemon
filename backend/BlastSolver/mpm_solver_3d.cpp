@@ -2273,7 +2273,7 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
         float p_cm[3] = {0.0f, 0.0f, 0.0f};
         int active_count = 0;
         float m_ref = (node.w_sum > 1.0e-20f) ? (node.m / node.w_sum) : std::max(avg_p_mass, 1.0e-12f);
-        float m_tol = 1.0e-8f * m_ref;
+        float m_tol = 1.0e-3f * m_ref;
         int multi_mat_count = 0;
         for (int m = 0; m < m_num_materials; ++m) {
             if (m_mat_fields[m].m[node_idx] > MPMGridNode3D::MIN_MASS) multi_mat_count++;
@@ -2401,7 +2401,7 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
         float phi_total = phi_max1 + phi_max2;
         float beta_fringe = std::clamp((phi_max2 - 0.05f) / 0.05f, 0.0f, 1.0f);
         float beta_core   = std::clamp((phi_total - 0.40f) / 0.15f, 0.0f, 1.0f) *
-                            std::clamp((phi_max2 - 1.0e-3f) / 4.0e-3f, 0.0f, 1.0f);
+                            std::clamp((phi_max2 - 0.01f) / 0.02f, 0.0f, 1.0f);
         float beta_contact = std::max(beta_fringe, beta_core);
 
         bool tie_node = false;
@@ -2631,6 +2631,28 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
                         for (int d = 0; d < 3; ++d) c_corr[r][d] += alpha_weld * (v_cm[d] - c_corr[r][d]);
                 }
             }
+            if (n_cl >= 2) {
+                double R_cl[3] = {0.0, 0.0, 0.0};
+                double m_cl_d = 0.0;
+                for (int r = 0; r < m_num_materials; ++r) {
+                    if (c_mass[r] <= 1.0e-20f) continue;
+                    const double md = static_cast<double>(c_mass[r]);
+                    m_cl_d += md;
+                    for (int d = 0; d < 3; ++d)
+                        R_cl[d] += md * (static_cast<double>(c_corr[r][d]) - static_cast<double>(c_v[r][d]));
+                }
+                if (m_cl_d > 1.0e-20 && (R_cl[0] != 0.0 || R_cl[1] != 0.0 || R_cl[2] != 0.0)) {
+                    const float dv_shift[3] = {
+                        static_cast<float>(R_cl[0] / m_cl_d),
+                        static_cast<float>(R_cl[1] / m_cl_d),
+                        static_cast<float>(R_cl[2] / m_cl_d)
+                    };
+                    for (int r = 0; r < m_num_materials; ++r) {
+                        if (c_mass[r] <= 1.0e-20f) continue;
+                        for (int d = 0; d < 3; ++d) c_corr[r][d] -= dv_shift[d];
+                    }
+                }
+            }
             float E_fric_tie = 0.0f;
             for (int m = 0; m < m_num_materials; ++m) {
                 auto& mf = m_mat_fields[m];
@@ -2656,17 +2678,17 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
         }
         float eff_rest = rest * (1.0f - alpha_weld);
         float E_fric_node = 0.0f;
+        float pf_mass[16], pf_vstar[16][3], pf_vcorr[16][3];
+        for (int m = 0; m < 16; ++m) {
+            pf_mass[m] = 0.0f;
+            pf_vstar[m][0] = pf_vstar[m][1] = pf_vstar[m][2] = 0.0f;
+            pf_vcorr[m][0] = pf_vcorr[m][1] = pf_vcorr[m][2] = 0.0f;
+        }
 
         for (int m = 0; m < m_num_materials; ++m) {
             auto& mf = m_mat_fields[m];
             float mat_mass = mf.m[node_idx];
             if (mat_mass <= MPMGridNode3D::MIN_MASS) {
-                mf.v[0][node_idx] = 0.0f;
-                mf.v[1][node_idx] = 0.0f;
-                mf.v[2][node_idx] = 0.0f;
-                mf.dv[0][node_idx] = 0.0f;
-                mf.dv[1][node_idx] = 0.0f;
-                mf.dv[2][node_idx] = 0.0f;
                 continue;
             }
 
@@ -2797,14 +2819,63 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
                 }
             }
 
-            applyBC(v_corr[0], v_corr[1], v_corr[2]);
+            if (m < 16) {
+                pf_mass[m] = mat_mass;
+                pf_vstar[m][0] = v_star[0]; pf_vstar[m][1] = v_star[1]; pf_vstar[m][2] = v_star[2];
+                pf_vcorr[m][0] = v_corr[0]; pf_vcorr[m][1] = v_corr[1]; pf_vcorr[m][2] = v_corr[2];
+            } else {
+                applyBC(v_corr[0], v_corr[1], v_corr[2]);
+                mf.v[0][node_idx] = v_corr[0];
+                mf.v[1][node_idx] = v_corr[1];
+                mf.v[2][node_idx] = v_corr[2];
+                mf.dv[0][node_idx] = v_corr[0] - mf.dv[0][node_idx];
+                mf.dv[1][node_idx] = v_corr[1] - mf.dv[1][node_idx];
+                mf.dv[2][node_idx] = v_corr[2] - mf.dv[2][node_idx];
+            }
+        }
 
-            mf.v[0][node_idx] = v_corr[0];
-            mf.v[1][node_idx] = v_corr[1];
-            mf.v[2][node_idx] = v_corr[2];
-            mf.dv[0][node_idx] = v_corr[0] - mf.dv[0][node_idx];
-            mf.dv[1][node_idx] = v_corr[1] - mf.dv[1][node_idx];
-            mf.dv[2][node_idx] = v_corr[2] - mf.dv[2][node_idx];
+        if (sig_count >= 2 && m_num_materials <= 16) {
+            double R_pf[3] = {0.0, 0.0, 0.0};
+            double m_pf_d = 0.0;
+            for (int m = 0; m < m_num_materials; ++m) {
+                if (pf_mass[m] <= MPMGridNode3D::MIN_MASS) continue;
+                const double md = static_cast<double>(pf_mass[m]);
+                m_pf_d += md;
+                for (int d = 0; d < 3; ++d)
+                    R_pf[d] += md * (static_cast<double>(pf_vcorr[m][d]) - static_cast<double>(pf_vstar[m][d]));
+            }
+            if (m_pf_d > 1.0e-20 && (R_pf[0] != 0.0 || R_pf[1] != 0.0 || R_pf[2] != 0.0)) {
+                const float dv_shift[3] = {
+                    static_cast<float>(R_pf[0] / m_pf_d),
+                    static_cast<float>(R_pf[1] / m_pf_d),
+                    static_cast<float>(R_pf[2] / m_pf_d)
+                };
+                for (int m = 0; m < m_num_materials; ++m) {
+                    if (pf_mass[m] <= MPMGridNode3D::MIN_MASS) continue;
+                    for (int d = 0; d < 3; ++d) pf_vcorr[m][d] -= dv_shift[d];
+                }
+            }
+        }
+
+        for (int m = 0; m < m_num_materials && m < 16; ++m) {
+            auto& mf = m_mat_fields[m];
+            if (pf_mass[m] <= MPMGridNode3D::MIN_MASS) {
+                mf.v[0][node_idx] = 0.0f;
+                mf.v[1][node_idx] = 0.0f;
+                mf.v[2][node_idx] = 0.0f;
+                mf.dv[0][node_idx] = 0.0f;
+                mf.dv[1][node_idx] = 0.0f;
+                mf.dv[2][node_idx] = 0.0f;
+                continue;
+            }
+            float vc[3] = {pf_vcorr[m][0], pf_vcorr[m][1], pf_vcorr[m][2]};
+            applyBC(vc[0], vc[1], vc[2]);
+            mf.v[0][node_idx] = vc[0];
+            mf.v[1][node_idx] = vc[1];
+            mf.v[2][node_idx] = vc[2];
+            mf.dv[0][node_idx] = vc[0] - mf.dv[0][node_idx];
+            mf.dv[1][node_idx] = vc[1] - mf.dv[1][node_idx];
+            mf.dv[2][node_idx] = vc[2] - mf.dv[2][node_idx];
         }
 
         if (m_enable_frictional_heating && node.m > MPMGridNode3D::MIN_MASS && E_fric_node > 0.0f) {
@@ -3544,15 +3615,25 @@ MPMSolver3D::MPMGatheredKinematics3D MPMSolver3D::gatherParticleKinematics(const
                         for (int r = 0; r < 3; ++r) {
                             for (int c = 0; c < 3; ++c) {
                                 float val = A_mat[r][0] * D_inv_mat[0][c] + A_mat[r][1] * D_inv_mat[1][c] + A_mat[r][2] * D_inv_mat[2][c];
-                                kin.L_new[r][c] = val;
                                 kin.B_new[r][c] = val;
+                                if (is_boundary_stencil) {
+                                    kin.L_new[r][c] = val;
+                                }
                             }
                         }
                     } else {
-                        for (int r = 0; r < 3; ++r) {
-                            for (int c = 0; c < 3; ++c) {
-                                kin.B_new[r][c] = p.B[r][c];
-                                kin.L_new[r][c] = 0.5f * (p.B[r][c] - p.B[c][r]);
+                        if (is_boundary_stencil) {
+                            for (int r = 0; r < 3; ++r) {
+                                for (int c = 0; c < 3; ++c) {
+                                    kin.B_new[r][c] = p.B[r][c];
+                                    kin.L_new[r][c] = 0.5f * (p.B[r][c] - p.B[c][r]);
+                                }
+                            }
+                        } else {
+                            for (int r = 0; r < 3; ++r) {
+                                for (int c = 0; c < 3; ++c) {
+                                    kin.B_new[r][c] = kin.L_new[r][c];
+                                }
                             }
                         }
                     }
@@ -3754,18 +3835,27 @@ MPMSolver3D::MPMGatheredKinematics3D MPMSolver3D::gatherParticleKinematics(const
                     for (int r = 0; r < 3; ++r) {
                         for (int c = 0; c < 3; ++c) {
                             float val = A_mat[r][0] * D_inv_mat[0][c] + A_mat[r][1] * D_inv_mat[1][c] + A_mat[r][2] * D_inv_mat[2][c];
-                            kin.L_new[r][c] = val;
                             kin.B_new[r][c] = val;
+                            if (is_boundary_stencil) {
+                                kin.L_new[r][c] = val;
+                            }
                         }
                     }
                 } else {
                     // Under-resolved boundary stencil (rank < 3, e.g. sharp corner or single node):
                     // insufficient spatial dimensions to invert covariance matrix D.
-                    // Preserve particle's existing affine spin tensor B_p and zero spurious artificial strain rate.
-                    for (int r = 0; r < 3; ++r) {
-                        for (int c = 0; c < 3; ++c) {
-                            kin.B_new[r][c] = p.B[r][c];
-                            kin.L_new[r][c] = 0.5f * (p.B[r][c] - p.B[c][r]);
+                    if (is_boundary_stencil) {
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 3; ++c) {
+                                kin.B_new[r][c] = p.B[r][c];
+                                kin.L_new[r][c] = 0.5f * (p.B[r][c] - p.B[c][r]);
+                            }
+                        }
+                    } else {
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 3; ++c) {
+                                kin.B_new[r][c] = kin.L_new[r][c];
+                            }
                         }
                     }
                 }
@@ -4075,12 +4165,16 @@ void MPMSolver3D::updateParticleStress(MPMParticle3D& p, float dt, const float L
         const int eff_scheme = (p.transfer_scheme >= 0) ? p.transfer_scheme : ((mat.transfer_scheme >= 0) ? mat.transfer_scheme : static_cast<int>(m_transfer_scheme));
         const float V_prev_step = p.V;
         p.V = std::clamp(p.V * std::exp(std::clamp(tr_deps, -0.5f, 0.5f)), V_min_limit, V_max_limit);
-        if (eff_scheme == static_cast<int>(MPMTransferScheme::GIMP)) {
-            if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && V_prev_step > 1.0e-30f) {
-                float lp_scale = std::cbrt(p.V / V_prev_step);
+        const bool is_gimp_p = (eff_scheme == static_cast<int>(MPMTransferScheme::GIMP));
+        const bool cap_failed_lp_prev = p.has_failed && is_solid_mat && !isConcreteModel(mat.material_model);
+        const float V_lp_prev = cap_failed_lp_prev ? std::min(V_prev_step, p.V0) : V_prev_step;
+        const float V_lp_cur_pre = cap_failed_lp_prev ? std::min(p.V, p.V0) : p.V;
+        if (is_gimp_p && V_lp_cur_pre != V_lp_prev) {
+            if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && V_lp_prev > 1.0e-30f) {
+                float lp_scale = std::cbrt(V_lp_cur_pre / V_lp_prev);
                 p.lp[0] *= lp_scale; p.lp[1] *= lp_scale; p.lp[2] *= lp_scale;
             } else {
-                float lp_val = 0.5f * std::cbrt(p.V);
+                float lp_val = 0.5f * std::cbrt(V_lp_cur_pre);
                 p.lp[0] = lp_val; p.lp[1] = lp_val; p.lp[2] = lp_val;
             }
         }
@@ -4159,25 +4253,27 @@ void MPMSolver3D::updateParticleStress(MPMParticle3D& p, float dt, const float L
             p.e_int = st.e_internal;
             p.temperature = st.temperature;
             p.has_failed = st.has_failed;
+            const bool cap_failed_lp_now = p.has_failed && is_solid_mat && !isConcreteModel(mat.material_model);
             if (isHyperelasticModel(mat.material_model)) {
-                float V_before_hyper = p.V;
                 p.V = std::clamp(st.J * p.V0, V_min_limit, V_max_limit);
-                if (eff_scheme == static_cast<int>(MPMTransferScheme::GIMP)) {
-                    if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && V_before_hyper > 1.0e-30f) {
-                        float lp_scale = std::cbrt(p.V / V_before_hyper);
+                float V_lp_hyper = cap_failed_lp_now ? std::min(p.V, p.V0) : p.V;
+                if (is_gimp_p && V_lp_hyper != V_lp_cur_pre) {
+                    if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
+                        float lp_scale = std::cbrt(V_lp_hyper / V_lp_cur_pre);
                         p.lp[0] *= lp_scale; p.lp[1] *= lp_scale; p.lp[2] *= lp_scale;
                     } else {
-                        float lp_val = 0.5f * std::cbrt(p.V);
+                        float lp_val = 0.5f * std::cbrt(V_lp_hyper);
                         p.lp[0] = lp_val; p.lp[1] = lp_val; p.lp[2] = lp_val;
                     }
                 }
-            } else if (p.has_failed && is_solid_mat && !isConcreteModel(mat.material_model) && p.V > p.V0) {
-                if (eff_scheme == static_cast<int>(MPMTransferScheme::GIMP)) {
-                    if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && p.V > 1.0e-30f) {
-                        float lp_scale = std::cbrt(p.V0 / p.V);
+            } else if (is_gimp_p) {
+                const float V_lp_final = cap_failed_lp_now ? std::min(p.V, p.V0) : p.V;
+                if (V_lp_final != V_lp_cur_pre) {
+                    if (p.lp[0] > 0.0f && p.lp[1] > 0.0f && p.lp[2] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
+                        float lp_scale = std::cbrt(V_lp_final / V_lp_cur_pre);
                         p.lp[0] *= lp_scale; p.lp[1] *= lp_scale; p.lp[2] *= lp_scale;
                     } else {
-                        float lp_f = 0.5f * std::cbrt(p.V0);
+                        float lp_f = 0.5f * std::cbrt(V_lp_final);
                         p.lp[0] = lp_f; p.lp[1] = lp_f; p.lp[2] = lp_f;
                     }
                 }
@@ -4958,11 +5054,12 @@ void MPMSolver3D::updateFragmentClusters() {
 void MPMSolver3D::initMaterialHeterogeneity(int obj_id) {
     if (obj_id < 0 || obj_id >= static_cast<int>(m_material_tables.size())) return;
     auto& mat = m_material_tables[obj_id];
+    // Effective scheme: an explicit material/object scheme is ALWAYS honoured; only 'inherit' (<0) falls back to the
+    // domain scheme. (A previous rule silently rewrote an explicit material-level BSpline to the domain scheme,
+    // which made the effective scheme impossible to predict from the UI - removed. Legacy models are migrated by
+    // the frontend, see frontend/src/transfer-scheme.ts.)
     int eff_ts = mat.transfer_scheme;
     if (eff_ts < 0) {
-        eff_ts = static_cast<int>(m_transfer_scheme);
-    } else if (m_transfer_scheme != MPMTransferScheme::BSpline &&
-               eff_ts == static_cast<int>(MPMTransferScheme::BSpline)) {
         eff_ts = static_cast<int>(m_transfer_scheme);
     }
     mat.transfer_scheme = eff_ts;

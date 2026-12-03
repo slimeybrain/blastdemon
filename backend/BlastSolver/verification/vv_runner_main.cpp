@@ -9,9 +9,13 @@
 #include "vv_lee_tarver.hpp"
 #include "vv_mat_audit.hpp"
 #include "vv_fem_coupling_fixes.hpp"
+#include "vv_nested_submesh.hpp"
+#include "vv_mpm_gimp.hpp"
 #include <iostream>
 #include <vector>
 #include <iomanip>
+#include <algorithm>
+#include <cctype>
 
 int main(int argc, char** argv) {
     (void)argc; (void)argv;
@@ -60,10 +64,40 @@ int main(int argc, char** argv) {
         return (spr_fail == 0) ? 0 : 1;
     }
 
+    if (argc > 1 && std::string(argv[1]) == "--mpm-gimp") {
+        int gimp_fail = 0;
+        for (const auto& b : Blast::VV::run_mpm_gimp_benchmarks()) {
+            if (!b.pending && !b.passed) gimp_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (gimp_fail == 0) ? 0 : 1;
+    }
+
+    if (argc > 1 && (std::string(argv[1]) == "--nested-submesh" || std::string(argv[1]) == "--filter")) {
+        std::string filt = "";
+        if (std::string(argv[1]) == "--filter" && argc > 2) {
+            filt = argv[2];
+        } else if (std::string(argv[1]) == "--nested-submesh" && argc > 2) {
+            filt = argv[2];
+        }
+        int sub_fail = 0;
+        auto sub_res = Blast::VV::run_nested_submesh_benchmarks(filt);
+        for (const auto& b : sub_res) {
+            if (!b.pending && !b.passed) sub_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n";
+        }
+        return (sub_fail == 0 && !sub_res.empty()) ? 0 : 1;
+    }
+
     // Run Level 1
     std::cout << "[RUNNING] Level 1: Unit & Single-Element / Constitutive Benchmarks...\n";
     auto l1 = Blast::VV::run_level_1_benchmarks();
     all_results.insert(all_results.end(), l1.begin(), l1.end());
+
+    // Level 1 (3D MPM GIMP): Work-conjugacy & failed-particle lp stability
+    std::cout << "[RUNNING] Level 1: 3D MPM GIMP Work-Conjugacy & Domain Extent Suite...\n";
+    auto l1_gimp = Blast::VV::run_mpm_gimp_benchmarks();
+    all_results.insert(all_results.end(), l1_gimp.begin(), l1_gimp.end());
 
     // Run Material & Constitutive Audit Suite (VV-MAT-01 .. VV-MAT-12)
     std::cout << "[RUNNING] Material Constitutive & 5-Solver Parity Suite (VV-MAT-AUDIT)...\n";
@@ -84,6 +118,11 @@ int main(int argc, char** argv) {
     std::cout << "[RUNNING] Level 2: MPM block-sparse vs dense grid parity...\n";
     auto l2_spr = Blast::VV::run_mpm_sparse_grid_benchmarks();
     all_results.insert(all_results.end(), l2_spr.begin(), l2_spr.end());
+
+    // Level 1/2 (Nested 3D Finite Volume Submeshes): VV-SUB-00 .. VV-SUB-10
+    std::cout << "[RUNNING] Level 1/2: Static Nested 3D Finite Volume Submesh Benchmarks (VV-SUB)...\n";
+    auto l_sub = Blast::VV::run_nested_submesh_benchmarks();
+    all_results.insert(all_results.end(), l_sub.begin(), l_sub.end());
 
     // Level 1/2 (Lee-Tarver): SI rate constants, JWLReactant EOS, mixture rule (pop-plot pending)
     std::cout << "[RUNNING] Lee-Tarver Ignition & Growth / JWLReactant / mixture-rule verification...\n";

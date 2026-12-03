@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 490" width="860" height="490">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+    .title { font-size: 15px; font-weight: 600; fill: #f0f6fc; }
+    .subtitle { font-size: 11px; fill: #8b949e; }
+    .axis-label { font-size: 12px; fill: #8b949e; }
+    .tick { font-size: 10px; fill: #8b949e; }
+    .seam-label { font-size: 9.5px; fill: #79c0ff; }
+    .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 4,4; }
+    .seam { stroke: #388bfd; stroke-width: 1.1; stroke-dasharray: 3,3; opacity: 0.7; }
+    .axis-line { stroke: #484f58; stroke-width: 1.5; }
+    .corridor-yellow { fill: rgba(210, 153, 34, 0.18); }
+    .corridor-green { fill: rgba(46, 160, 67, 0.30); }
+  </style>
+  <rect width="860" height="490" fill="#0d1117" rx="8"/>
+  <text x="430" y="26" text-anchor="middle" class="title">VV-SUB-05: Nested 3D CPU vs CUDA Composite Pressure Parity (L0 - L1_A - L2_seam - L1_B - L0)</text>
+  <text x="430" y="45" text-anchor="middle" class="subtitle">Root 16x16x16 (dx0=0.10m) + L1_A/L1_B (R=2, dx1=0.05m) + L2_seam (R=2, dx2=0.025m), y=z=0.825m, 8 root steps (32 L2 substeps)</text>
+  <line x1="82" y1="426" x2="824" y2="426" class="grid"/>
+  <text x="74" y="430" text-anchor="end" class="tick">20</text>
+  <line x1="82" y1="354" x2="824" y2="354" class="grid"/>
+  <text x="74" y="358" text-anchor="end" class="tick">242</text>
+  <line x1="82" y1="283" x2="824" y2="283" class="grid"/>
+  <text x="74" y="287" text-anchor="end" class="tick">464</text>
+  <line x1="82" y1="211" x2="824" y2="211" class="grid"/>
+  <text x="74" y="215" text-anchor="end" class="tick">686</text>
+  <line x1="82" y1="140" x2="824" y2="140" class="grid"/>
+  <text x="74" y="144" text-anchor="end" class="tick">908</text>
+  <line x1="82" y1="68" x2="824" y2="68" class="grid"/>
+  <text x="74" y="72" text-anchor="end" class="tick">1130</text>
+  <line x1="82" y1="68" x2="82" y2="426" class="grid"/>
+  <text x="82" y="444" text-anchor="middle" class="tick">0.00</text>
+  <line x1="174.75" y1="68" x2="174.75" y2="426" class="grid"/>
+  <text x="174.75" y="444" text-anchor="middle" class="tick">0.20</text>
+  <line x1="267.50" y1="68" x2="267.50" y2="426" class="grid"/>
+  <text x="267.50" y="444" text-anchor="middle" class="tick">0.40</text>
+  <line x1="360.25" y1="68" x2="360.25" y2="426" class="grid"/>
+  <text x="360.25" y="444" text-anchor="middle" class="tick">0.60</text>
+  <line x1="453.00" y1="68" x2="453.00" y2="426" class="grid"/>
+  <text x="453.00" y="444" text-anchor="middle" class="tick">0.80</text>
+  <line x1="545.75" y1="68" x2="545.75" y2="426" class="grid"/>
+  <text x="545.75" y="444" text-anchor="middle" class="tick">1.00</text>
+  <line x1="638.50" y1="68" x2="638.50" y2="426" class="grid"/>
+  <text x="638.50" y="444" text-anchor="middle" class="tick">1.20</text>
+  <line x1="731.25" y1="68" x2="731.25" y2="426" class="grid"/>
+  <text x="731.25" y="444" text-anchor="middle" class="tick">1.40</text>
+  <line x1="824.00" y1="68" x2="824.00" y2="426" class="grid"/>
+  <text x="824.00" y="444" text-anchor="middle" class="tick">1.60</text>
+  <line x1="267.50" y1="68" x2="267.50" y2="426" class="seam"/>
+  <text x="267.50" y="62" text-anchor="middle" class="seam-label">L0|L1_A</text>
+  <line x1="360.25" y1="68" x2="360.25" y2="426" class="seam"/>
+  <text x="360.25" y="62" text-anchor="middle" class="seam-label">L1_A|L2</text>
+  <line x1="453.00" y1="68" x2="453.00" y2="426" class="seam"/>
+  <text x="453.00" y="62" text-anchor="middle" class="seam-label">L1_A|L1_B seam</text>
+  <line x1="545.75" y1="68" x2="545.75" y2="426" class="seam"/>
+  <text x="545.75" y="62" text-anchor="middle" class="seam-label">L2|L1_B</text>
+  <line x1="638.50" y1="68" x2="638.50" y2="426" class="seam"/>
+  <text x="638.50" y="62" text-anchor="middle" class="seam-label">L1_B|L0</text>
+  <path class="corridor-yellow" d="M 105.19 398.04 L 151.56 398.04 L 197.94 397.95 L 244.31 396.64 L 279.09 380.09 L 302.28 346.33 L 325.47 301.43 L 348.66 260.92 L 366.05 217.29 L 377.64 192.73 L 389.23 163.43 L 400.83 133.22 L 412.42 107.58 L 424.02 92.84 L 435.61 92.69 L 447.20 107.11 L 458.80 132.43 L 470.39 162.47 L 481.98 192.18 L 493.58 218.68 L 505.17 241.50 L 516.77 262.26 L 528.36 283.73 L 539.95 309.19 L 557.34 357.36 L 580.53 386.28 L 603.72 395.81 L 626.91 397.70 L 661.69 398.03 L 708.06 398.04 L 754.44 398.04 L 800.81 398.04 L 800.81 401.31 L 754.44 401.31 L 708.06 401.31 L 661.69 401.30 L 626.91 401.00 L 603.72 399.29 L 580.53 390.66 L 557.34 364.50 L 539.95 320.92 L 528.36 297.89 L 516.77 278.46 L 505.17 259.67 L 493.58 239.03 L 481.98 215.06 L 470.39 188.17 L 458.80 160.99 L 447.20 138.09 L 435.61 125.04 L 424.02 125.18 L 412.42 138.51 L 400.83 161.71 L 389.23 189.04 L 377.64 215.55 L 366.05 237.77 L 348.66 277.25 L 325.47 313.90 L 302.28 354.52 L 279.09 385.07 L 244.31 400.04 L 197.94 401.23 L 151.56 401.31 L 105.19 401.31 Z"/>
+  <path class="corridor-green" d="M 105.19 399.35 L 151.56 399.35 L 197.94 399.26 L 244.31 398.00 L 279.09 382.08 L 302.28 349.60 L 325.47 306.41 L 348.66 267.45 L 366.05 225.48 L 377.64 201.86 L 389.23 173.68 L 400.83 144.61 L 412.42 119.95 L 424.02 105.78 L 435.61 105.63 L 447.20 119.50 L 458.80 143.86 L 470.39 172.75 L 481.98 201.33 L 493.58 226.82 L 505.17 248.77 L 516.77 268.74 L 528.36 289.40 L 539.95 313.88 L 557.34 360.21 L 580.53 388.03 L 603.72 397.20 L 626.91 399.02 L 661.69 399.33 L 708.06 399.35 L 754.44 399.35 L 800.81 399.35 L 800.81 400.00 L 754.44 400.00 L 708.06 400.00 L 661.69 399.99 L 626.91 399.68 L 603.72 397.90 L 580.53 388.91 L 557.34 361.64 L 539.95 316.23 L 528.36 292.23 L 516.77 271.98 L 505.17 252.40 L 493.58 230.89 L 481.98 205.91 L 470.39 177.89 L 458.80 149.57 L 447.20 125.70 L 435.61 112.10 L 424.02 112.24 L 412.42 126.14 L 400.83 150.31 L 389.23 178.80 L 377.64 206.42 L 366.05 229.58 L 348.66 270.71 L 325.47 308.91 L 302.28 351.24 L 279.09 383.08 L 244.31 398.68 L 197.94 399.92 L 151.56 400.00 L 105.19 400.00 Z"/>
+  <path fill="none" stroke="#58a6ff" stroke-width="2.80" d="M 105.19 399.68 L 151.56 399.67 L 197.94 399.59 L 244.31 398.34 L 279.09 382.58 L 302.28 350.42 L 325.47 307.66 L 348.66 269.08 L 366.05 227.53 L 377.64 204.14 L 389.23 176.24 L 400.83 147.46 L 412.42 123.04 L 424.02 109.01 L 435.61 108.86 L 447.20 122.60 L 458.80 146.71 L 470.39 175.32 L 481.98 203.62 L 493.58 228.85 L 505.17 250.58 L 516.77 270.36 L 528.36 290.81 L 539.95 315.06 L 557.34 360.93 L 580.53 388.47 L 603.72 397.55 L 626.91 399.35 L 661.69 399.66 L 708.06 399.68 L 754.44 399.68 L 800.81 399.68 "/>
+  <path fill="none" stroke="#f0883e" stroke-width="2.00" stroke-dasharray="6,3" d="M 105.19 399.68 L 151.56 399.67 L 197.94 399.59 L 244.31 398.34 L 279.09 382.58 L 302.28 350.42 L 325.47 307.66 L 348.66 269.08 L 366.05 227.53 L 377.64 204.14 L 389.23 176.24 L 400.83 147.46 L 412.42 123.04 L 424.02 109.01 L 435.61 108.86 L 447.20 122.60 L 458.80 146.71 L 470.39 175.32 L 481.98 203.62 L 493.58 228.85 L 505.17 250.58 L 516.77 270.36 L 528.36 290.81 L 539.95 315.06 L 557.34 360.93 L 580.53 388.47 L 603.72 397.55 L 626.91 399.35 L 661.69 399.66 L 708.06 399.68 L 754.44 399.68 L 800.81 399.68 "/>
+  <path fill="none" stroke="#7ee787" stroke-width="1.80" stroke-dasharray="3,3" d="M 105.19 399.68 L 151.56 399.67 L 197.94 399.59 L 244.31 398.34 L 279.09 382.58 L 302.28 350.42 L 325.47 307.66 L 348.66 269.08 L 366.05 227.53 L 377.64 204.14 L 389.23 176.24 L 400.83 147.46 L 412.42 123.04 L 424.02 109.01 L 435.61 108.86 L 447.20 122.60 L 458.80 146.71 L 470.39 175.32 L 481.98 203.62 L 493.58 228.85 L 505.17 250.58 L 516.77 270.36 L 528.36 290.81 L 539.95 315.06 L 557.34 360.93 L 580.53 388.47 L 603.72 397.55 L 626.91 399.35 L 661.69 399.66 L 708.06 399.68 L 754.44 399.68 L 800.81 399.68 "/>
+  <path fill="none" stroke="#d2a8ff" stroke-width="1.60" stroke-dasharray="2,4" d="M 105.19 399.68 L 151.56 399.67 L 197.94 399.59 L 244.31 398.34 L 279.09 382.58 L 302.28 350.42 L 325.47 307.66 L 348.66 269.08 L 366.05 227.53 L 377.64 204.14 L 389.23 176.24 L 400.83 147.46 L 412.42 123.04 L 424.02 109.01 L 435.61 108.86 L 447.20 122.60 L 458.80 146.71 L 470.39 175.32 L 481.98 203.62 L 493.58 228.85 L 505.17 250.58 L 516.77 270.36 L 528.36 290.81 L 539.95 315.06 L 557.34 360.93 L 580.53 388.47 L 603.72 397.55 L 626.91 399.35 L 661.69 399.66 L 708.06 399.68 L 754.44 399.68 L 800.81 399.68 "/>
+  <circle cx="105.19" cy="399.68" r="3.0" fill="#f0883e"/>
+  <circle cx="105.19" cy="399.68" r="2.0" fill="#d2a8ff"/>
+  <circle cx="151.56" cy="399.67" r="3.0" fill="#f0883e"/>
+  <circle cx="151.56" cy="399.67" r="2.0" fill="#d2a8ff"/>
+  <circle cx="197.94" cy="399.59" r="3.0" fill="#f0883e"/>
+  <circle cx="197.94" cy="399.59" r="2.0" fill="#d2a8ff"/>
+  <circle cx="244.31" cy="398.34" r="3.0" fill="#f0883e"/>
+  <circle cx="244.31" cy="398.34" r="2.0" fill="#d2a8ff"/>
+  <circle cx="279.09" cy="382.58" r="3.0" fill="#f0883e"/>
+  <circle cx="279.09" cy="382.58" r="2.0" fill="#d2a8ff"/>
+  <circle cx="302.28" cy="350.42" r="3.0" fill="#f0883e"/>
+  <circle cx="302.28" cy="350.42" r="2.0" fill="#d2a8ff"/>
+  <circle cx="325.47" cy="307.66" r="3.0" fill="#f0883e"/>
+  <circle cx="325.47" cy="307.66" r="2.0" fill="#d2a8ff"/>
+  <circle cx="348.66" cy="269.08" r="3.0" fill="#f0883e"/>
+  <circle cx="348.66" cy="269.08" r="2.0" fill="#d2a8ff"/>
+  <circle cx="366.05" cy="227.53" r="3.0" fill="#f0883e"/>
+  <circle cx="366.05" cy="227.53" r="2.0" fill="#d2a8ff"/>
+  <circle cx="377.64" cy="204.14" r="3.0" fill="#f0883e"/>
+  <circle cx="377.64" cy="204.14" r="2.0" fill="#d2a8ff"/>
+  <circle cx="389.23" cy="176.24" r="3.0" fill="#f0883e"/>
+  <circle cx="389.23" cy="176.24" r="2.0" fill="#d2a8ff"/>
+  <circle cx="400.83" cy="147.46" r="3.0" fill="#f0883e"/>
+  <circle cx="400.83" cy="147.46" r="2.0" fill="#d2a8ff"/>
+  <circle cx="412.42" cy="123.04" r="3.0" fill="#f0883e"/>
+  <circle cx="412.42" cy="123.04" r="2.0" fill="#d2a8ff"/>
+  <circle cx="424.02" cy="109.01" r="3.0" fill="#f0883e"/>
+  <circle cx="424.02" cy="109.01" r="2.0" fill="#d2a8ff"/>
+  <circle cx="435.61" cy="108.86" r="3.0" fill="#f0883e"/>
+  <circle cx="435.61" cy="108.86" r="2.0" fill="#d2a8ff"/>
+  <circle cx="447.20" cy="122.60" r="3.0" fill="#f0883e"/>
+  <circle cx="447.20" cy="122.60" r="2.0" fill="#d2a8ff"/>
+  <circle cx="458.80" cy="146.71" r="3.0" fill="#f0883e"/>
+  <circle cx="458.80" cy="146.71" r="2.0" fill="#d2a8ff"/>
+  <circle cx="470.39" cy="175.32" r="3.0" fill="#f0883e"/>
+  <circle cx="470.39" cy="175.32" r="2.0" fill="#d2a8ff"/>
+  <circle cx="481.98" cy="203.62" r="3.0" fill="#f0883e"/>
+  <circle cx="481.98" cy="203.62" r="2.0" fill="#d2a8ff"/>
+  <circle cx="493.58" cy="228.85" r="3.0" fill="#f0883e"/>
+  <circle cx="493.58" cy="228.85" r="2.0" fill="#d2a8ff"/>
+  <circle cx="505.17" cy="250.58" r="3.0" fill="#f0883e"/>
+  <circle cx="505.17" cy="250.58" r="2.0" fill="#d2a8ff"/>
+  <circle cx="516.77" cy="270.36" r="3.0" fill="#f0883e"/>
+  <circle cx="516.77" cy="270.36" r="2.0" fill="#d2a8ff"/>
+  <circle cx="528.36" cy="290.81" r="3.0" fill="#f0883e"/>
+  <circle cx="528.36" cy="290.81" r="2.0" fill="#d2a8ff"/>
+  <circle cx="539.95" cy="315.06" r="3.0" fill="#f0883e"/>
+  <circle cx="539.95" cy="315.06" r="2.0" fill="#d2a8ff"/>
+  <circle cx="557.34" cy="360.93" r="3.0" fill="#f0883e"/>
+  <circle cx="557.34" cy="360.93" r="2.0" fill="#d2a8ff"/>
+  <circle cx="580.53" cy="388.47" r="3.0" fill="#f0883e"/>
+  <circle cx="580.53" cy="388.47" r="2.0" fill="#d2a8ff"/>
+  <circle cx="603.72" cy="397.55" r="3.0" fill="#f0883e"/>
+  <circle cx="603.72" cy="397.55" r="2.0" fill="#d2a8ff"/>
+  <circle cx="626.91" cy="399.35" r="3.0" fill="#f0883e"/>
+  <circle cx="626.91" cy="399.35" r="2.0" fill="#d2a8ff"/>
+  <circle cx="661.69" cy="399.66" r="3.0" fill="#f0883e"/>
+  <circle cx="661.69" cy="399.66" r="2.0" fill="#d2a8ff"/>
+  <circle cx="708.06" cy="399.68" r="3.0" fill="#f0883e"/>
+  <circle cx="708.06" cy="399.68" r="2.0" fill="#d2a8ff"/>
+  <circle cx="754.44" cy="399.68" r="3.0" fill="#f0883e"/>
+  <circle cx="754.44" cy="399.68" r="2.0" fill="#d2a8ff"/>
+  <circle cx="800.81" cy="399.68" r="3.0" fill="#f0883e"/>
+  <circle cx="800.81" cy="399.68" r="2.0" fill="#d2a8ff"/>
+  <line x1="82" y1="426" x2="824" y2="426" class="axis-line"/>
+  <line x1="82" y1="68" x2="82" y2="426" class="axis-line"/>
+  <text x="430" y="474" text-anchor="middle" class="axis-label">Composite Lineout Coordinate x (m)</text>
+  <text x="22" y="245" text-anchor="middle" transform="rotate(-90 22 245)" class="axis-label">Composite Pressure p(x) (kPa)</text>
+  <rect x="580" y="78" width="236" height="126" fill="#161b22" stroke="#30363d" rx="5"/>
+  <line x1="590" y1="96" x2="614" y2="96" stroke="#58a6ff" stroke-width="2.8"/>
+  <text x="622" y="100" font-size="10.5">CPU FP64_Multi Reference</text>
+  <line x1="590" y1="114" x2="614" y2="114" stroke="#f0883e" stroke-width="2.0" stroke-dasharray="6,3"/>
+  <text x="622" y="118" font-size="10.5">CUDA FP64_Multi (e_L2=3.28e-14)</text>
+  <line x1="590" y1="132" x2="614" y2="132" stroke="#7ee787" stroke-width="1.8" stroke-dasharray="3,3"/>
+  <text x="622" y="136" font-size="10.5">CPU FP32_Multi</text>
+  <line x1="590" y1="150" x2="614" y2="150" stroke="#d2a8ff" stroke-width="1.6" stroke-dasharray="2,4"/>
+  <text x="622" y="154" font-size="10.5">CUDA FP32_Multi (e_L2=2.60e-07)</text>
+  <rect x="590" y="164" width="24" height="10" fill="rgba(46,160,67,0.5)"/>
+  <text x="622" y="173" font-size="10">Acceptance Corridor ±1.0%</text>
+  <rect x="590" y="182" width="24" height="10" fill="rgba(210,153,34,0.35)"/>
+  <text x="622" y="191" font-size="10">Tolerance Corridor ±5.0%</text>
+</svg>
