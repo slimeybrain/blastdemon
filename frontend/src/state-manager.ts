@@ -35,7 +35,7 @@ export interface MaterialPresetDiff {
 const PRESET_METADATA_KEYS = new Set([
     'reference', 'category', 'provenance', 'test_method', 'description', 'notes', 'tags',
     'material_model', 'material_type', 'preset', 'base_preset', 'composition', 'name', 'color',
-    'transfer_scheme', 'smooth_plastic_strain', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target',
+    'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target',
     'domain_target', 'body_target', 'afterburn_provenance'
 ]);
 
@@ -414,6 +414,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
             applyPresetPhysicsToParameters(parameters, presetName, NODE_DEFAULT_PARAMETERS['Material']);
             if (parameters['transfer_scheme'] === undefined) parameters['transfer_scheme'] = TRANSFER_SCHEME_INHERIT;
             if (parameters['smooth_plastic_strain'] === undefined) parameters['smooth_plastic_strain'] = 'Default';
+            if (parameters['enable_crack_splitting'] === undefined) parameters['enable_crack_splitting'] = 'Default';
             parameters['provenance'] = presetData.provenance || 'experimental';
             parameters['reference'] = presetData.reference;
             if (presetData.test_method) parameters['test_method'] = presetData.test_method;
@@ -624,6 +625,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
 
     if (parameters['transfer_scheme'] === undefined) parameters['transfer_scheme'] = (node.type === 'Material') ? 'Default' : 'BSpline';
     if (node.type === 'Material' && parameters['smooth_plastic_strain'] === undefined) parameters['smooth_plastic_strain'] = 'Default';
+    if (node.type === 'Material' && parameters['enable_crack_splitting'] === undefined) parameters['enable_crack_splitting'] = 'Default';
     if (parameters['enable_heterogeneity'] === undefined) parameters['enable_heterogeneity'] = false;
     if (parameters['weibull_modulus'] === undefined) parameters['weibull_modulus'] = 0.0;
     if (parameters['weibull_scale'] === undefined) parameters['weibull_scale'] = 1.0;
@@ -1246,6 +1248,7 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         preset: 'Structural Steel (A36)',
         transfer_scheme: 'Default',
         smooth_plastic_strain: 'Default',
+        enable_crack_splitting: 'Default',
         solid_model: 'Mie-Grüneisen Shock Reactant',
         burn_model: 'Programmed Wavefront Burn',
         product_model: 'JWL Product Gas',
@@ -2008,6 +2011,7 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         space_time_scheme: 'Leapfrog',
         flip_blend: 0.95,
         smooth_plastic_strain: true,
+        enable_crack_splitting: false,
         contact_method: 'Single-Velocity',
         bardenhagen_grouping_policy: 'Per-Object Independent',
         bardenhagen_initial_tie: true,

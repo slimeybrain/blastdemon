@@ -2510,6 +2510,7 @@ export class PropertyEditor {
             'coupler_mode': ['Bonded (Single-Velocity)', 'Independent (Bardenhagen)'],
             'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
             'enable_impact_welding': ['Disabled', 'Enabled'],
+            'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
             'enable_frictional_heating': ['Disabled', 'Enabled'],
             'enable_thermal_conduction': ['Disabled', 'Enabled'],
             'bardenhagen_initial_tie': ['Disabled', 'Enabled'],
@@ -5084,7 +5085,7 @@ export class PropertyEditor {
                     if (node.parameters['detonation_energy'] === undefined) updates['detonation_energy'] = 4.29e6;
                 }
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (node.type === 'STLGeometry') {
@@ -5465,7 +5466,7 @@ export class PropertyEditor {
             'enable_strain_erosion', 'enable_stress_erosion', 'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid',
             'enable_heterogeneity', 'enable_anisotropy', 'kc_auto_generate',
             'dimension', 'charge_shape', 'init_mode', 'velocity_scheme', 'trigger_type',
-            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode'
+            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting', 'enable_dem_contact', 'dem_contact_mode'
         ];
         this.render(structuralKeys.includes(key));
     }

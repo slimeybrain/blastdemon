@@ -619,6 +619,21 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
             else mat.smooth_plastic_strain = -1; // "Default"
         }
     }
+    mat.enable_crack_splitting = -1; // Inherit domain default unless explicitly specified on material
+    if (obj.contains("enable_crack_splitting")) {
+        const auto& ecs = obj["enable_crack_splitting"];
+        if (ecs.is_boolean()) {
+            mat.enable_crack_splitting = ecs.get<bool>() ? 1 : 0;
+        } else if (ecs.is_number_integer()) {
+            int v = ecs.get<int>();
+            mat.enable_crack_splitting = (v < 0) ? -1 : (v > 0 ? 1 : 0);
+        } else if (ecs.is_string()) {
+            std::string s = ecs.get<std::string>();
+            if (s == "Enabled" || s == "true" || s == "1") mat.enable_crack_splitting = 1;
+            else if (s == "Disabled" || s == "false" || s == "0") mat.enable_crack_splitting = 0;
+            else mat.enable_crack_splitting = -1; // "Default"
+        }
+    }
 
     // Transfer scheme: the frontend resolves object > material > domain and sends an EXPLICIT scheme per object.
     // 'Default' / absent means "inherit the solver (domain) scheme" (-1). Any other unrecognised string is a hard
@@ -6658,11 +6673,13 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
     bool enable_impact_welding = get_json_bool(msg, "enable_impact_welding", false);
     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
+    bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
     if (global_solver_mpm_3d_cuda) {
         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
+        global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
         global_solver_mpm_3d_cuda->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
         global_solver_mpm_3d_cuda->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
         global_solver_mpm_3d_cuda->uploadMaterialTableToDevice();
@@ -6672,6 +6689,7 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
         global_solver_mpm_3d->setImpactWelding(enable_impact_welding);
         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
+        global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
         global_solver_mpm_3d->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
         global_solver_mpm_3d->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
         global_solver_mpm_3d->particleToGrid();
@@ -7886,6 +7904,7 @@ int main() {
                     bool enable_impact_welding = get_json_bool(msg, "enable_impact_welding", false);
                     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
                     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
+                    bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
 
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setTransferScheme(ts);
@@ -7898,6 +7917,7 @@ int main() {
                         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
+                        global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
                         global_solver_mpm_3d_cuda->setSdfBarrier(enable_sdf_barrier, sdf_restitution, sdf_friction, sdf_skin);
                     } else {
                         global_solver_mpm_3d->setTransferScheme(ts);
@@ -7910,6 +7930,7 @@ int main() {
                         global_solver_mpm_3d->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
+                        global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
                         global_solver_mpm_3d->setSdfBarrier(enable_sdf_barrier, sdf_restitution, sdf_friction, sdf_skin);
                     }
 
@@ -8957,6 +8978,7 @@ int main() {
                     bool enable_impact_welding = get_json_bool(msg, "enable_impact_welding", false);
                     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
                     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
+                    bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
 
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setTransferScheme(ts);
@@ -8969,6 +8991,7 @@ int main() {
                         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
+                        global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
                     } else {
                         global_solver_mpm_3d->setTransferScheme(ts);
                         global_solver_mpm_3d->setVelocityScheme(vs);
@@ -8980,6 +9003,7 @@ int main() {
                         global_solver_mpm_3d->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
+                        global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
                     }
 
                     auto mpm_bc1 = parse_bc_mpm3d(msg.value("bc_x_min", "Reflecting"));

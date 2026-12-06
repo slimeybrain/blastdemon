@@ -543,6 +543,12 @@ export function serializeMPMObjectsWithSleeve(
         if (resolvedSmooth !== undefined) {
             objParams['smooth_plastic_strain'] = resolvedSmooth;
         }
+        const matDfgs = matNode?.parameters?.enable_crack_splitting;
+        const domDfgs = mpmDomain?.parameters?.enable_crack_splitting;
+        const resolvedDfgs = resolveSmooth(matDfgs) ?? resolveSmooth(domDfgs);
+        if (resolvedDfgs !== undefined) {
+            objParams['enable_crack_splitting'] = resolvedDfgs;
+        }
         if (!objParams['particle_distribution'] && domainParticleDist) {
             objParams['particle_distribution'] = domainParticleDist;
         }
@@ -1947,7 +1953,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
 
     const booleanKeys = [
         'enabled', 'afterburn_enabled', 'smooth_plastic_strain', 'enable_sdf_barrier', 'enable_dem_contact', 'bardenhagen_initial_tie',
-        'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction',
+        'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting',
         'export_ascii', 'export_binary', 'export_hdf5',
         'include_header', 'qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy',
         'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_materials', 'qty_water', 'qty_soil',
@@ -1970,7 +1976,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
             const num = Number(value);
             return isNaN(num) ? value : num;
         }
-        if (key === 'smooth_plastic_strain' && value === 'Default') {
+        if ((key === 'smooth_plastic_strain' || key === 'enable_crack_splitting') && value === 'Default') {
             return 'Default';
         }
         if (booleanKeys.includes(key)) {
@@ -4713,7 +4719,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     'xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax', 'x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max',
                     'cell_size', 'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max',
                     'ppc', 'particle_distribution', 'boundary_filling', 'mpm_sparse_grid', 'sparse_grid',
-                    'contact_method', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction',
+                    'contact_method', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting',
                     'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'transfer_scheme', 'gravity_x', 'gravity_y', 'gravity_z'
                 ];
                 if (mpmDomain) {

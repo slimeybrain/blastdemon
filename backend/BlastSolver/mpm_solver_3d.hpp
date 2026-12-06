@@ -220,6 +220,7 @@ struct MaterialTable3D {
     bool directional_crack_band{true};   // Bažant crack band angle normalization against mesh bias
     float nonlocal_radius{0.05f};         // Non-local damage interaction radius (m) (0.05m for concrete, 0.0 for metals)
     int smooth_plastic_strain{-1};        // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material nonlocal smoothing)
+    int enable_crack_splitting{-1};       // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material DFGS crack splitting)
     bool enable_cohesive_splitting{false};// Topological cohesive facet node-splitting per material
     float cohesive_fracture_energy{1000.0f}; // Mode-I/II cohesive fracture energy G_c (J/m^2)
 
@@ -536,6 +537,24 @@ struct alignas(32) MPMGridNode3D {
 
     static constexpr float MIN_MASS = 1.0e-20f;
     float v(int i) const { return m > MIN_MASS ? p[i] / m : 0.0f; }
+};
+
+// Damage-Field Gradient Splitting (DFGS, Homel & Herbold 2017) per-node state.
+// Allocated ONLY when enable_crack_splitting == true (0 bytes overhead when disabled).
+struct alignas(16) DFGSNode3D {
+    float d_weighted{0.0f};            // Pass 1: sum_p N_Ip m_p D_p -> normalized nodal damage D_I
+    float d_w{0.0f};                   // Pass 1: sum_p N_Ip m_p D_p^2 (crack ridge centroid weight)
+    float d_max{0.0f};                 // Pass 1: max_p D_p touching node I
+    float alpha_sep{0.0f};             // Pass 2: crack separation factor in [0, 1]; 0 = unsplit
+    float x_d[3]{0.0f, 0.0f, 0.0f};    // Crack ridge centroid x_D_I in domain-local coords
+    float g[3]{0.0f, 0.0f, 0.0f};      // 26-point isotropic damage gradient grad(D_I)
+    float n[3]{0.0f, 0.0f, 0.0f};      // Unit crack plane normal from 3x3 structure tensor S_I
+    float m_side[2]{0.0f, 0.0f};       // Split nodal masses (side 0 = +, side 1 = -)
+    float p_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float f_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float v_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float dv_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float _pad{0.0f};
 };
 
 enum class MPMBoundaryCondition3D {
@@ -866,6 +885,8 @@ public:
     bool getEnableFrictionalHeating() const { return m_enable_frictional_heating; }
     void setThermalConduction(bool enable) { m_enable_thermal_conduction = enable; }
     bool getEnableThermalConduction() const { return m_enable_thermal_conduction; }
+    void setCrackSplitting(bool enable) { m_enable_crack_splitting = enable; }
+    bool getEnableCrackSplitting() const { return m_enable_crack_splitting; }
 
     // Retained for backward API compatibility (Clean Single-Grid Continuum Contact)
     void setSdfBarrier([[maybe_unused]] bool enable = false,
@@ -953,6 +974,8 @@ private:
     std::vector<unsigned int> m_tie_mask;   // per-field bit mask of tied fields (see initial_contact_tie.hpp)
     bool m_enable_frictional_heating{false};
     bool m_enable_thermal_conduction{false};
+    bool m_enable_crack_splitting{false};
+    std::vector<DFGSNode3D> m_dfgs_grid;
     bool m_enable_dem_contact{false};
     float m_dem_friction{0.20f};
     float m_dem_restitution{0.0f};

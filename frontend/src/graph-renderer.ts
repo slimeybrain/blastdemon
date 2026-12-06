@@ -5158,6 +5158,7 @@ export class GraphRenderer {
                 'coupler_mode': ['Bonded (Single-Velocity)', 'Independent (Bardenhagen)'],
                 'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
                 'enable_impact_welding': ['Disabled', 'Enabled'],
+                'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
                 'enable_frictional_heating': ['Disabled', 'Enabled'],
                 'enable_thermal_conduction': ['Disabled', 'Enabled'],
                 'bardenhagen_initial_tie': ['Disabled', 'Enabled'],
@@ -5942,6 +5943,7 @@ export class GraphRenderer {
                             if (presetData) {
                                 const currentTs = node.parameters['transfer_scheme'];
                                 const currentSps = node.parameters['smooth_plastic_strain'];
+                                const currentDfgs = node.parameters['enable_crack_splitting'];
                                 Object.assign(updates, presetData);
                                 if (currentTs !== undefined) {
                                     updates['transfer_scheme'] = currentTs;
@@ -5949,6 +5951,7 @@ export class GraphRenderer {
                                     updates['transfer_scheme'] = 'Default';
                                 }
                                 updates['smooth_plastic_strain'] = (currentSps !== undefined) ? currentSps : 'Default';
+                                updates['enable_crack_splitting'] = (currentDfgs !== undefined) ? currentDfgs : 'Default';
                                 if (presetData.category === 'Ideal Gas Presets') {
                                     updates['material_type'] = 'Air';
                                     updates['material_model'] = 'Ideal Gas';
@@ -6090,7 +6093,7 @@ export class GraphRenderer {
                                     }
                                 }
                             }
-                        } else if (node.type === 'Material' && !['preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
+                        } else if (node.type === 'Material' && !['preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting'].includes(key)) {
                             updates['preset'] = 'Custom';
                             updates['provenance'] = 'user';
                         } else if (node.type === 'FEMObject3D' && (key === 'shape_type' || key === 'mesh_source')) {
@@ -6201,7 +6204,7 @@ export class GraphRenderer {
                         updates['ambient_rho'] = Number(newVal);
                         updates['preset'] = 'Custom';
                         updates['provenance'] = 'user';
-                    } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
+                    } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting'].includes(key)) {
                         updates['preset'] = 'Custom';
                         updates['provenance'] = 'user';
                     }

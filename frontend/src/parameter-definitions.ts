@@ -1199,6 +1199,13 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         shortDesc: 'Per-material / domain integral-conserving nonlocal plastic strain smoothing',
         detailedDesc: 'Applies mass-weighted spherical Gaussian smoothing (R = max(nonlocal_radius, 1.25 × dx)) to intact-particle equivalent plastic strain on the background grid, driving integral-conserving nonlocal damage increments to prevent 1-cell Cartesian grid locking. Already-failed particles (D >= 0.99) are excluded so loose debris never bleeds damage into intact fragment edges. On Material nodes, select Default to inherit the domain setting, Enabled for thick target plates, or Disabled for thin jackets requiring razor-sharp local fracture.'
     },
+    'enable_crack_splitting': {
+        key: 'enable_crack_splitting',
+        label: 'Damage-Field Crack Splitting (DFGS)',
+        category: 'MPM Particle Mechanics',
+        shortDesc: 'Splits cracked grid nodes into two local velocity fields (Homel & Herbold 2017) for sharp, zero-thickness 3D fracture edges',
+        detailedDesc: 'Enables Damage-Field Gradient Splitting (DFGS) on cracked single-material solid grid nodes (D_max >= 0.70). Computes the 26-point isotropic damage gradient and 3×3 structure tensor to extract the local crack plane normal n_I and ridge centroid x_D_I, splitting particles on opposite sides of the crack into two independent velocity fields (v_+, v_-). Opening mode smoothly transitions from cohesive bonding to free separation across D ∈ [0.70, 0.99]; closing mode enforces exact conservative Bardenhagen non-penetration and Coulomb friction (m_+ v_+ + m_- v_- == m_tot v_cm). Eliminates cross-crack numerical glue and APIC velocity-gradient bleed for crisp, discrete fragment edges. On Material nodes, select Default to inherit the MPMDomain3D setting, Enabled to opt-in brittle/hard fracturing materials, or Disabled to opt-out ductile/granular layers.'
+    },
     'enable_sdf_barrier': {
         key: 'enable_sdf_barrier',
         label: 'Grid Solid SDF Barrier',
@@ -6652,7 +6659,7 @@ export function getParamKeysForNode(
     } else if (nodeType === 'CFDSolver2D') {
         keys = ['ambient_air_material', 'explosive_charge', 'device', 'precision', 'connected_detonators', 'init_mode', 'space_time_scheme', 'flux_scheme', 'cfl', 'endtime', 'mesh_type', 'amr_max_levels', 'amr_threshold', 'amr_coarsen_ratio'];
     } else if (nodeType === 'MPMDomain3D') {
-        keys = ['device', 'precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale', 'cfl', 'endtime'];
+        keys = ['device', 'precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale', 'cfl', 'endtime'];
     } else if (nodeType === 'MPMDomain2D') {
         keys = ['precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'cfl', 'endtime'];
     } else if (nodeType === 'MPMObject2D') {

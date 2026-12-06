@@ -5475,7 +5475,8 @@ export class PipelineBrowser {
                 const cm = String(node.parameters.contact_method || 'Single-Velocity');
                 const isBard = cm.includes('Bardenhagen') || cm.includes('Multi-Velocity');
                 const weldTag = node.parameters.enable_impact_welding ? ' · Weld' : '';
-                return isBard ? `${dev} MPM · ${ts} (Multi-Vel${weldTag})` : `${dev} MPM · ${ts}${weldTag}`;
+                const splitTag = node.parameters.enable_crack_splitting ? ' · DFGS' : '';
+                return isBard ? `${dev} MPM · ${ts} (Multi-Vel${weldTag}${splitTag})` : `${dev} MPM · ${ts}${weldTag}${splitTag}`;
             }
             case 'Material':
             case 'MPMMaterialSteel' as any:
@@ -5625,6 +5626,9 @@ export class PipelineBrowser {
         const effectivePreset = (node.parameters.preset && node.parameters.preset !== 'Custom')
             ? node.parameters.preset
             : diff.basePreset;
+        const dfgsParam = node.parameters.enable_crack_splitting;
+        const dfgsSuffix = (dfgsParam === 'Enabled' || dfgsParam === true) ? ' · DFGS'
+            : (dfgsParam === 'Disabled' || dfgsParam === false) ? ' · No-DFGS' : '';
         if (effectivePreset) {
             let shortName = effectivePreset;
             if (effectivePreset.includes('Water') || effectivePreset.includes('Tait')) shortName = 'Tait Water';
@@ -5634,7 +5638,7 @@ export class PipelineBrowser {
             else if (effectivePreset.includes('Concrete')) shortName = 'Concrete';
             else if (effectivePreset.includes('Soil') || effectivePreset.includes('Sand')) shortName = 'Soil';
             else if (effectivePreset.length > 14) shortName = effectivePreset.slice(0, 13) + '…';
-            return `${shortName}${modSuffix}`;
+            return `${shortName}${modSuffix}${dfgsSuffix}`;
         }
 
         const matModel = node.parameters.material_model;
@@ -6398,11 +6402,13 @@ export class PipelineBrowser {
                 const weld = Boolean(node.parameters?.enable_impact_welding);
                 const fricHeat = Boolean(node.parameters?.enable_frictional_heating);
                 const cond = Boolean(node.parameters?.enable_thermal_conduction);
+                const crackSplit = Boolean(node.parameters?.enable_crack_splitting);
                 const groupingPolicy = String(node.parameters?.bardenhagen_grouping_policy || 'Per-Object Independent');
                 const initialTie = node.parameters?.bardenhagen_initial_tie !== false;
                 const contactChip = document.createElement('span');
                 contactChip.className = 'pipeline-conn-chip connected';
                 const flags: string[] = [];
+                if (crackSplit) flags.push('DFGS');
                 if (weld) flags.push('Weld');
                 if (fricHeat) flags.push('FricHeat');
                 if (cond) flags.push('Cond');
@@ -6410,13 +6416,14 @@ export class PipelineBrowser {
                 const flagSuffix = flags.length > 0 ? ` [${flags.join('+')}]` : '';
                 const cmShort = isBard ? 'Multi-Vel' : (isDem ? 'DEM' : 'Single-Vel');
                 contactChip.textContent = `🔥 ${cmShort}${flagSuffix}`;
-                contactChip.title = `MPM 3D Contact & Fusion Physics: ${cm}${flagSuffix} (Grouping: ${groupingPolicy}). Click to configure contact method, Bardenhagen velocity grouping, impact welding, frictional heating, and thermal conduction.`;
+                contactChip.title = `MPM 3D Contact, Crack Splitting & Fusion Physics: ${cm}${flagSuffix} (Grouping: ${groupingPolicy}). Click to configure contact method, DFGS crack-field splitting, Bardenhagen velocity grouping, impact welding, frictional heating, and thermal conduction.`;
                 contactChip.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const candidates = [
                         { id: 'single_vel', label: 'Single-Velocity (Standard MPM)', sublabel: 'Continuous shared velocity field' },
                         { id: 'bardenhagen_std', label: 'Multi-Velocity (Bardenhagen)', sublabel: 'Separable Coulomb contact without welding' },
                         { id: 'bardenhagen_weld_full', label: 'Multi-Velocity + Full Impact Welding', sublabel: 'Enables Impact Welding + Frictional Heating + Thermal Conduction' },
+                        { id: 'toggle_crack_split', label: `${crackSplit ? '✓ ' : ''}Toggle Crack Splitting (DFGS)`, sublabel: `Currently ${crackSplit ? 'Enabled' : 'Disabled'} (Homel & Herbold damage-field velocity splitting for sharp, discrete fragment edges)` },
                         { id: 'policy_per_obj', label: `${groupingPolicy === 'Per-Object Independent' ? '✓ ' : ''}Grouping: Per-Object Independent`, sublabel: 'Each uncoupled MPMObject3D gets its own velocity field' },
                         { id: 'policy_by_mat', label: `${groupingPolicy === 'By Material Node' ? '✓ ' : ''}Grouping: By Material Node`, sublabel: 'Uncoupled parts sharing a Material node share a velocity field' },
                         { id: 'toggle_initial_tie', label: `${initialTie ? '✓ ' : ''}Toggle Initial-Contact Tie`, sublabel: `Currently ${initialTie ? 'Enabled' : 'Disabled'} (tie touching co-moving bodies at t = 0; avoids spurious contact plasticity at conformal interfaces)` },
@@ -6428,7 +6435,7 @@ export class PipelineBrowser {
                     const currentPresetId = isBard ? (weld && fricHeat && cond ? 'bardenhagen_weld_full' : 'bardenhagen_std') : 'single_vel';
                     this.showQuickAssignPopup({
                         anchorEl: contactChip,
-                        title: 'MPM Contact & Impact Welding',
+                        title: 'MPM Contact, Crack Splitting & Welding',
                         currentId: currentPresetId,
                         candidateNodes: candidates,
                         model,
@@ -6451,6 +6458,8 @@ export class PipelineBrowser {
                                 nextParams.enable_impact_welding = true;
                                 nextParams.enable_frictional_heating = true;
                                 nextParams.enable_thermal_conduction = true;
+                            } else if (selectedId === 'toggle_crack_split') {
+                                nextParams.enable_crack_splitting = !crackSplit;
                             } else if (selectedId === 'policy_per_obj') {
                                 nextParams.bardenhagen_grouping_policy = 'Per-Object Independent';
                             } else if (selectedId === 'policy_by_mat') {

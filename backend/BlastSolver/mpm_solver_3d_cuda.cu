@@ -387,6 +387,7 @@ constexpr int MPM_MAT_TAG_EMPTY = -1;
 constexpr int MPM_MAT_TAG_MULTI = -2;
 constexpr int MPM_P2G_SCATTER = 0;
 constexpr int MPM_P2G_TAG = 1;
+constexpr int MPM_P2G_DFGS_SPLIT = 2;
 
 // Stencil weight thresholds for compact multi-material P2G:
 // SCATTER ignores contributions below 1.0e-7f.
@@ -497,6 +498,380 @@ __global__ void kernel_reset_mat_tags_3d(int* d_mat_tag, const int* active_nodes
     const long long s_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
     if (s_slot < 0) return;
     d_mat_tag[s_slot] = MPM_MAT_TAG_EMPTY;
+}
+
+// =================================================================================================
+// Damage-Field Gradient Splitting (DFGS, Homel & Herbold 2017) — CUDA Kernels & Helpers
+// Splits cracked single-material grid nodes into two local velocity fields (side 0 = +, side 1 = -)
+// along the local crack plane (x_D_I, n_I) extracted from the 3x3 damage-gradient structure tensor.
+// Conserves linear momentum identically (m_+ v_+ + m_- v_- == m_tot v_cm) in both opening & closing.
+// =================================================================================================
+__device__ __forceinline__ void dfgs_scatter_damage(
+    DFGSNode3D* d_dfgs, size_t node_idx, float w_m, float p_damage,
+    float px, float py, float pz)
+{
+    if (!d_dfgs || p_damage <= 0.05f) return;
+    DFGSNode3D& dn = d_dfgs[node_idx];
+    const float wd = w_m * p_damage;
+    const float wd2 = wd * p_damage;
+    atomicAdd(&dn.d_weighted, wd);
+    atomicAdd(&dn.d_w, wd2);
+    atomicAdd(&dn.x_d[0], wd2 * px);
+    atomicAdd(&dn.x_d[1], wd2 * py);
+    atomicAdd(&dn.x_d[2], wd2 * pz);
+    // Non-negative IEEE-754 floats preserve order under signed 32-bit int comparison.
+    atomicMax(reinterpret_cast<int*>(&dn.d_max), __float_as_int(p_damage));
+}
+
+__device__ __forceinline__ void dfgs_scatter_split_node(
+    DFGSNode3D* d_dfgs, size_t node_idx, float px, float py, float pz,
+    float w_m, float mom_x, float mom_y, float mom_z,
+    float f_x, float f_y, float f_z)
+{
+    DFGSNode3D& dn = d_dfgs[node_idx];
+    if (dn.alpha_sep <= 0.0f) return;
+    const float dot_n = (px - dn.x_d[0]) * dn.n[0]
+                      + (py - dn.x_d[1]) * dn.n[1]
+                      + (pz - dn.x_d[2]) * dn.n[2];
+    const int side = (dot_n >= 0.0f) ? 0 : 1;
+    atomicAdd(&dn.m_side[side], w_m);
+    atomicAdd(&dn.p_side[side][0], mom_x);
+    atomicAdd(&dn.p_side[side][1], mom_y);
+    atomicAdd(&dn.p_side[side][2], mom_z);
+    atomicAdd(&dn.f_side[side][0], f_x);
+    atomicAdd(&dn.f_side[side][1], f_y);
+    atomicAdd(&dn.f_side[side][2], f_z);
+}
+
+__device__ __forceinline__ bool dfgs_override_kinematics(
+    const DFGSNode3D* d_dfgs, size_t node_idx, float px, float py, float pz,
+    float& n_vx, float& n_vy, float& n_vz,
+    float& delta_vx, float& delta_vy, float& delta_vz)
+{
+    if (!d_dfgs) return false;
+    const DFGSNode3D& dn = d_dfgs[node_idx];
+    if (dn.alpha_sep <= 0.0f) return false;
+    const float dot_n = (px - dn.x_d[0]) * dn.n[0]
+                      + (py - dn.x_d[1]) * dn.n[1]
+                      + (pz - dn.x_d[2]) * dn.n[2];
+    const int side = (dot_n >= 0.0f) ? 0 : 1;
+    if (dn.m_side[side] <= 1.0e-20f) return false;
+    n_vx = dn.v_side[side][0];
+    n_vy = dn.v_side[side][1];
+    n_vz = dn.v_side[side][2];
+    delta_vx = dn.dv_side[side][0];
+    delta_vy = dn.dv_side[side][1];
+    delta_vz = dn.dv_side[side][2];
+    return true;
+}
+
+__global__ void kernel_clear_dfgs_3d(DFGSNode3D* d_dfgs, const int* active_nodes, int num_active,
+                                     MPMGridView3D gv = {}) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_active) return;
+    int logical_idx = active_nodes[idx];
+    const long long s_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
+    if (s_slot < 0) return;
+    d_dfgs[s_slot] = DFGSNode3D{};
+}
+
+// Pass 1: Normalize nodal damage D_I = d_weighted / m_I and compute 26-point isotropic Sobel gradient g_I.
+__global__ void kernel_dfgs_damage_grad_3d(const MPMGridNode3D* grid, DFGSNode3D* d_dfgs,
+                                           int nx, int ny, int nz, float dx, float dy, float dz,
+                                           const int* active_nodes, int num_active,
+                                           MPMGridView3D gv = {}) {
+    int aidx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (aidx >= num_active) return;
+    int logical_idx = active_nodes[aidx];
+    const long long s_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
+    if (s_slot < 0) return;
+    const size_t idx = static_cast<size_t>(s_slot);
+
+    const int i = logical_idx / (ny * nz);
+    const int rem = logical_idx - i * (ny * nz);
+    const int j = rem / nz;
+    const int k = rem - j * nz;
+
+    auto resolve_nb = [&](int ni, int nj, int nk) -> long long {
+        if (ni < 0 || ni >= nx || nj < 0 || nj >= ny || nk < 0 || nk >= nz) return -1;
+        if (gv.nx > 0) return gv.slotIndex(ni, nj, nk);
+        return static_cast<long long>((static_cast<size_t>(ni) * ny + nj) * nz + nk);
+    };
+
+    auto damage_at = [&](long long sl) -> float {
+        if (sl < 0) return 0.0f;
+        const float m = grid[sl].m;
+        if (m <= 1.0e-20f) return 0.0f;
+        return fminf(fmaxf(d_dfgs[sl].d_weighted / m, 0.0f), 1.0f);
+    };
+
+    constexpr float w_iso[4] = {0.0f, 16.0f, 4.0f, 1.0f};
+    float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+    for (int di = -1; di <= 1; ++di) {
+        for (int dj = -1; dj <= 1; ++dj) {
+            for (int dk = -1; dk <= 1; ++dk) {
+                const int L1 = abs(di) + abs(dj) + abs(dk);
+                if (L1 == 0) continue;
+                const float d_nb = damage_at(resolve_nb(i + di, j + dj, k + dk));
+                if (d_nb <= 0.0f) continue;
+                const float w = w_iso[L1] * d_nb;
+                sx += static_cast<float>(di) * w;
+                sy += static_cast<float>(dj) * w;
+                sz += static_cast<float>(dk) * w;
+            }
+        }
+    }
+    d_dfgs[idx].g[0] = sx / (72.0f * dx);
+    d_dfgs[idx].g[1] = sy / (72.0f * dy);
+    d_dfgs[idx].g[2] = sz / (72.0f * dz);
+}
+
+// Pass 2: Build 3x3 damage-gradient structure tensor S_I = sum_J w_J (g_J (x) g_J) on cracked nodes,
+// extract unit crack plane normal n_I (dominant eigenvector), normalize crack center x_D_I, and set alpha_sep.
+__global__ void kernel_dfgs_compute_planes_3d(const MPMGridNode3D* grid, DFGSNode3D* d_dfgs,
+                                              int nx, int ny, int nz,
+                                              const int* active_nodes, int num_active,
+                                              const int* d_mat_tag, int num_materials,
+                                              int* d_any_split,
+                                              MPMGridView3D gv = {}) {
+    int aidx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (aidx >= num_active) return;
+    int logical_idx = active_nodes[aidx];
+    const long long s_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
+    if (s_slot < 0) return;
+    const size_t idx = static_cast<size_t>(s_slot);
+
+    DFGSNode3D& dn = d_dfgs[idx];
+    dn.alpha_sep = 0.0f;
+
+    // Only split single-material solid nodes touched by high-damage particles (D_max >= 0.70,
+    // aligned with Lemaitre softening onset). Multi-material contact nodes are already split by Bardenhagen.
+    if (dn.d_max < 0.70f || dn.d_w <= 1.0e-20f || grid[idx].m_solid <= 0.5f * grid[idx].m) return;
+    if (d_mat_tag && d_mat_tag[idx] >= num_materials) return;
+
+    const int i = logical_idx / (ny * nz);
+    const int rem = logical_idx - i * (ny * nz);
+    const int j = rem / nz;
+    const int k = rem - j * nz;
+
+    auto resolve_nb = [&](int ni, int nj, int nk) -> long long {
+        if (ni < 0 || ni >= nx || nj < 0 || nj >= ny || nk < 0 || nk >= nz) return -1;
+        if (gv.nx > 0) return gv.slotIndex(ni, nj, nk);
+        return static_cast<long long>((static_cast<size_t>(ni) * ny + nj) * nz + nk);
+    };
+
+    // Symmetric 3x3 structure tensor S = sum w_J (g_J outer g_J) over 3x3x3 neighborhood
+    constexpr float w_st[4] = {8.0f, 4.0f, 2.0f, 1.0f};
+    float s00 = 0.0f, s01 = 0.0f, s02 = 0.0f;
+    float s11 = 0.0f, s12 = 0.0f, s22 = 0.0f;
+    for (int di = -1; di <= 1; ++di) {
+        for (int dj = -1; dj <= 1; ++dj) {
+            for (int dk = -1; dk <= 1; ++dk) {
+                const long long nb = (di == 0 && dj == 0 && dk == 0) ? s_slot : resolve_nb(i + di, j + dj, k + dk);
+                if (nb < 0) continue;
+                const float gx = d_dfgs[nb].g[0];
+                const float gy = d_dfgs[nb].g[1];
+                const float gz = d_dfgs[nb].g[2];
+                const float w = w_st[abs(di) + abs(dj) + abs(dk)];
+                s00 += w * gx * gx;
+                s01 += w * gx * gy;
+                s02 += w * gx * gz;
+                s11 += w * gy * gy;
+                s12 += w * gy * gz;
+                s22 += w * gz * gz;
+            }
+        }
+    }
+
+    const float tr = s00 + s11 + s22;
+    if (tr <= 1.0e-12f) return; // Uniform damage cloud (no crack plane orientation)
+
+    // Pick the column of S with largest L2 norm as power-iteration seed (guaranteed non-orthogonal to e1)
+    const float c0 = s00 * s00 + s01 * s01 + s02 * s02;
+    const float c1 = s01 * s01 + s11 * s11 + s12 * s12;
+    const float c2 = s02 * s02 + s12 * s12 + s22 * s22;
+    float vx, vy, vz;
+    if (c0 >= c1 && c0 >= c2) { vx = s00; vy = s01; vz = s02; }
+    else if (c1 >= c2)        { vx = s01; vy = s11; vz = s12; }
+    else                      { vx = s02; vy = s12; vz = s22; }
+
+    float vlen = sqrtf(vx * vx + vy * vy + vz * vz);
+    if (vlen <= 1.0e-20f) return;
+    vx /= vlen; vy /= vlen; vz /= vlen;
+
+    for (int it = 0; it < 10; ++it) {
+        float nx_v = s00 * vx + s01 * vy + s02 * vz;
+        float ny_v = s01 * vx + s11 * vy + s12 * vz;
+        float nz_v = s02 * vx + s12 * vy + s22 * vz;
+        float nl = sqrtf(nx_v * nx_v + ny_v * ny_v + nz_v * nz_v);
+        if (nl <= 1.0e-20f) return;
+        vx = nx_v / nl; vy = ny_v / nl; vz = nz_v / nl;
+    }
+
+    // Normalize crack ridge centroid x_D_I
+    const float inv_dw = 1.0f / dn.d_w;
+    dn.x_d[0] *= inv_dw;
+    dn.x_d[1] *= inv_dw;
+    dn.x_d[2] *= inv_dw;
+    dn.n[0] = vx;
+    dn.n[1] = vy;
+    dn.n[2] = vz;
+
+    // Smooth separation ramp matching Lemaitre softening window [0.70, 0.99] -> [0, 1]
+    dn.alpha_sep = fminf(fmaxf((dn.d_max - 0.70f) / 0.29f, 0.0f), 1.0f);
+    if (dn.alpha_sep > 0.0f && d_any_split) {
+        atomicExch(d_any_split, 1);
+    }
+}
+
+// Pass 4: Conservative two-field velocity update on split nodes (opening cohesive ramp + closing Bardenhagen contact).
+__global__ void kernel_dfgs_grid_update_3d(const MPMGridNode3D* grid, DFGSNode3D* d_dfgs,
+                                           int nx, int ny, int nz, float dt, float avg_p_mass,
+                                           bool has_gravity, float gx, float gy, float gz,
+                                           float friction,
+                                           int bc_x_min, int bc_x_max,
+                                           int bc_y_min, int bc_y_max,
+                                           int bc_z_min, int bc_z_max,
+                                           const int* active_nodes, int num_active,
+                                           MPMGridView3D gv = {}) {
+    int aidx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (aidx >= num_active) return;
+    int logical_idx = active_nodes[aidx];
+    const long long s_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
+    if (s_slot < 0) return;
+    const size_t idx = static_cast<size_t>(s_slot);
+
+    DFGSNode3D& dn = d_dfgs[idx];
+    if (dn.alpha_sep <= 0.0f) return;
+
+    const float m0 = dn.m_side[0];
+    const float m1 = dn.m_side[1];
+    if (m0 <= 1.0e-20f || m1 <= 1.0e-20f) {
+        // Only one side populated at this node -> no active split needed
+        dn.alpha_sep = 0.0f;
+        return;
+    }
+
+    const MPMGridNode3D& node = grid[idx];
+    const float m_tot = m0 + m1;
+    const float inv_mtot = 1.0f / m_tot;
+    const float inv_m0 = 1.0f / m0;
+    const float inv_m1 = 1.0f / m1;
+
+    // Small-mass nodal regularization (identical to standard grid update)
+    const float m_tol = 1.0e-8f * fmaxf(avg_p_mass, 1.0e-12f);
+    const float reg0 = (m0 * m0) / (m0 * m0 + m_tol * m_tol);
+    const float reg1 = (m1 * m1) / (m1 * m1 + m_tol * m_tol);
+
+    // Split external force mass-proportionally (node.f_ext already includes gravity + FSI f_ext)
+    const float w0 = m0 * inv_mtot;
+    const float w1 = m1 * inv_mtot;
+    const float fext0[3] = { w0 * node.f_ext[0], w0 * node.f_ext[1], w0 * node.f_ext[2] };
+    const float fext1[3] = { w1 * node.f_ext[0], w1 * node.f_ext[1], w1 * node.f_ext[2] };
+    (void)has_gravity; (void)gx; (void)gy; (void)gz;
+
+    float v0_old[3] = { dn.p_side[0][0] * inv_m0, dn.p_side[0][1] * inv_m0, dn.p_side[0][2] * inv_m0 };
+    float v1_old[3] = { dn.p_side[1][0] * inv_m1, dn.p_side[1][1] * inv_m1, dn.p_side[1][2] * inv_m1 };
+
+    float v0[3] = {
+        v0_old[0] + dt * (fext0[0] + reg0 * dn.f_side[0][0]) * inv_m0,
+        v0_old[1] + dt * (fext0[1] + reg0 * dn.f_side[0][1]) * inv_m0,
+        v0_old[2] + dt * (fext0[2] + reg0 * dn.f_side[0][2]) * inv_m0
+    };
+    float v1[3] = {
+        v1_old[0] + dt * (fext1[0] + reg1 * dn.f_side[1][0]) * inv_m1,
+        v1_old[1] + dt * (fext1[1] + reg1 * dn.f_side[1][1]) * inv_m1,
+        v1_old[2] + dt * (fext1[2] + reg1 * dn.f_side[1][2]) * inv_m1
+    };
+
+    // Center-of-mass velocity (exact momentum invariant)
+    const float vcm[3] = {
+        (m0 * v0[0] + m1 * v1[0]) * inv_mtot,
+        (m0 * v0[1] + m1 * v1[1]) * inv_mtot,
+        (m0 * v0[2] + m1 * v1[2]) * inv_mtot
+    };
+
+    // Scale-isolated mass-balance factor: smoothly ramps out grazing shape-function tails (< 5% mass)
+    const float min_frac = fminf(w0, w1);
+    const float beta_mass = fminf(fmaxf((min_frac - 0.01f) / 0.04f, 0.0f), 1.0f);
+    const float a_eff = dn.alpha_sep * beta_mass;
+
+    const float nx_c = dn.n[0], ny_c = dn.n[1], nz_c = dn.n[2];
+    const float dvx = v0[0] - v1[0];
+    const float dvy = v0[1] - v1[1];
+    const float dvz = v0[2] - v1[2];
+    const float vn = dvx * nx_c + dvy * ny_c + dvz * nz_c; // > 0 opening, < 0 closing
+
+    if (vn < 0.0f) {
+        // Closing mode: exact conservative Bardenhagen non-penetration + Coulomb friction
+        const float m_red = (m0 * m1) * inv_mtot;
+        const float j_n = -m_red * vn; // > 0
+        const float vtx = dvx - vn * nx_c;
+        const float vty = dvy - vn * ny_c;
+        const float vtz = dvz - vn * nz_c;
+        const float vt_mag = sqrtf(vtx * vtx + vty * vty + vtz * vtz);
+        float jx = j_n * nx_c;
+        float jy = j_n * ny_c;
+        float jz = j_n * nz_c;
+        const float mu = fmaxf(friction, 0.0f);
+        if (vt_mag > 1.0e-12f && mu > 0.0f) {
+            const float j_t = fminf(m_red * vt_mag, mu * j_n);
+            const float inv_vt = j_t / vt_mag;
+            jx -= inv_vt * vtx;
+            jy -= inv_vt * vty;
+            jz -= inv_vt * vtz;
+        }
+        v0[0] += jx * inv_m0; v0[1] += jy * inv_m0; v0[2] += jz * inv_m0;
+        v1[0] -= jx * inv_m1; v1[1] -= jy * inv_m1; v1[2] -= jz * inv_m1;
+    }
+
+    // Cohesive bonding blend toward v_cm (exact momentum conservation: m0*v0 + m1*v1 == m_tot*vcm)
+    if (a_eff < 1.0f) {
+        const float b = 1.0f - a_eff;
+        for (int c = 0; c < 3; ++c) {
+            v0[c] = a_eff * v0[c] + b * vcm[c];
+            v1[c] = a_eff * v1[c] + b * vcm[c];
+        }
+    }
+
+    // Apply domain boundary conditions independently to both split fields
+    const int i = logical_idx / (ny * nz);
+    const int rem = logical_idx - i * (ny * nz);
+    const int j = rem / nz;
+    const int k = rem - j * nz;
+
+    auto apply_bc_vec = [&](float v[3]) {
+        if (i == 0) {
+            if (bc_x_min == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_x_min == 1 || bc_x_min == 2) { if (v[0] < 0.0f) v[0] = 0.0f; }
+        } else if (i == nx - 1) {
+            if (bc_x_max == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_x_max == 1 || bc_x_max == 2) { if (v[0] > 0.0f) v[0] = 0.0f; }
+        }
+        if (j == 0) {
+            if (bc_y_min == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_y_min == 1 || bc_y_min == 2) { if (v[1] < 0.0f) v[1] = 0.0f; }
+        } else if (j == ny - 1) {
+            if (bc_y_max == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_y_max == 1 || bc_y_max == 2) { if (v[1] > 0.0f) v[1] = 0.0f; }
+        }
+        if (k == 0) {
+            if (bc_z_min == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_z_min == 1 || bc_z_min == 2) { if (v[2] < 0.0f) v[2] = 0.0f; }
+        } else if (k == nz - 1) {
+            if (bc_z_max == 0) { v[0] = v[1] = v[2] = 0.0f; }
+            else if (bc_z_max == 1 || bc_z_max == 2) { if (v[2] > 0.0f) v[2] = 0.0f; }
+        }
+    };
+    apply_bc_vec(v0);
+    apply_bc_vec(v1);
+
+    for (int c = 0; c < 3; ++c) {
+        dn.v_side[0][c] = v0[c];
+        dn.v_side[1][c] = v1[c];
+        dn.dv_side[0][c] = v0[c] - v0_old[c];
+        dn.dv_side[1][c] = v1[c] - v1_old[c];
+    }
 }
 
 // SoA Pack/Unpack Kernels
@@ -879,7 +1254,9 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                               int bc_y_min = 1, int bc_y_max = 1,
                               int bc_z_min = 1, int bc_z_max = 1,
                               int* d_mat_tag = nullptr, int* d_mat_counters = nullptr,
-                              MPMGridView3D gv = {}, size_t num_pool_nodes = 0) {
+                              MPMGridView3D gv = {}, size_t num_pool_nodes = 0,
+                              DFGSNode3D* d_dfgs = nullptr,
+                              bool global_dfgs_enable = false) {
     int p_idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (p_idx >= num_particles || (soa.state && soa.state[p_idx] == 2) || soa.m[p_idx] <= 0.0f) return;
 
@@ -896,6 +1273,8 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                                mat.material_model == MPMMaterialModel::CRESTReactiveBurn ||
                                mat.material_model == MPMMaterialModel::LeeTarverIgnitionGrowth);
     const bool is_solid_mat = !is_fluid_water && !is_energetic && (mat.material_model != MPMMaterialModel::DruckerPragerSoil);
+    const bool p_dfgs_enabled = (d_dfgs != nullptr) && is_solid_mat &&
+        ((mat.enable_crack_splitting >= 0) ? (mat.enable_crack_splitting != 0) : global_dfgs_enable);
 
     float px = soa.x[0][p_idx] - xmin;
     float py = soa.x[1][p_idx] - ymin;
@@ -1106,6 +1485,23 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                             }
                             continue;
                         }
+                        if constexpr (P2G_MODE == MPM_P2G_DFGS_SPLIT) {
+                            if (!d_dfgs || d_dfgs[node_idx].alpha_sep <= 0.0f) continue;
+                            float dc_x = node_x - xc;
+                            float dc_y = node_y - yc;
+                            float dc_z = node_z - zc;
+                            float v_apic_x = v_x + (B_00 * dc_x + B_01 * dc_y + B_02 * dc_z);
+                            float v_apic_y = v_y + (B_10 * dc_x + B_11 * dc_y + B_12 * dc_z);
+                            float v_apic_z = v_z + (B_20 * dc_x + B_21 * dc_y + B_22 * dc_z);
+                            float f_stress_x = -p_V * weight * (s_Dinv[0][0] * dc_x + s_Dinv[0][1] * dc_y + s_Dinv[0][2] * dc_z);
+                            float f_stress_y = -p_V * weight * (s_Dinv[1][0] * dc_x + s_Dinv[1][1] * dc_y + s_Dinv[1][2] * dc_z);
+                            float f_stress_z = -p_V * weight * (s_Dinv[2][0] * dc_x + s_Dinv[2][1] * dc_y + s_Dinv[2][2] * dc_z);
+                            dfgs_scatter_split_node(d_dfgs, node_idx, px, py, pz,
+                                p_m * weight,
+                                sign_x * p_m * weight * v_apic_x, sign_y * p_m * weight * v_apic_y, sign_z * p_m * weight * v_apic_z,
+                                sign_x * f_stress_x, sign_y * f_stress_y, sign_z * f_stress_z);
+                            continue;
+                        }
                         MPMGridNode3D* node = &grid[node_idx];
 
                         float old_m = atomicAdd(&node->m, p_m * weight);
@@ -1148,6 +1544,9 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                         atomicAdd(&node->temperature, p_m * weight * p_temp);
                         if (is_solid_mat && p_ep_bar > 0.0f) {
                             atomicAdd(&node->plastic_strain, p_m * weight * p_ep_bar);
+                        }
+                        if (p_dfgs_enabled && p_damage > 0.05f) {
+                            dfgs_scatter_damage(d_dfgs, node_idx, p_m * weight, p_damage, px, py, pz);
                         }
                         if (is_solid_mat && t_star_p > 0.0f) {
                             atomicAdd(&node->t_star, p_m * weight * t_star_p);
@@ -1243,6 +1642,23 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                         }
                         continue;
                     }
+                    if constexpr (P2G_MODE == MPM_P2G_DFGS_SPLIT) {
+                        if (!d_dfgs || d_dfgs[node_idx].alpha_sep <= 0.0f) continue;
+                        float dist_x = node_x - px;
+                        float dist_y = node_y - py;
+                        float dist_z = node_z - pz;
+                        float v_apic_x = v_x + (B_00 * dist_x + B_01 * dist_y + B_02 * dist_z);
+                        float v_apic_y = v_y + (B_10 * dist_x + B_11 * dist_y + B_12 * dist_z);
+                        float v_apic_z = v_z + (B_20 * dist_x + B_21 * dist_y + B_22 * dist_z);
+                        float f_stress_x = -p_V * (s_xx * dN_dx + s_xy * dN_dy + s_zx * dN_dz);
+                        float f_stress_y = -p_V * (s_xy * dN_dx + s_yy * dN_dy + s_yz * dN_dz);
+                        float f_stress_z = -p_V * (s_zx * dN_dx + s_yz * dN_dy + s_zz * dN_dz);
+                        dfgs_scatter_split_node(d_dfgs, node_idx, px, py, pz,
+                            p_m * weight,
+                            sign_x * p_m * weight * v_apic_x, sign_y * p_m * weight * v_apic_y, sign_z * p_m * weight * v_apic_z,
+                            sign_x * f_stress_x, sign_y * f_stress_y, sign_z * f_stress_z);
+                        continue;
+                    }
                     long long mn_row = d_mat_m ? mpm_mat_row(d_mat_tag, num_materials, num_nodes_total, p_mat_id, node_idx) : -1;
                     if (d_mat_m && d_mat_tag) {
                         int tag = d_mat_tag[node_idx];
@@ -1296,6 +1712,9 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                     atomicAdd(&node->temperature, p_m * weight * p_temp);
                     if (is_solid_mat && p_ep_bar > 0.0f) {
                         atomicAdd(&node->plastic_strain, p_m * weight * p_ep_bar);
+                    }
+                    if (p_dfgs_enabled && p_damage > 0.05f) {
+                        dfgs_scatter_damage(d_dfgs, node_idx, p_m * weight, p_damage, px, py, pz);
                     }
                     if (is_solid_mat && t_star_p > 0.0f) {
                         atomicAdd(&node->t_star, p_m * weight * t_star_p);
@@ -1420,6 +1839,23 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                         }
                         continue;
                     }
+                    if constexpr (P2G_MODE == MPM_P2G_DFGS_SPLIT) {
+                        if (!d_dfgs || d_dfgs[node_idx].alpha_sep <= 0.0f) continue;
+                        float dist_x = node_x - px;
+                        float dist_y = node_y - py;
+                        float dist_z = node_z - pz;
+                        float v_apic_x = v_x + (B_00 * dist_x + B_01 * dist_y + B_02 * dist_z);
+                        float v_apic_y = v_y + (B_10 * dist_x + B_11 * dist_y + B_12 * dist_z);
+                        float v_apic_z = v_z + (B_20 * dist_x + B_21 * dist_y + B_22 * dist_z);
+                        float f_stress_x = -p_V * (s_xx * dN_dx + s_xy * dN_dy + s_zx * dN_dz);
+                        float f_stress_y = -p_V * (s_xy * dN_dx + s_yy * dN_dy + s_yz * dN_dz);
+                        float f_stress_z = -p_V * (s_zx * dN_dx + s_yz * dN_dy + s_zz * dN_dz);
+                        dfgs_scatter_split_node(d_dfgs, node_idx, px, py, pz,
+                            p_m * weight,
+                            sign_x * p_m * weight * v_apic_x, sign_y * p_m * weight * v_apic_y, sign_z * p_m * weight * v_apic_z,
+                            sign_x * f_stress_x, sign_y * f_stress_y, sign_z * f_stress_z);
+                        continue;
+                    }
 
                     long long mn_row = d_mat_m ? mpm_mat_row(d_mat_tag, num_materials, num_nodes_total, p_mat_id, node_idx) : -1;
                     if (d_mat_m && d_mat_tag) {
@@ -1474,6 +1910,9 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
                     atomicAdd(&node->temperature, p_m * weight * p_temp);
                     if (is_solid_mat && p_ep_bar > 0.0f) {
                         atomicAdd(&node->plastic_strain, p_m * weight * p_ep_bar);
+                    }
+                    if (p_dfgs_enabled && p_damage > 0.05f) {
+                        dfgs_scatter_damage(d_dfgs, node_idx, p_m * weight, p_damage, px, py, pz);
                     }
                     if (is_solid_mat && t_star_p > 0.0f) {
                         atomicAdd(&node->t_star, p_m * weight * t_star_p);
@@ -3314,7 +3753,8 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                                        unsigned long long* d_diag_cum = nullptr,
                                        unsigned long long* d_diag_step = nullptr,
                                        double* d_diag_energy_cum = nullptr,
-                                       const float* d_mat_grid_p = nullptr) {
+                                       const float* d_mat_grid_p = nullptr,
+                                       const DFGSNode3D* d_dfgs = nullptr) {
     int p_idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (p_idx >= num_particles) return;
 
@@ -3558,6 +3998,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                             float delta_vx = 0.0f, delta_vy = 0.0f, delta_vz = 0.0f;
                             float mat_m = mpm_mat_node_kinematics(grid, d_mat_tag, d_mat_grid_m, d_mat_grid_v, d_mat_grid_dv, num_materials, num_nodes_total, p_mat, node_idx, v_prev_x, v_prev_y, v_prev_z, n_vx, n_vy, n_vz, delta_vx, delta_vy, delta_vz);
                             if (mat_m > 1.0e-20f) {
+                                dfgs_override_kinematics(d_dfgs, node_idx, px, py, pz, n_vx, n_vy, n_vz, delta_vx, delta_vy, delta_vz);
                                 float eff_vx = sign_x * n_vx;
                                 float eff_vy = sign_y * n_vy;
                                 float eff_vz = sign_z * n_vz;
@@ -3685,13 +4126,20 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                             float m_tol = 1.0e-8f * fmaxf(soa.m[p_idx], 1.0e-12f);
                             float inv_m = 1.0f / node.m;
                             float reg = (node.m * node.m) / (node.m * node.m + m_tol * m_tol);
-                            float eff_vx = sign_x * (node.p[0] * inv_m);
-                            float eff_vy = sign_y * (node.p[1] * inv_m);
-                            float eff_vz = sign_z * (node.p[2] * inv_m);
+                            float n_vx = node.p[0] * inv_m;
+                            float n_vy = node.p[1] * inv_m;
+                            float n_vz = node.p[2] * inv_m;
+                            float delta_vx = dt * (node.f_ext[0] + reg * node.f_int[0]) * inv_m;
+                            float delta_vy = dt * (node.f_ext[1] + reg * node.f_int[1]) * inv_m;
+                            float delta_vz = dt * (node.f_ext[2] + reg * node.f_int[2]) * inv_m;
+                            dfgs_override_kinematics(d_dfgs, node_idx, px, py, pz, n_vx, n_vy, n_vz, delta_vx, delta_vy, delta_vz);
+                            float eff_vx = sign_x * n_vx;
+                            float eff_vy = sign_y * n_vy;
+                            float eff_vz = sign_z * n_vz;
 
-                            float eff_dvx = sign_x * (dt * (node.f_ext[0] + reg * node.f_int[0]) * inv_m);
-                            float eff_dvy = sign_y * (dt * (node.f_ext[1] + reg * node.f_int[1]) * inv_m);
-                            float eff_dvz = sign_z * (dt * (node.f_ext[2] + reg * node.f_int[2]) * inv_m);
+                            float eff_dvx = sign_x * delta_vx;
+                            float eff_dvy = sign_y * delta_vy;
+                            float eff_dvz = sign_z * delta_vz;
 
                             v_pic_x += weight * eff_vx;
                             v_pic_y += weight * eff_vy;
@@ -3901,6 +4349,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     }
 
                     if (node_valid) {
+                        dfgs_override_kinematics(d_dfgs, node_idx, px, py, pz, n_vx, n_vy, n_vz, delta_vx, delta_vy, delta_vz);
                         float eff_vx = sign_x * n_vx;
                         float eff_vy = sign_y * n_vy;
                         float eff_vz = sign_z * n_vz;
@@ -4204,6 +4653,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                     if (!node_valid) {
                         any_missing_node = true;
                     } else {
+                        dfgs_override_kinematics(d_dfgs, node_idx, px, py, pz, n_vx, n_vy, n_vz, delta_vx, delta_vy, delta_vz);
                         float eff_vx = sign_x * n_vx;
                         float eff_vy = sign_y * n_vy;
                         float eff_vz = sign_z * n_vz;
@@ -4964,13 +5414,15 @@ __global__ void kernel_g2p_3d(MPMParticle3DSoA soa, int num_particles,
                               bool enable_impact_welding = false,
                               MPMGridView3D gv = {},
                               size_t num_pool_nodes = 0,
-                              bool defer_fv_erosion_to_coupler = false) {
+                              bool defer_fv_erosion_to_coupler = false,
+                              const DFGSNode3D* d_dfgs = nullptr) {
     g2p_device_impl<false>(soa, num_particles, grid, nx, ny, nz, dx, dy, dz, dt, transfer_scheme,
                            velocity_scheme, flip_blend, xmin, ymin, zmin,
                            bc_x_min, bc_x_max, bc_y_min, bc_y_max, bc_z_min, bc_z_max, d_mat_tables,
                            d_mat_grid_m, d_mat_grid_v, d_mat_grid_dv, num_materials, zonal_params, d_boundary_flags, d_mat_tag,
                            enable_frictional_heating, enable_thermal_conduction, enable_impact_welding,
-                           gv, num_pool_nodes, defer_fv_erosion_to_coupler);
+                           gv, num_pool_nodes, defer_fv_erosion_to_coupler,
+                           nullptr, nullptr, nullptr, nullptr, d_dfgs);
 }
 
 // 3b. Fused G2P + Constitutive Stress Update Kernel (Single-Pass Leapfrog / Zero L_grad VRAM Traffic)
@@ -4999,13 +5451,14 @@ __global__ void kernel_g2p_stress_update_3d(MPMParticle3DSoA soa, int num_partic
                                             unsigned long long* d_diag_cum = nullptr,
                                             unsigned long long* d_diag_step = nullptr,
                                             double* d_diag_energy_cum = nullptr,
-                                            const float* d_mat_grid_p = nullptr) {
+                                            const float* d_mat_grid_p = nullptr,
+                                            const DFGSNode3D* d_dfgs = nullptr) {
     g2p_device_impl<true>(soa, num_particles, grid, nx, ny, nz, dx, dy, dz, dt, transfer_scheme,
                           velocity_scheme, flip_blend, xmin, ymin, zmin,
                           bc_x_min, bc_x_max, bc_y_min, bc_y_max, bc_z_min, bc_z_max, d_mat_tables,
                           d_mat_grid_m, d_mat_grid_v, d_mat_grid_dv, num_materials, zonal_params, d_boundary_flags, d_mat_tag,
                           enable_frictional_heating, enable_thermal_conduction, enable_impact_welding,
-                          gv, num_pool_nodes, defer_fv_erosion_to_coupler, d_diag_cum, d_diag_step, d_diag_energy_cum, d_mat_grid_p);
+                          gv, num_pool_nodes, defer_fv_erosion_to_coupler, d_diag_cum, d_diag_step, d_diag_energy_cum, d_mat_grid_p, d_dfgs);
 }
 
 // 4. Stress Update Constitutive Routine (Shared by Fused G2P-Stress and Standalone Stress Update)
@@ -6549,6 +7002,83 @@ void MPMSolver3DCUDA::freeActiveNodeBuffers() {
     m_allocated_active_nodes = 0;
     m_allocated_ep_tmp = 0;
     m_num_active_nodes = 0;
+    freeDFGSBuffers();
+}
+
+void MPMSolver3DCUDA::ensureDFGSAllocated(size_t num_nodes) {
+    if (!hasAnyCrackSplittingEnabled() || num_nodes == 0) return;
+    if (!d_dfgs_any_split) {
+        CUDA_CHECK_ALLOC(cudaMalloc(&d_dfgs_any_split, sizeof(int)), "Allocating d_dfgs_any_split");
+        cudaMemsetAsync(d_dfgs_any_split, 0, sizeof(int));
+    }
+    if (m_allocated_dfgs_nodes < num_nodes || !d_dfgs_grid) {
+        if (d_dfgs_grid) { cudaFree(d_dfgs_grid); d_dfgs_grid = nullptr; }
+        CUDA_CHECK_ALLOC(cudaMalloc(&d_dfgs_grid, num_nodes * sizeof(DFGSNode3D)), "Allocating d_dfgs_grid");
+        cudaMemsetAsync(d_dfgs_grid, 0, num_nodes * sizeof(DFGSNode3D));
+        m_allocated_dfgs_nodes = num_nodes;
+    }
+}
+
+void MPMSolver3DCUDA::freeDFGSBuffers() {
+    if (d_dfgs_grid) { cudaFree(d_dfgs_grid); d_dfgs_grid = nullptr; }
+    if (d_dfgs_any_split) { cudaFree(d_dfgs_any_split); d_dfgs_any_split = nullptr; }
+    m_allocated_dfgs_nodes = 0;
+}
+
+bool MPMSolver3DCUDA::runDFGSSplitPass(int num_particles, float dt, float avg_p_mass, bool use_bardenhagen) {
+    if (!hasAnyCrackSplittingEnabled() || !d_dfgs_grid || !d_dfgs_any_split || m_num_active_nodes <= 0 || num_particles <= 0) {
+        return false;
+    }
+    const int threads = 256;
+    const int blocks_active = (m_num_active_nodes + threads - 1) / threads;
+    const int blocks_particles = (num_particles + threads - 1) / threads;
+    const MPMGridView3D gv = getDeviceGridView();
+    const size_t num_nodes = m_allocated_grid_nodes;
+    const int* mat_tag_ptr = (use_bardenhagen && m_mat_grid_compact_layout) ? d_mat_tag : nullptr;
+
+    // Pass 1: 26-point isotropic damage gradient g_I on active nodes
+    kernel_dfgs_damage_grad_3d<<<blocks_active, threads>>>(
+        d_grid, d_dfgs_grid, m_nx, m_ny, m_nz, m_dx, m_dy, m_dz,
+        d_active_nodes, m_num_active_nodes, gv);
+
+    // Pass 2: 3x3 structure tensor -> unit crack plane normal n_I, crack center x_D_I, and alpha_sep
+    cudaMemsetAsync(d_dfgs_any_split, 0, sizeof(int));
+    kernel_dfgs_compute_planes_3d<<<blocks_active, threads>>>(
+        d_grid, d_dfgs_grid, m_nx, m_ny, m_nz,
+        d_active_nodes, m_num_active_nodes,
+        mat_tag_ptr, m_num_materials, d_dfgs_any_split, gv);
+
+    int h_any_split = 0;
+    cudaMemcpy(&h_any_split, d_dfgs_any_split, sizeof(int), cudaMemcpyDeviceToHost);
+    if (h_any_split == 0) {
+        return false; // Zero cracked nodes in this step -> skip split P2G & grid update
+    }
+
+    // Pass 3: Split-field P2G scatter (reuses exact transfer-scheme weights, APIC B, and f_int)
+    const int bxl = static_cast<int>(m_bc_x_min), bxh = static_cast<int>(m_bc_x_max);
+    const int byl = static_cast<int>(m_bc_y_min), byh = static_cast<int>(m_bc_y_max);
+    const int bzl = static_cast<int>(m_bc_z_min), bzh = static_cast<int>(m_bc_z_max);
+    kernel_p2g_3d<MPM_P2G_DFGS_SPLIT><<<blocks_particles, threads>>>(
+        d_soa, num_particles,
+        d_grid, m_nx, m_ny, m_nz,
+        m_dx, m_dy, m_dz, static_cast<int>(m_transfer_scheme),
+        m_xmin, m_ymin, m_zmin,
+        nullptr, nullptr,
+        d_material_tables,
+        nullptr, nullptr, nullptr, m_num_materials,
+        bxl, bxh, byl, byh, bzl, bzh,
+        nullptr, nullptr,
+        gv, num_nodes, d_dfgs_grid, m_enable_crack_splitting);
+
+    // Pass 4: Conservative two-field grid velocity update (cohesive opening + Bardenhagen closing)
+    kernel_dfgs_grid_update_3d<<<blocks_active, threads>>>(
+        d_grid, d_dfgs_grid, m_nx, m_ny, m_nz, dt, avg_p_mass,
+        m_has_gravity, m_gravity[0], m_gravity[1], m_gravity[2],
+        m_dem_friction,
+        bxl, bxh, byl, byh, bzl, bzh,
+        d_active_nodes, m_num_active_nodes, gv);
+
+    return true;
 }
 
 void MPMSolver3DCUDA::freeDeviceMemory() {
@@ -7258,10 +7788,13 @@ void MPMSolver3DCUDA::clearGridDevice() {
     const MPMGridView3D gv = getDeviceGridView();
     const size_t num_nodes = m_allocated_grid_nodes;
 
-    if (m_num_active_nodes > 0 && d_active_nodes) {
+        if (m_num_active_nodes > 0 && d_active_nodes) {
         int threads = 256;
         int blocks = (m_num_active_nodes + threads - 1) / threads;
         kernel_clear_active_nodes_3d<<<blocks, threads>>>(d_grid, d_active_nodes, m_num_active_nodes, gv);
+        if (d_dfgs_grid && m_allocated_dfgs_nodes >= num_nodes) {
+            kernel_clear_dfgs_3d<<<blocks, threads>>>(d_dfgs_grid, d_active_nodes, m_num_active_nodes, gv);
+        }
         if (compact) {
             // Every tagged node was appended to the active list on first touch, so resetting the
             // list restores all tags to EMPTY. Only the used slot prefix needs zeroing.
@@ -7286,6 +7819,9 @@ void MPMSolver3DCUDA::clearGridDevice() {
         }
     } else {
         cudaMemsetAsync(d_grid, 0, num_nodes * sizeof(MPMGridNode3D));
+        if (d_dfgs_grid && m_allocated_dfgs_nodes > 0) {
+            cudaMemsetAsync(d_dfgs_grid, 0, m_allocated_dfgs_nodes * sizeof(DFGSNode3D));
+        }
         if (bardenhagen) {
             cudaMemsetAsync(d_mat_grid_buffer, 0, m_allocated_mat_grid_bytes);
         }
@@ -7315,6 +7851,12 @@ void MPMSolver3DCUDA::launchParticleToGrid(int num_particles, bool use_bardenhag
     const size_t num_nodes = m_allocated_grid_nodes;
     const MPMGridView3D gv = getDeviceGridView();
 
+    const bool dfgs_any = hasAnyCrackSplittingEnabled();
+    if (dfgs_any) {
+        ensureDFGSAllocated(num_nodes);
+    }
+    DFGSNode3D* dfgs_ptr = dfgs_any ? d_dfgs_grid : nullptr;
+
     // Layout safety net: the setters keep the layout in sync, but never scatter with a stale one.
     if (use_bardenhagen && m_mat_grid_compact_layout != isCompactMultiMaterialStorageActive()) {
         allocateMatGridBuffers(num_nodes, m_num_materials);
@@ -7335,7 +7877,7 @@ void MPMSolver3DCUDA::launchParticleToGrid(int num_particles, bool use_bardenhag
             m_num_materials,
             bxl, bxh, byl, byh, bzl, bzh,
             nullptr, nullptr,
-            gv, num_nodes);
+            gv, num_nodes, dfgs_ptr, m_enable_crack_splitting);
         if (d_num_active_nodes) {
             cudaMemcpy(&m_num_active_nodes, d_num_active_nodes, sizeof(int), cudaMemcpyDeviceToHost);
         }
@@ -7421,7 +7963,7 @@ void MPMSolver3DCUDA::launchParticleToGrid(int num_particles, bool use_bardenhag
         m_num_materials,
         bxl, bxh, byl, byh, bzl, bzh,
         d_mat_tag, d_mat_slot_counters,
-        gv, num_nodes);
+        gv, num_nodes, dfgs_ptr, m_enable_crack_splitting);
 
     // Fail loudly if the tag and scatter passes disagreed (would otherwise lose material mass).
     cudaMemcpy(h_counters, d_mat_slot_counters, 2 * sizeof(int), cudaMemcpyDeviceToHost);
@@ -8206,6 +8748,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
 
         launchNonlocalSmooth();
         updateDetonators(0.5f * dt);
+        const bool dfgs_pred = runDFGSSplitPass(static_cast<int>(num_particles), 0.5f * dt, avg_p_mass, use_bardenhagen);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),
                                                                              d_grid, m_nx, m_ny, m_nz,
@@ -8219,7 +8762,9 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                                                                              matM(), matV(), matDV(), m_num_materials,
                                                                              m_zonal_params, d_boundary_flags, matTag(),
                                                                              m_enable_frictional_heating, m_enable_thermal_conduction, m_enable_impact_welding,
-                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler);
+                                                                             getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler,
+                                                                             nullptr, nullptr, nullptr, nullptr,
+                                                                             dfgs_pred ? d_dfgs_grid : nullptr);
 
         // 2. Corrector Stage — P2G from predictor midpoint state
         clearGridDevice();
@@ -8277,6 +8822,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
 
         launchNonlocalSmooth();
         updateDetonators(0.5f * dt);
+        const bool dfgs_corr = runDFGSSplitPass(static_cast<int>(num_particles), dt, avg_p_mass, use_bardenhagen);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),
                                                                              d_grid, m_nx, m_ny, m_nz,
@@ -8291,7 +8837,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                                                                              m_zonal_params, d_boundary_flags, matTag(),
                                                                              m_enable_frictional_heating, m_enable_thermal_conduction, m_enable_impact_welding,
                                                                              getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler,
-                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP());
+                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP(),
+                                                                             dfgs_corr ? d_dfgs_grid : nullptr);
     } else {
         // --- 1st-Order USL / USF ---
         if (run_p2g) {
@@ -8351,6 +8898,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
 
         launchNonlocalSmooth();
         updateDetonators(dt);
+        const bool dfgs_sym = runDFGSSplitPass(static_cast<int>(num_particles), dt, avg_p_mass, use_bardenhagen);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),
                                                                              d_grid, m_nx, m_ny, m_nz,
@@ -8365,7 +8913,8 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
                                                                              m_zonal_params, d_boundary_flags, matTag(),
                                                                              m_enable_frictional_heating, m_enable_thermal_conduction, m_enable_impact_welding,
                                                                              getDeviceGridView(), num_nodes, m_defer_fv_erosion_to_coupler,
-                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP());
+                                                                             d_gcum_ptr, d_gstep_ptr, d_ecum_ptr, matDiagP(),
+                                                                             dfgs_sym ? d_dfgs_grid : nullptr);
     }
 
     // Resolve Discrete Element (DEM) Contact & Collisions on GPU

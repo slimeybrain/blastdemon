@@ -115,6 +115,15 @@ public:
     bool getEnableFrictionalHeating() const { return m_enable_frictional_heating; }
     void setThermalConduction(bool enable) { m_enable_thermal_conduction = enable; }
     bool getEnableThermalConduction() const { return m_enable_thermal_conduction; }
+    void setCrackSplitting(bool enable) { m_enable_crack_splitting = enable; }
+    bool getEnableCrackSplitting() const { return m_enable_crack_splitting; }
+    bool hasAnyCrackSplittingEnabled() const {
+        if (m_enable_crack_splitting) return true;
+        for (const auto& mat : m_material_tables) {
+            if (mat.enable_crack_splitting > 0) return true;
+        }
+        return false;
+    }
 
     // Retained for backward API compatibility (Clean Single-Grid Continuum Contact)
     void setSdfBarrier([[maybe_unused]] bool enable = false,
@@ -410,6 +419,7 @@ private:
     bool m_enable_impact_welding{false};
     bool m_enable_frictional_heating{false};
     bool m_enable_thermal_conduction{false};
+    bool m_enable_crack_splitting{false};
 
     MPMBoundaryCondition3D m_bc_x_min{MPMBoundaryCondition3D::Sticky};
     MPMBoundaryCondition3D m_bc_x_max{MPMBoundaryCondition3D::Sticky};
@@ -465,6 +475,12 @@ private:
     int m_num_active_nodes{0};
     float* d_plastic_strain_tmp{nullptr};
     size_t m_allocated_ep_tmp{0};
+    DFGSNode3D* d_dfgs_grid{nullptr};
+    size_t m_allocated_dfgs_nodes{0};
+    int* d_dfgs_any_split{nullptr};
+    void ensureDFGSAllocated(size_t num_nodes);
+    void freeDFGSBuffers();
+    bool runDFGSSplitPass(int num_particles, float dt, float avg_p_mass, bool use_bardenhagen);
     void allocateActiveNodeBuffers();
     void freeActiveNodeBuffers();
 
