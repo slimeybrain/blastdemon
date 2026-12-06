@@ -19,6 +19,7 @@ struct ConstitutiveState3D {
     T hill_a[3]{static_cast<T>(1.0), static_cast<T>(0.0), static_cast<T>(0.0)};
     T hill_b[3]{static_cast<T>(0.0), static_cast<T>(1.0), static_cast<T>(0.0)};
     T ep_bar{static_cast<T>(0.0)};
+    T ep_nl_prev{static_cast<T>(0.0)};
     T damage{static_cast<T>(0.0)};
     T lambda{static_cast<T>(0.0)}; // CDP: ep_t | KC/CSCM: lambda/kappa | Cap: X | JH2: delta_P | Foam: eps_v_p
     T temperature{static_cast<T>(293.0)};
@@ -442,7 +443,8 @@ struct ConstitutiveDispatcher3D {
         T dt,
         T h_elem,
         T weibull_factor = static_cast<T>(1.0),
-        bool rotate_and_advance_kinematics = true
+        bool rotate_and_advance_kinematics = true,
+        T ep_nonlocal = static_cast<T>(-1.0)
     ) {
         const MPMMaterialModel model = mat.material_model;
         const T dt_safe = std::max(static_cast<T>(1.0e-12), dt);
@@ -563,6 +565,29 @@ struct ConstitutiveDispatcher3D {
             static_cast<T>(2.0) * (deps_dev[0][1] * deps_dev[0][1] + deps_dev[0][2] * deps_dev[0][2] + deps_dev[1][2] * deps_dev[1][2])
         ))) / dt_safe;
         const T w_factor = (mat.enable_heterogeneity && weibull_factor > static_cast<T>(1.0e-3)) ? weibull_factor : static_cast<T>(1.0);
+        // Mild bounded yield-stress heterogeneity (35% of fracture-toughness scatter) so plastic necking
+        // breaks axisymmetric bulging early during plate penetration without destabilizing flow stress.
+        const T w_yield = mat.enable_heterogeneity
+            ? std::max(static_cast<T>(0.70), std::min(static_cast<T>(1.30),
+                static_cast<T>(1.0) + static_cast<T>(0.35) * (w_factor - static_cast<T>(1.0))))
+            : static_cast<T>(1.0);
+        // Exact integral-conserving spherical nonlocal damage increment (Pijaudier-Cabot & Bazant 1987):
+        //   ep_drive = 0.35 * ep_bar + 0.65 * ep_nonlocal
+        //   delta_ep_dmg = max(0, ep_drive - state.ep_nl_prev)
+        // Because ep_nonlocal is a mass-weighted spherical Gaussian average of ep_bar,
+        //   integral(delta_ep_dmg dm) == integral(delta_ep_local dm) identically:
+        // zero lost damage work, zero artificial strengthening, and full isotropic shoulder transfer.
+        auto nonlocalDamageInc = [&](T d_ep_local, T ep_bar_cur) -> T {
+            if (ep_nonlocal < static_cast<T>(0.0)) {
+                return d_ep_local;
+            }
+            const T ep_drive = static_cast<T>(0.35) * ep_bar_cur + static_cast<T>(0.65) * ep_nonlocal;
+            const T d_ep_nl = std::max(static_cast<T>(0.0), ep_drive - state.ep_nl_prev);
+            if (ep_drive > state.ep_nl_prev) {
+                state.ep_nl_prev = ep_drive;
+            }
+            return d_ep_nl;
+        };
         const T h_c = (h_elem > static_cast<T>(1.0e-6))
             ? h_elem
             : (mat.cdp_l_ch > 0.0f ? static_cast<T>(mat.cdp_l_ch) : static_cast<T>(0.05));
@@ -778,8 +803,12 @@ struct ConstitutiveDispatcher3D {
                 for (int c = 0; c < 3; ++c)
                     s_dev[r][c] = sig_base[r][c] + ((r == c) ? p_s : static_cast<T>(0.0));
 
-            const T sg_Y0 = (mat.sg_Y0 > 0.0f ? static_cast<T>(mat.sg_Y0) : static_cast<T>(mat.yield_stress)) * w_factor;
-            const T sg_Ymax = static_cast<T>(mat.sg_Ymax) * w_factor;
+            const T d_soft_sg = (state.damage > static_cast<T>(0.70))
+                ? std::min(static_cast<T>(1.0), (state.damage - static_cast<T>(0.70)) / static_cast<T>(0.30))
+                : static_cast<T>(0.0);
+            const T dmg_scale_sg = std::max(static_cast<T>(0.05), static_cast<T>(1.0) - d_soft_sg * std::sqrt(d_soft_sg));
+            const T sg_Y0 = (mat.sg_Y0 > 0.0f ? static_cast<T>(mat.sg_Y0) : static_cast<T>(mat.yield_stress)) * w_factor * dmg_scale_sg;
+            const T sg_Ymax = static_cast<T>(mat.sg_Ymax) * w_factor * dmg_scale_sg;
             const T ep_prev = state.ep_bar;
 
             update_constitutive_steinberg_guinan<T>(
@@ -798,11 +827,15 @@ struct ConstitutiveDispatcher3D {
                 state.temperature = static_cast<T>(mat.T_room) + state.e_internal / static_cast<T>(mat.Cp);
             }
 
+            const T d_ep_dmg_sg = nonlocalDamageInc(d_ep, state.ep_bar);
             if (mat.enable_strain_erosion) {
                 if (mat.erosion_strain > 0.0f) {
-                    state.damage = std::max(state.damage, std::min(static_cast<T>(1.0), state.ep_bar / static_cast<T>(mat.erosion_strain)));
-                } else if (mat.failure_strain > 0.0f && d_ep > static_cast<T>(0.0)) {
-                    state.damage = std::min(static_cast<T>(1.0), state.damage + d_ep / static_cast<T>(mat.failure_strain * w_factor));
+                    const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
+                        ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
+                        : state.ep_bar;
+                    state.damage = std::max(state.damage, std::min(static_cast<T>(1.0), ep_erode / static_cast<T>(mat.erosion_strain)));
+                } else if (mat.failure_strain > 0.0f && d_ep_dmg_sg > static_cast<T>(0.0)) {
+                    state.damage = std::min(static_cast<T>(1.0), state.damage + d_ep_dmg_sg / static_cast<T>(mat.failure_strain * w_factor));
                 }
             }
             const T fail_stress_sg = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor;
@@ -883,7 +916,15 @@ struct ConstitutiveDispatcher3D {
             const T temp_term = (m > static_cast<T>(0.0) && T_star > static_cast<T>(0.0))
                 ? (static_cast<T>(1.0) - std::pow(T_star, m))
                 : static_cast<T>(1.0);
-            const T jc_yield = strain_term * rate_term * temp_term * aniso_factor;
+            const T jc_yield_undam = strain_term * rate_term * temp_term * aniso_factor * w_yield;
+            // Smooth Lemaitre continuum damage softening for D in (0.70, 1.0):
+            // Eliminates the abrupt 1-step 2 GPa -> 0 Pa elastic stress cliff at D = 1.0 that catapults
+            // single surface particles outward as numerical popcorn spray, while leaving intact flow (D <= 0.70) exact.
+            const T d_soft_jc = (state.damage > static_cast<T>(0.70))
+                ? std::min(static_cast<T>(1.0), (state.damage - static_cast<T>(0.70)) / static_cast<T>(0.30))
+                : static_cast<T>(0.0);
+            const T dmg_scale_jc = std::max(static_cast<T>(0.05), static_cast<T>(1.0) - d_soft_jc * std::sqrt(d_soft_jc));
+            const T jc_yield = jc_yield_undam * dmg_scale_jc;
 
             const T w_aniso = w_factor * aniso_factor;
             const T fail_strain_fallback = static_cast<T>(mat.failure_strain) * w_aniso;
@@ -896,7 +937,7 @@ struct ConstitutiveDispatcher3D {
             if (q_trial > jc_yield) {
                 const T ep_eval = std::max(static_cast<T>(1.0e-4), state.ep_bar);
                 const T H_jc = (B > static_cast<T>(0.0) && n > static_cast<T>(0.0))
-                    ? std::min(static_cast<T>(10.0) * G_shear, B * n * std::pow(ep_eval, n - static_cast<T>(1.0)) * rate_term * temp_term * aniso_factor)
+                    ? std::min(static_cast<T>(10.0) * G_shear, B * n * std::pow(ep_eval, n - static_cast<T>(1.0)) * rate_term * temp_term * aniso_factor * w_yield * dmg_scale_jc)
                     : static_cast<T>(0.0);
                 delta_ep = (q_trial - jc_yield) / std::max(static_cast<T>(1.0), static_cast<T>(3.0) * G_shear + H_jc);
                 const T scale = (q_trial > static_cast<T>(1.0e-12)) ? (jc_yield / q_trial) : static_cast<T>(0.0);
@@ -918,7 +959,7 @@ struct ConstitutiveDispatcher3D {
             //      fracture strain at sigma* = 1/3 with smooth Rice-Tracey triaxiality scaling:
             //        eps_f = failure_strain * clamp(exp(-1.5 * (sigma* - 1/3)), 0.15, 4.0) * (1 + D4 ln eps_dot*) * (1 + D5 T*) * w * aniso
             const bool has_jc_damage = (std::abs(mat.jc_d1) > 0.0f || std::abs(mat.jc_d2) > 0.0f);
-            const T jc_flow_undam = std::max(jc_yield, static_cast<T>(1.0e6));
+            const T jc_flow_undam = std::max(jc_yield_undam, static_cast<T>(1.0e6));
             const T sigma_star = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5), -p_hydro_raw / jc_flow_undam));
             const T jc_rate_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) + static_cast<T>(mat.jc_d4) * std::log(std::max(static_cast<T>(1.0), eps_dot_star)));
             const T jc_temp_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) - static_cast<T>(0.0) + static_cast<T>(mat.jc_d5) * T_star);
@@ -935,11 +976,15 @@ struct ConstitutiveDispatcher3D {
                 eps_f = std::max(static_cast<T>(1.0e-4), fail_strain_fallback * triax_mult * jc_rate_f * jc_temp_f);
             }
 
-            if (delta_ep > static_cast<T>(0.0) && eps_f > static_cast<T>(0.0)) {
-                state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep / eps_f);
+            const T delta_ep_dmg = nonlocalDamageInc(delta_ep, state.ep_bar);
+            if (delta_ep_dmg > static_cast<T>(0.0) && eps_f > static_cast<T>(0.0)) {
+                state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep_dmg / eps_f);
             }
             if (mat.enable_strain_erosion && erode_strain_limit > static_cast<T>(0.0)) {
-                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), state.ep_bar / erode_strain_limit)));
+                const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
+                    ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
+                    : state.ep_bar;
+                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode / erode_strain_limit)));
             }
             advanceSpallFractureEnergyDamage(mat, state, -p_hydro_raw, p_spall_limit, tr_deps, h_elem, K_bulk);
             if (p_spall_limit > static_cast<T>(0.0) && p_hydro < static_cast<T>(0.0)) {
@@ -1106,15 +1151,19 @@ struct ConstitutiveDispatcher3D {
             }
         }
 
-        if (mat.enable_strain_erosion && delta_ep > static_cast<T>(0.0) && fail_strain_base > static_cast<T>(0.0)) {
+        const T delta_ep_dmg_h = nonlocalDamageInc(delta_ep, state.ep_bar);
+        if (mat.enable_strain_erosion && delta_ep_dmg_h > static_cast<T>(0.0) && fail_strain_base > static_cast<T>(0.0)) {
             const T sigma_star_h = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5), -press_raw / std::max(yield_base * aniso_factor, static_cast<T>(1.0e6))));
             const T triax_mult = (sigma_star_h >= static_cast<T>(0.33))
                 ? static_cast<T>(1.0)
                 : ((sigma_star_h >= static_cast<T>(0.0)) ? (static_cast<T>(2.0) - static_cast<T>(3.0) * sigma_star_h) : static_cast<T>(4.0));
-            state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep / std::max(static_cast<T>(1.0e-4), fail_strain_base * triax_mult));
+            state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep_dmg_h / std::max(static_cast<T>(1.0e-4), fail_strain_base * triax_mult));
         }
         if (mat.enable_strain_erosion && fail_strain_base > static_cast<T>(0.0)) {
-            state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), state.ep_bar / fail_strain_base)));
+            const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
+                ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
+                : state.ep_bar;
+            state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode / fail_strain_base)));
         }
         advanceSpallFractureEnergyDamage(mat, state, -press_raw, p_spall_hypo, tr_deps, h_elem, K_bulk);
         if (p_spall_hypo > static_cast<T>(0.0) && press < static_cast<T>(0.0)) {

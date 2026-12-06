@@ -490,6 +490,7 @@ struct MPMParticle3D {
     float temperature{293.0f};   // Current temperature (K)
     SymmetricTensor3D sigma;     // Cauchy stress tensor (compact 6-float Voigt: xx, yy, zz, xy, yz, zx)
     float ep_bar{0.0f};          // Equivalent plastic strain
+    float ep_nl_prev{0.0f};      // Previous integral-nonlocal equivalent plastic strain (Pijaudier-Cabot & Bazant)
     float damage{0.0f};          // Scalar damage D in [0, 1]
     float lambda{0.0f};          // Modified damage scaling parameter (K&C / CSCM cap) / Reaction progress [0, 1]
     float t_arrival{1.0e10f};    // Programmed detonation arrival time (s)

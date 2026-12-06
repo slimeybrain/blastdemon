@@ -29,18 +29,69 @@ static inline uint32_t floatToBits(float f) {
     return u;
 }
 
+static inline float hashLattice3DUnit(int ix, int iy, int iz, uint32_t salt) {
+    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(ix)) * 0x9E3779B97F4A7C15ULL) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(iy)) * 0xBF58476D1CE4E5B9ULL) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(iz)) * 0x94D049BB133111EBULL) ^
+                 (static_cast<uint64_t>(salt) * 0xD6E8FEB86659FD93ULL);
+    h ^= (h >> 30); h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= (h >> 27); h *= 0x94D049BB133111EBULL;
+    h ^= (h >> 31);
+    return (static_cast<float>(h >> 40) * (2.0f / 16777215.0f)) - 1.0f; // [-1, +1]
+}
+
+static inline float valueNoise3DQuintic(float px, float py, float pz, uint32_t salt) {
+    int ix = static_cast<int>(std::floor(px));
+    int iy = static_cast<int>(std::floor(py));
+    int iz = static_cast<int>(std::floor(pz));
+    float fx = px - static_cast<float>(ix);
+    float fy = py - static_cast<float>(iy);
+    float fz = pz - static_cast<float>(iz);
+    float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+    float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+    float uz = fz * fz * fz * (fz * (fz * 6.0f - 15.0f) + 10.0f);
+
+    float c000 = hashLattice3DUnit(ix,     iy,     iz,     salt);
+    float c100 = hashLattice3DUnit(ix + 1, iy,     iz,     salt);
+    float c010 = hashLattice3DUnit(ix,     iy + 1, iz,     salt);
+    float c110 = hashLattice3DUnit(ix + 1, iy + 1, iz,     salt);
+    float c001 = hashLattice3DUnit(ix,     iy,     iz + 1, salt);
+    float c101 = hashLattice3DUnit(ix + 1, iy,     iz + 1, salt);
+    float c011 = hashLattice3DUnit(ix,     iy + 1, iz + 1, salt);
+    float c111 = hashLattice3DUnit(ix + 1, iy + 1, iz + 1, salt);
+
+    float c00 = c000 + ux * (c100 - c000);
+    float c10 = c010 + ux * (c110 - c010);
+    float c01 = c001 + ux * (c101 - c001);
+    float c11 = c011 + ux * (c111 - c011);
+    float c0  = c00  + uy * (c10  - c00);
+    float c1  = c01  + uy * (c11  - c01);
+    return c0 + uz * (c1 - c0);
+}
+
 static inline float computeWeibullFactor(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
     if (weibull_modulus <= 0.001f) return 1.0f;
-    uint32_t ix = floatToBits(x);
-    uint32_t iy = floatToBits(y);
-    uint32_t iz = floatToBits(z);
-    uint32_t seed = (ix * 73856093u) ^ (iy * 19349663u) ^ (iz * 83492791u);
-    seed = (seed ^ 61u) ^ (seed >> 16);
-    seed *= 9u;
-    seed = seed ^ (seed >> 4);
-    seed *= 0x27d4eb2du;
-    seed = seed ^ (seed >> 15);
-    float u = std::clamp(static_cast<float>(seed & 0xFFFFu) / 65535.0f, 0.001f, 0.999f);
+    // Spatially correlated, rotationally isotropic 3D microstructural random field:
+    // Correlation length l_corr = 6 * cbrt(V0) (= 3 * dx at PPC=8) prevents P2G nodal averaging from
+    // washing out microstructural scatter while dual non-axial orthonormal rotations eliminate grid alignment.
+    const float l_corr = std::max(1.0e-6f, 6.0f * std::cbrt(std::max(1.0e-18f, V0)));
+    const float sx = x / l_corr, sy = y / l_corr, sz = z / l_corr;
+
+    // Octave 1 in orthonormal frame Q1 (cyclic ~37 deg rotation around (1,1,1))
+    const float q1x =  0.80473785f * sx - 0.31061722f * sy + 0.50587936f * sz;
+    const float q1y =  0.50587936f * sx + 0.80473785f * sy - 0.31061722f * sz;
+    const float q1z = -0.31061722f * sx + 0.50587936f * sy + 0.80473785f * sz;
+
+    // Octave 2 in independent orthonormal frame Q2 at 2.03x spatial frequency
+    const float q2x = 2.03f * ( 0.36f * sx + 0.48f * sy - 0.80f * sz);
+    const float q2y = 2.03f * (-0.80f * sx + 0.60f * sy);
+    const float q2z = 2.03f * ( 0.48f * sx + 0.64f * sy + 0.60f * sz);
+
+    const float n1 = valueNoise3DQuintic(q1x, q1y, q1z, 0x1A2B3C4Du);
+    const float n2 = valueNoise3DQuintic(q2x, q2y, q2z, 0x5E6F7A8Bu);
+    const float z_norm = (0.80f * n1 + 0.45f * n2) / 0.280f;
+    const float u = std::clamp(0.5f * std::erfc(-z_norm * 0.70710678f), 0.001f, 0.999f);
+
     float m_w = weibull_modulus;
     float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
     float gamma_mean = std::tgamma(1.0f + 1.0f / m_w);
@@ -3123,34 +3174,56 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
             return;
         }
 
-        // On-the-fly 2nd-order finite difference normals (evaluated strictly on multi-material interface cells)
-        float inv_2dx = 0.5f / m_dx;
-        float inv_2dy = 0.5f / m_dy;
-        float inv_2dz = 0.5f / m_dz;
+        // 26-point isotropic 3D Sobel/Kumar gradient (face=16, edge=4, corner=1; axial sum=72)
+        const float inv_72dx = 1.0f / (72.0f * m_dx);
+        const float inv_72dy = 1.0f / (72.0f * m_dy);
+        const float inv_72dz = 1.0f / (72.0f * m_dz);
         float G_weighted_total[3] = {0.0f, 0.0f, 0.0f};
         float G_unit_sum[3] = {0.0f, 0.0f, 0.0f};
 
-        const long long s_ip = (i + 1 < m_nx) ? gv.slotIndex(i + 1, j, k) : -1;
-        const long long s_im = (i > 0)        ? gv.slotIndex(i - 1, j, k) : -1;
-        const long long s_jp = (j + 1 < m_ny) ? gv.slotIndex(i, j + 1, k) : -1;
-        const long long s_jm = (j > 0)        ? gv.slotIndex(i, j - 1, k) : -1;
-        const long long s_kp = (k + 1 < m_nz) ? gv.slotIndex(i, j, k + 1) : -1;
-        const long long s_km = (k > 0)        ? gv.slotIndex(i, j, k - 1) : -1;
+        size_t nb_idx[3][3][3];
+        for (int di = -1; di <= 1; ++di) {
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int dk = -1; dk <= 1; ++dk) {
+                    int ni = i + di, nj = j + dj, nk = k + dk;
+                    if (di == 0 && dj == 0 && dk == 0) {
+                        nb_idx[1][1][1] = node_idx;
+                    } else if (ni >= 0 && ni < m_nx && nj >= 0 && nj < m_ny && nk >= 0 && nk < m_nz) {
+                        const long long s_ll = gv.slotIndex(ni, nj, nk);
+                        nb_idx[di + 1][dj + 1][dk + 1] = (s_ll >= 0) ? static_cast<size_t>(s_ll) : node_idx;
+                    } else {
+                        nb_idx[di + 1][dj + 1][dk + 1] = node_idx;
+                    }
+                }
+            }
+        }
 
-        size_t idx_ip = (s_ip >= 0) ? static_cast<size_t>(s_ip) : node_idx;
-        size_t idx_im = (s_im >= 0) ? static_cast<size_t>(s_im) : node_idx;
-        size_t idx_jp = (s_jp >= 0) ? static_cast<size_t>(s_jp) : node_idx;
-        size_t idx_jm = (s_jm >= 0) ? static_cast<size_t>(s_jm) : node_idx;
-        size_t idx_kp = (s_kp >= 0) ? static_cast<size_t>(s_kp) : node_idx;
-        size_t idx_km = (s_km >= 0) ? static_cast<size_t>(s_km) : node_idx;
+        auto compute_iso_grad = [&](const auto& mf_ref, float& gx, float& gy, float& gz) {
+            constexpr float w_iso[4] = {0.0f, 16.0f, 4.0f, 1.0f};
+            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+            for (int di = -1; di <= 1; ++di) {
+                for (int dj = -1; dj <= 1; ++dj) {
+                    for (int dk = -1; dk <= 1; ++dk) {
+                        const int L1 = std::abs(di) + std::abs(dj) + std::abs(dk);
+                        if (L1 == 0) continue;
+                        const float wm = w_iso[L1] * mf_ref.m[nb_idx[di + 1][dj + 1][dk + 1]];
+                        sx -= static_cast<float>(di) * wm;
+                        sy -= static_cast<float>(dj) * wm;
+                        sz -= static_cast<float>(dk) * wm;
+                    }
+                }
+            }
+            gx = sx * inv_72dx;
+            gy = sy * inv_72dy;
+            gz = sz * inv_72dz;
+        };
 
         for (int m = 0; m < m_num_materials; ++m) {
             auto& mf = m_mat_fields[m];
             float mat_mass = mf.m[node_idx];
             if (mat_mass > sig_threshold) {
-                float gm_x = (mf.m[idx_im] - mf.m[idx_ip]) * inv_2dx;
-                float gm_y = (mf.m[idx_jm] - mf.m[idx_jp]) * inv_2dy;
-                float gm_z = (mf.m[idx_km] - mf.m[idx_kp]) * inv_2dz;
+                float gm_x, gm_y, gm_z;
+                compute_iso_grad(mf, gm_x, gm_y, gm_z);
 
                 float gm_len = std::sqrt(gm_x * gm_x + gm_y * gm_y + gm_z * gm_z);
                 if (gm_len > 1.0e-20f) {
@@ -3209,9 +3282,7 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
                 f_mass[m] = mf.m[node_idx];
                 const float inv_mm = 1.0f / f_mass[m];
                 for (int d = 0; d < 3; ++d) f_v[m][d] = mf.p[d][node_idx] * inv_mm;
-                f_gm[m][0] = (mf.m[idx_im] - mf.m[idx_ip]) * inv_2dx;
-                f_gm[m][1] = (mf.m[idx_jm] - mf.m[idx_jp]) * inv_2dy;
-                f_gm[m][2] = (mf.m[idx_km] - mf.m[idx_kp]) * inv_2dz;
+                compute_iso_grad(mf, f_gm[m][0], f_gm[m][1], f_gm[m][2]);
                 const float gl = std::sqrt(f_gm[m][0] * f_gm[m][0] + f_gm[m][1] * f_gm[m][1] + f_gm[m][2] * f_gm[m][2]);
                 if (gl > 1.0e-20f) for (int d = 0; d < 3; ++d) f_gh[m][d] = f_gm[m][d] / gl;
             }
@@ -3393,9 +3464,8 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
             float v_corr[3] = {v_star[0], v_star[1], v_star[2]};
 
             if (mat_mass >= sig_threshold) {
-                float gm_x = (mf.m[idx_im] - mf.m[idx_ip]) * inv_2dx;
-                float gm_y = (mf.m[idx_jm] - mf.m[idx_jp]) * inv_2dy;
-                float gm_z = (mf.m[idx_km] - mf.m[idx_kp]) * inv_2dz;
+                float gm_x, gm_y, gm_z;
+                compute_iso_grad(mf, gm_x, gm_y, gm_z);
 
                 float gm_len = std::sqrt(gm_x * gm_x + gm_y * gm_y + gm_z * gm_z);
                 float inv_gm = (gm_len > 1.0e-20f) ? (1.0f / gm_len) : 0.0f;
@@ -4111,8 +4181,9 @@ MPMSolver3D::MPMGatheredKinematics3D MPMSolver3D::gatherParticleKinematics(const
                             delta_v_grid_x += weight * eff_dvx;
                             delta_v_grid_y += weight * eff_dvy;
                             delta_v_grid_z += weight * eff_dvz;
-                            float r_max_n = std::max({std::abs(dist_x) / m_dx, std::abs(dist_y) / m_dy, std::abs(dist_z) / m_dz});
-                            float w_sym = is_contact_node ? std::clamp((1.0f - r_max_n) * 2.0f, 0.0f, 1.0f) : 1.0f;
+                            float rx_n = dist_x / m_dx, ry_n = dist_y / m_dy, rz_n = dist_z / m_dz;
+                            float r_eucl = std::sqrt(rx_n * rx_n + ry_n * ry_n + rz_n * rz_n);
+                            float w_sym = is_contact_node ? std::clamp((1.0f - r_eucl) * 2.0f, 0.0f, 1.0f) : 1.0f;
 
                             weight_sum += weight;
                             if (!is_contact_node && node.m_solid > 1.0e-8f) {
@@ -4920,15 +4991,17 @@ void MPMSolver3D::updateParticleStress(MPMParticle3D& p, float dt, const float L
             }
 
             const float h_elem = (mat.cell_dx > 0.0f) ? mat.cell_dx : ((m_dx > 0.0f) ? m_dx : std::cbrt(std::max(1.0e-18f, p.V0)));
+            st.ep_nl_prev = p.ep_nl_prev;
+            const float ep_nl_arg = (m_smooth_plastic_strain || mat.nonlocal_radius > 0.0f) ? ep_smoothed : -1.0f;
             Blast::Materials::ConstitutiveDispatcher3D<float>::step(
-                mat, st, deps, W, L, dt, h_elem, p.weibull_factor, true
+                mat, st, deps, W, L, dt, h_elem, p.weibull_factor, true, ep_nl_arg
             );
-            (void)ep_smoothed;
 
             for (int r = 0; r < 3; ++r)
                 for (int c = 0; c < 3; ++c)
                     p.sigma[r][c] = st.sigma[r][c];
             p.ep_bar = st.ep_bar;
+            p.ep_nl_prev = st.ep_nl_prev;
             p.damage = st.damage;
             p.lambda = st.lambda;
             p.e_int = st.e_internal;

@@ -31,18 +31,64 @@ namespace Blast {
 
 __constant__ float d_current_sim_time;
 
+__device__ inline float hashLattice3DUnit_dev(int ix, int iy, int iz, uint32_t salt) {
+    uint64_t h = (static_cast<uint64_t>(static_cast<uint32_t>(ix)) * 0x9E3779B97F4A7C15ULL) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(iy)) * 0xBF58476D1CE4E5B9ULL) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(iz)) * 0x94D049BB133111EBULL) ^
+                 (static_cast<uint64_t>(salt) * 0xD6E8FEB86659FD93ULL);
+    h ^= (h >> 30); h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= (h >> 27); h *= 0x94D049BB133111EBULL;
+    h ^= (h >> 31);
+    return (static_cast<float>(h >> 40) * (2.0f / 16777215.0f)) - 1.0f;
+}
+
+__device__ inline float valueNoise3DQuintic_dev(float px, float py, float pz, uint32_t salt) {
+    int ix = static_cast<int>(floorf(px));
+    int iy = static_cast<int>(floorf(py));
+    int iz = static_cast<int>(floorf(pz));
+    float fx = px - static_cast<float>(ix);
+    float fy = py - static_cast<float>(iy);
+    float fz = pz - static_cast<float>(iz);
+    float ux = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+    float uy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+    float uz = fz * fz * fz * (fz * (fz * 6.0f - 15.0f) + 10.0f);
+
+    float c000 = hashLattice3DUnit_dev(ix,     iy,     iz,     salt);
+    float c100 = hashLattice3DUnit_dev(ix + 1, iy,     iz,     salt);
+    float c010 = hashLattice3DUnit_dev(ix,     iy + 1, iz,     salt);
+    float c110 = hashLattice3DUnit_dev(ix + 1, iy + 1, iz,     salt);
+    float c001 = hashLattice3DUnit_dev(ix,     iy,     iz + 1, salt);
+    float c101 = hashLattice3DUnit_dev(ix + 1, iy,     iz + 1, salt);
+    float c011 = hashLattice3DUnit_dev(ix,     iy + 1, iz + 1, salt);
+    float c111 = hashLattice3DUnit_dev(ix + 1, iy + 1, iz + 1, salt);
+
+    float c00 = c000 + ux * (c100 - c000);
+    float c10 = c010 + ux * (c110 - c010);
+    float c01 = c001 + ux * (c101 - c001);
+    float c11 = c011 + ux * (c111 - c011);
+    float c0  = c00  + uy * (c10  - c00);
+    float c1  = c01  + uy * (c11  - c01);
+    return c0 + uz * (c1 - c0);
+}
+
 __device__ inline float computeWeibullFactor_dev(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
     if (weibull_modulus <= 0.001f) return 1.0f;
-    uint32_t ix = __float_as_uint(x);
-    uint32_t iy = __float_as_uint(y);
-    uint32_t iz = __float_as_uint(z);
-    uint32_t seed = (ix * 73856093u) ^ (iy * 19349663u) ^ (iz * 83492791u);
-    seed = (seed ^ 61u) ^ (seed >> 16);
-    seed *= 9u;
-    seed = seed ^ (seed >> 4);
-    seed *= 0x27d4eb2du;
-    seed = seed ^ (seed >> 15);
-    float u = fminf(fmaxf(static_cast<float>(seed & 0xFFFFu) / 65535.0f, 0.001f), 0.999f);
+    const float l_corr = fmaxf(1.0e-6f, 6.0f * cbrtf(fmaxf(1.0e-18f, V0)));
+    const float sx = x / l_corr, sy = y / l_corr, sz = z / l_corr;
+
+    const float q1x =  0.80473785f * sx - 0.31061722f * sy + 0.50587936f * sz;
+    const float q1y =  0.50587936f * sx + 0.80473785f * sy - 0.31061722f * sz;
+    const float q1z = -0.31061722f * sx + 0.50587936f * sy + 0.80473785f * sz;
+
+    const float q2x = 2.03f * ( 0.36f * sx + 0.48f * sy - 0.80f * sz);
+    const float q2y = 2.03f * (-0.80f * sx + 0.60f * sy);
+    const float q2z = 2.03f * ( 0.48f * sx + 0.64f * sy + 0.60f * sz);
+
+    const float n1 = valueNoise3DQuintic_dev(q1x, q1y, q1z, 0x1A2B3C4Du);
+    const float n2 = valueNoise3DQuintic_dev(q2x, q2y, q2z, 0x5E6F7A8Bu);
+    const float z_norm = (0.80f * n1 + 0.45f * n2) / 0.280f;
+    const float u = fminf(fmaxf(0.5f * erfcf(-z_norm * 0.70710678f), 0.001f), 0.999f);
+
     float m_w = weibull_modulus;
     float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
     float gamma_mean = tgammaf(1.0f + 1.0f / m_w);
@@ -494,6 +540,7 @@ __global__ void kernel_pack_aos_to_soa(const MPMParticle3D* aos, MPMParticle3DSo
     soa.e_int[idx] = p.e_int;
     soa.temperature[idx] = p.temperature;
     soa.ep_bar[idx] = p.ep_bar;
+    if (soa.ep_nl_prev) soa.ep_nl_prev[idx] = p.ep_nl_prev;
     soa.damage[idx] = p.damage;
     if (soa.lambda) soa.lambda[idx] = p.lambda;
     if (soa.t_arrival) soa.t_arrival[idx] = p.t_arrival;
@@ -572,6 +619,7 @@ __global__ void kernel_unpack_soa_to_aos(MPMParticle3D* aos, MPMParticle3DSoA so
     p.e_int = soa.e_int[idx];
     p.temperature = soa.temperature[idx];
     p.ep_bar = soa.ep_bar[idx];
+    if (soa.ep_nl_prev) p.ep_nl_prev = soa.ep_nl_prev[idx];
     p.damage = soa.damage[idx];
     if (soa.lambda) p.lambda = soa.lambda[idx];
     if (soa.t_arrival) p.t_arrival = soa.t_arrival[idx];
@@ -2206,7 +2254,8 @@ __global__ void kernel_bardenhagen_grid_update_3d(
         return;
     }
 
-    // Face-neighbour node physical slots (clamped to self at domain boundaries; -1 if unallocated interior tile)
+    // 26-point (3x3x3) neighbor physical slots for isotropic 4th-order gradient normals
+    // (clamped to self at domain boundaries; -1 if unallocated interior tile)
     auto resolve_nb = [&](int ni, int nj, int nk) -> long long {
         if (ni < 0 || ni >= nx || nj < 0 || nj >= ny || nk < 0 || nk >= nz) {
             return static_cast<long long>(idx);
@@ -2214,30 +2263,57 @@ __global__ void kernel_bardenhagen_grid_update_3d(
         return (gv.nx > 0) ? gv.slotIndex(ni, nj, nk)
                            : static_cast<long long>((static_cast<size_t>(ni) * ny + nj) * nz + nk);
     };
-    const long long n_ip = resolve_nb(i + 1, j, k);
-    const long long n_im = resolve_nb(i - 1, j, k);
-    const long long n_jp = resolve_nb(i, j + 1, k);
-    const long long n_jm = resolve_nb(i, j - 1, k);
-    const long long n_kp = resolve_nb(i, j, k + 1);
-    const long long n_km = resolve_nb(i, j, k - 1);
+    long long nb_slot[3][3][3];
+    for (int di = -1; di <= 1; ++di) {
+        for (int dj = -1; dj <= 1; ++dj) {
+            for (int dk = -1; dk <= 1; ++dk) {
+                nb_slot[di + 1][dj + 1][dk + 1] = (di == 0 && dj == 0 && dk == 0)
+                    ? static_cast<long long>(idx)
+                    : resolve_nb(i + di, j + dj, k + dk);
+            }
+        }
+    }
 
-    auto mat_mass_nb = [&](int m, long long nb_slot) -> float {
-        return (nb_slot >= 0) ? mpm_mat_mass_at(grid, d_mat_tag, d_mat_m, num_materials, N, m, static_cast<size_t>(nb_slot))
-                              : 0.0f;
+    auto mat_mass_nb = [&](int m, long long s_ll) -> float {
+        return (s_ll >= 0) ? mpm_mat_mass_at(grid, d_mat_tag, d_mat_m, num_materials, N, m, static_cast<size_t>(s_ll))
+                           : 0.0f;
     };
 
-    // On-the-fly 2nd-order finite difference normals (evaluated strictly on multi-material interface cells)
+    // 26-point isotropic 3D Sobel/Kumar gradient (face=16, edge=4, corner=1; axial sum=72):
+    // Eliminates the 4-fold cos(4*theta) axial normal bias of 6-point central differences on curved surfaces.
+    const float inv_72dx = 1.0f / (72.0f * dx);
+    const float inv_72dy = 1.0f / (72.0f * dy);
+    const float inv_72dz = 1.0f / (72.0f * dz);
+    auto compute_iso_grad = [&](int m, float& gx, float& gy, float& gz) {
+        constexpr float w_iso[4] = {0.0f, 16.0f, 4.0f, 1.0f};
+        float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+        for (int di = -1; di <= 1; ++di) {
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int dk = -1; dk <= 1; ++dk) {
+                    const int L1 = abs(di) + abs(dj) + abs(dk);
+                    if (L1 == 0) continue;
+                    const float wm = w_iso[L1] * mat_mass_nb(m, nb_slot[di + 1][dj + 1][dk + 1]);
+                    sx -= static_cast<float>(di) * wm;
+                    sy -= static_cast<float>(dj) * wm;
+                    sz -= static_cast<float>(dk) * wm;
+                }
+            }
+        }
+        gx = sx * inv_72dx;
+        gy = sy * inv_72dy;
+        gz = sz * inv_72dz;
+    };
+
+    // On-the-fly isotropic 26-point finite difference normals (evaluated strictly on multi-material interface cells)
     // Normalize each material's mass gradient to a unit vector g_hat_m and weight by nodal mass m_m
     // so that a trace 3rd material (m_k << m_cm) cannot hijack the contact normal between primary bodies.
-    float inv_2dx = 0.5f / dx;
     float G_weighted_total[3] = {0.0f, 0.0f, 0.0f};
     float G_unit_sum[3] = {0.0f, 0.0f, 0.0f};
     for (int m = 0; m < num_materials; ++m) {
         float mat_mass = d_mat_m[row(m)];
         if (mat_mass > 1.0e-20f) {
-            float gm_x = (mat_mass_nb(m, n_im) - mat_mass_nb(m, n_ip)) * inv_2dx;
-            float gm_y = (mat_mass_nb(m, n_jm) - mat_mass_nb(m, n_jp)) * inv_2dx;
-            float gm_z = (mat_mass_nb(m, n_km) - mat_mass_nb(m, n_kp)) * inv_2dx;
+            float gm_x, gm_y, gm_z;
+            compute_iso_grad(m, gm_x, gm_y, gm_z);
 
             float gm_len = sqrtf(gm_x * gm_x + gm_y * gm_y + gm_z * gm_z);
             if (gm_len > 1.0e-20f) {
@@ -2325,9 +2401,7 @@ __global__ void kernel_bardenhagen_grid_update_3d(
                 f_v[m][0] = d_mat_p[mn * 3 + 0] * inv_mm;
                 f_v[m][1] = d_mat_p[mn * 3 + 1] * inv_mm;
                 f_v[m][2] = d_mat_p[mn * 3 + 2] * inv_mm;
-                f_gm[m][0] = (mat_mass_nb(m, n_im) - mat_mass_nb(m, n_ip)) * inv_2dx;
-                f_gm[m][1] = (mat_mass_nb(m, n_jm) - mat_mass_nb(m, n_jp)) * inv_2dx;
-                f_gm[m][2] = (mat_mass_nb(m, n_km) - mat_mass_nb(m, n_kp)) * inv_2dx;
+                compute_iso_grad(m, f_gm[m][0], f_gm[m][1], f_gm[m][2]);
                 const float gl = sqrtf(f_gm[m][0] * f_gm[m][0] + f_gm[m][1] * f_gm[m][1] + f_gm[m][2] * f_gm[m][2]);
                 if (gl > 1.0e-20f) {
                     f_gh[m][0] = f_gm[m][0] / gl; f_gh[m][1] = f_gm[m][1] / gl; f_gh[m][2] = f_gm[m][2] / gl;
@@ -2568,9 +2642,8 @@ __global__ void kernel_bardenhagen_grid_update_3d(
 
         float v_corr[3] = {v_star[0], v_star[1], v_star[2]};
 
-        float gm_x = (mat_mass_nb(m, n_im) - mat_mass_nb(m, n_ip)) * inv_2dx;
-        float gm_y = (mat_mass_nb(m, n_jm) - mat_mass_nb(m, n_jp)) * inv_2dx;
-        float gm_z = (mat_mass_nb(m, n_km) - mat_mass_nb(m, n_kp)) * inv_2dx;
+        float gm_x, gm_y, gm_z;
+        compute_iso_grad(m, gm_x, gm_y, gm_z);
 
         float gm_len = sqrtf(gm_x * gm_x + gm_y * gm_y + gm_z * gm_z);
         float inv_gm = (gm_len > 1.0e-20f) ? (1.0f / gm_len) : 0.0f;
@@ -2905,7 +2978,14 @@ __global__ void kernel_bardenhagen_grid_update_3d(
     node.p[2] = p2;
 }
 
-__global__ void kernel_smooth_plastic_strain_3d(const MPMGridNode3D* grid_in, float* plastic_strain_out, int nx, int ny, int nz, const int* active_nodes, int num_active, MPMGridView3D gv = {}) {
+__global__ void kernel_smooth_plastic_strain_3d(
+    const MPMGridNode3D* grid_in, float* plastic_strain_out,
+    int nx, int ny, int nz,
+    float dx, float dy, float dz, float R_nl,
+    const int* active_nodes, int num_active,
+    MPMGridView3D gv = {},
+    const int* d_mat_tag = nullptr)
+{
     int logical_idx;
     if (active_nodes && num_active > 0) {
         int t_idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -2919,34 +2999,59 @@ __global__ void kernel_smooth_plastic_strain_3d(const MPMGridNode3D* grid_in, fl
     const long long slot_ll = (gv.nx > 0) ? gv.slotIndexFromLogical(logical_idx) : static_cast<long long>(logical_idx);
     if (slot_ll < 0) return;
 
-    plastic_strain_out[slot_ll] = grid_in[slot_ll].plastic_strain;
-    if (grid_in[slot_ll].m_solid <= 1.0e-20f || grid_in[slot_ll].plastic_strain <= 0.0f) return;
+    const float ep_center = grid_in[slot_ll].plastic_strain;
+    plastic_strain_out[slot_ll] = ep_center;
+    if (grid_in[slot_ll].m_solid <= 1.0e-20f) return;
+
+    // Strict multi-material isolation: do not smear plastic strain across contact boundaries
+    const int my_tag = d_mat_tag ? d_mat_tag[slot_ll] : 0;
+    if (d_mat_tag && my_tag < 0) return;
+
+    const float min_h = fminf(dx, fminf(dy, dz));
+    const float R_eff = fmaxf(R_nl, 1.25f * min_h);
+    const float R_eff2 = R_eff * R_eff;
+    const float inv_2sigma2 = 2.0f / R_eff2; // sigma = 0.5 * R_eff
+    const int rad = (R_eff > 1.65f * min_h) ? 2 : 1;
 
     int k = logical_idx % nz;
     int j = (logical_idx / nz) % ny;
     int i = logical_idx / (ny * nz);
 
-    float sum_ep = 2.0f * grid_in[slot_ll].plastic_strain;
-    float weight_sum = 2.0f;
+    const float m_center = grid_in[slot_ll].m_solid;
+    float sum_ep = m_center * ep_center;
+    float weight_sum = m_center;
 
-    for (int di = -1; di <= 1; ++di) {
-        for (int dj = -1; dj <= 1; ++dj) {
-            for (int dk = -1; dk <= 1; ++dk) {
+    for (int di = -rad; di <= rad; ++di) {
+        const int ni = i + di;
+        if (ni < 0 || ni >= nx) continue;
+        const float rx2 = (static_cast<float>(di) * dx) * (static_cast<float>(di) * dx);
+        if (rx2 > R_eff2) continue;
+        for (int dj = -rad; dj <= rad; ++dj) {
+            const int nj = j + dj;
+            if (nj < 0 || nj >= ny) continue;
+            const float rxy2 = rx2 + (static_cast<float>(dj) * dy) * (static_cast<float>(dj) * dy);
+            if (rxy2 > R_eff2) continue;
+            for (int dk = -rad; dk <= rad; ++dk) {
                 if (di == 0 && dj == 0 && dk == 0) continue;
-                int ni = i + di; int nj = j + dj; int nk = k + dk;
-                if (ni >= 0 && ni < nx && nj >= 0 && nj < ny && nk >= 0 && nk < nz) {
-                    const long long n_slot = (gv.nx > 0) ? gv.slotIndex(ni, nj, nk)
-                                                         : static_cast<long long>((static_cast<size_t>(ni) * ny + nj) * nz + nk);
-                    if (n_slot >= 0 && grid_in[n_slot].m_solid > 1.0e-20f) {
-                        float w = 1.0f / static_cast<float>(abs(di) + abs(dj) + abs(dk));
-                        sum_ep += w * grid_in[n_slot].plastic_strain;
-                        weight_sum += w;
-                    }
-                }
+                const int nk = k + dk;
+                if (nk < 0 || nk >= nz) continue;
+                const float r2 = rxy2 + (static_cast<float>(dk) * dz) * (static_cast<float>(dk) * dz);
+                if (r2 > R_eff2) continue;
+
+                const long long n_slot = (gv.nx > 0) ? gv.slotIndex(ni, nj, nk)
+                                                     : static_cast<long long>((static_cast<size_t>(ni) * ny + nj) * nz + nk);
+                if (n_slot < 0) continue;
+                const float m_nb = grid_in[n_slot].m_solid;
+                if (m_nb <= 1.0e-20f) continue;
+                if (d_mat_tag && d_mat_tag[n_slot] != my_tag) continue;
+
+                const float wm = m_nb * expf(-r2 * inv_2sigma2);
+                sum_ep += wm * grid_in[n_slot].plastic_strain;
+                weight_sum += wm;
             }
         }
     }
-    plastic_strain_out[slot_ll] = sum_ep / weight_sum;
+    plastic_strain_out[slot_ll] = (weight_sum > 1.0e-20f) ? (sum_ep / weight_sum) : ep_center;
 }
 
 __global__ void kernel_copy_smoothed_plastic_strain_3d(MPMGridNode3D* grid_in, const float* plastic_strain_out, int num_nodes, const int* active_nodes, int num_active, MPMGridView3D gv = {}) {
@@ -3810,8 +3915,8 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                             float rx_n = fabsf(dist_x) / dx;
                             float ry_n = fabsf(dist_y) / dy;
                             float rz_n = fabsf(dist_z) / dz;
-                            float r_max_n = fmaxf(rx_n, fmaxf(ry_n, rz_n));
-                            w_sym = fminf(fmaxf(1.0f - r_max_n, 0.0f) * 2.0f, 1.0f);
+                            float r_eucl = sqrtf(rx_n * rx_n + ry_n * ry_n + rz_n * rz_n);
+                            w_sym = fminf(fmaxf(1.0f - r_eucl, 0.0f) * 2.0f, 1.0f);
                         }
 
                         v_pic_x += weight * eff_vx;
@@ -4118,8 +4223,8 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                             float rx_n = fabsf(dist_x) / dx;
                             float ry_n = fabsf(dist_y) / dy;
                             float rz_n = fabsf(dist_z) / dz;
-                            float r_max_n = fmaxf(rx_n, fmaxf(ry_n, rz_n));
-                            w_sym = fminf(fmaxf(1.0f - r_max_n, 0.0f) * 2.0f, 1.0f);
+                            float r_eucl = sqrtf(rx_n * rx_n + ry_n * ry_n + rz_n * rz_n);
+                            w_sym = fminf(fmaxf(1.0f - r_eucl, 0.0f) * 2.0f, 1.0f);
                         }
                         float raw_vx = eff_vx, raw_vy = eff_vy, raw_vz = eff_vz;
                         if (!is_engaged_contact && is_standard) {
@@ -4978,8 +5083,6 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
 
     const bool dispatch_energetic = is_energetic_p && !has_failed_p && (damage_p < 1.0f);
     if (!dispatch_energetic) {
-        (void)ep_smoothed;
-
         float w_factor = 1.0f;
         if (mat.enable_heterogeneity) {
             if (soa.weibull_factor && soa.weibull_factor[p_idx] > 0.001f) {
@@ -4998,6 +5101,7 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
             for (int c = 0; c < 3; ++c)
                 st.sigma[r][c] = sigma_p[r][c];
         st.ep_bar = ep_bar_p;
+        st.ep_nl_prev = soa.ep_nl_prev ? soa.ep_nl_prev[p_idx] : ep_bar_p;
         st.damage = damage_p;
         st.lambda = soa.lambda ? soa.lambda[p_idx] : 0.0f;
         st.e_internal = e_int_p;
@@ -5036,11 +5140,12 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
 
         const float h_elem = (mat.cell_dx > 0.0f) ? mat.cell_dx : ((dx_elem > 0.0f) ? dx_elem : cbrtf(fmaxf(1.0e-18f, V0_p)));
         Blast::Materials::ConstitutiveDispatcher3D<float>::step(
-            mat, st, deps, W, L, dt, h_elem, w_factor, true
+            mat, st, deps, W, L, dt, h_elem, w_factor, true, ep_smoothed
         );
 
         store_particle_stress_matrix(soa, p_idx, st.sigma);
         soa.ep_bar[p_idx] = st.ep_bar;
+        if (soa.ep_nl_prev) soa.ep_nl_prev[p_idx] = st.ep_nl_prev;
         soa.damage[p_idx] = st.damage;
         if (soa.lambda) soa.lambda[p_idx] = st.lambda;
         soa.e_int[p_idx] = st.e_internal;
@@ -5445,6 +5550,7 @@ __device__ inline void copy_particle_soa(MPMParticle3DSoA soa, int dst, int src)
     if (soa.e_int) soa.e_int[dst] = soa.e_int[src];
     if (soa.temperature) soa.temperature[dst] = soa.temperature[src];
     if (soa.ep_bar) soa.ep_bar[dst] = soa.ep_bar[src];
+    if (soa.ep_nl_prev) soa.ep_nl_prev[dst] = soa.ep_nl_prev[src];
     if (soa.damage) soa.damage[dst] = soa.damage[src];
     if (soa.lambda) soa.lambda[dst] = soa.lambda[src];
     if (soa.t_arrival) soa.t_arrival[dst] = soa.t_arrival[src];
@@ -5874,9 +5980,9 @@ void MPMSolver3DCUDA::allocateSoABuffer(size_t count) {
     m_soa_has_F_total = hasHyperelasticMaterial();
     m_soa_has_hill_axes = hasHill48Material();
     const size_t extra_floats = (m_soa_has_F_total ? 9ULL : 0ULL) + (m_soa_has_hill_axes ? 6ULL : 0ULL);
-    // 3(x) + 3(v) + 6(sigma_voigt) + 9(B) + 3(lp) + 13(m..contact_radius) = 37 base floats (+ optional F_total/hill_axes)
-    // + 5 ints = 168 base bytes per particle
-    size_t required_bytes = count * ((37ULL + extra_floats) * sizeof(float) + 5ULL * sizeof(int));
+    // 3(x) + 3(v) + 6(sigma_voigt) + 9(B) + 3(lp) + 14(m..contact_radius, ep_nl_prev) = 38 base floats (+ optional F_total/hill_axes)
+    // + 5 ints = 172 base bytes per particle
+    size_t required_bytes = count * ((38ULL + extra_floats) * sizeof(float) + 5ULL * sizeof(int));
     if (required_bytes > m_allocated_soa_bytes) {
         if (d_soa_buffer) cudaFree(d_soa_buffer);
         CUDA_CHECK_ALLOC(cudaMalloc(&d_soa_buffer, required_bytes), "Allocating d_soa_buffer (" + std::to_string(required_bytes) + " bytes)");
@@ -5926,6 +6032,7 @@ void MPMSolver3DCUDA::allocateSoABuffer(size_t count) {
     d_soa.e_int = fptr; fptr += count;
     d_soa.temperature = fptr; fptr += count;
     d_soa.ep_bar = fptr; fptr += count;
+    d_soa.ep_nl_prev = fptr; fptr += count;
     d_soa.damage = fptr; fptr += count;
     d_soa.lambda = fptr; fptr += count;
     d_soa.t_arrival = fptr; fptr += count;
@@ -6431,7 +6538,9 @@ void MPMSolver3DCUDA::allocateActiveNodeBuffers() {
 void MPMSolver3DCUDA::freeActiveNodeBuffers() {
     if (d_active_nodes) { cudaFree(d_active_nodes); d_active_nodes = nullptr; }
     if (d_num_active_nodes) { cudaFree(d_num_active_nodes); d_num_active_nodes = nullptr; }
+    if (d_plastic_strain_tmp) { cudaFree(d_plastic_strain_tmp); d_plastic_strain_tmp = nullptr; }
     m_allocated_active_nodes = 0;
+    m_allocated_ep_tmp = 0;
     m_num_active_nodes = 0;
 }
 
@@ -8004,6 +8113,29 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
     unsigned long long* d_gcum_ptr = diag_active ? g_mpm_diag_buffers.d_cum : nullptr;
     unsigned long long* d_gstep_ptr = diag_sample ? g_mpm_diag_buffers.d_step : nullptr;
 
+    float max_nl_radius = 0.0f;
+    for (const auto& mt : m_material_tables) {
+        if (mt.nonlocal_radius > max_nl_radius) max_nl_radius = mt.nonlocal_radius;
+    }
+    const bool run_nonlocal_smooth = (m_smooth_plastic_strain || max_nl_radius > 0.0f);
+    auto launchNonlocalSmooth = [&]() {
+        if (!run_nonlocal_smooth || num_nodes == 0) return;
+        if (m_allocated_ep_tmp < num_nodes || !d_plastic_strain_tmp) {
+            if (d_plastic_strain_tmp) { cudaFree(d_plastic_strain_tmp); d_plastic_strain_tmp = nullptr; }
+            CUDA_CHECK_ALLOC(cudaMalloc(&d_plastic_strain_tmp, num_nodes * sizeof(float)), "Allocating d_plastic_strain_tmp");
+            m_allocated_ep_tmp = num_nodes;
+        }
+        kernel_smooth_plastic_strain_3d<<<blocks_active, threads_per_block>>>(
+            d_grid, d_plastic_strain_tmp, m_nx, m_ny, m_nz,
+            m_dx, m_dy, m_dz, max_nl_radius,
+            d_active_nodes, m_num_active_nodes,
+            getDeviceGridView(), matTag());
+        kernel_copy_smoothed_plastic_strain_3d<<<blocks_active, threads_per_block>>>(
+            d_grid, d_plastic_strain_tmp, static_cast<int>(num_nodes),
+            d_active_nodes, m_num_active_nodes,
+            getDeviceGridView());
+    };
+
     if (m_time_scheme == MPMTimeIntegrationScheme::RK2) {
         // --- 2nd-Order Midpoint RK2 ---
         // 1. Predictor Stage (Half-step dt/2)
@@ -8061,6 +8193,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
             kernel_thermal_conduction_3d<<<blocks_active, threads_per_block>>>(d_grid, m_nx, m_ny, m_nz, m_dx, m_dy, m_dz, 0.5f * dt, d_active_nodes, m_num_active_nodes, getDeviceGridView());
         }
 
+        launchNonlocalSmooth();
         updateDetonators(0.5f * dt);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),
@@ -8131,6 +8264,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
             kernel_thermal_conduction_3d<<<blocks_active, threads_per_block>>>(d_grid, m_nx, m_ny, m_nz, m_dx, m_dy, m_dz, 0.5f * dt, d_active_nodes, m_num_active_nodes, getDeviceGridView());
         }
 
+        launchNonlocalSmooth();
         updateDetonators(0.5f * dt);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),
@@ -8204,6 +8338,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
             kernel_thermal_conduction_3d<<<blocks_active, threads_per_block>>>(d_grid, m_nx, m_ny, m_nz, m_dx, m_dy, m_dz, dt, d_active_nodes, m_num_active_nodes, getDeviceGridView());
         }
 
+        launchNonlocalSmooth();
         updateDetonators(dt);
 
         kernel_g2p_stress_update_3d<<<blocks_particles, threads_per_block>>>(d_soa, static_cast<int>(num_particles),

@@ -21,6 +21,7 @@ struct MPMParticle3DSoA {
     float* e_int{nullptr};
     float* temperature{nullptr};
     float* ep_bar{nullptr};
+    float* ep_nl_prev{nullptr};
     float* damage{nullptr};
     float* lambda{nullptr};
     float* t_arrival{nullptr};
@@ -462,6 +463,8 @@ private:
     int* d_num_active_nodes{nullptr};
     size_t m_allocated_active_nodes{0};
     int m_num_active_nodes{0};
+    float* d_plastic_strain_tmp{nullptr};
+    size_t m_allocated_ep_tmp{0};
     void allocateActiveNodeBuffers();
     void freeActiveNodeBuffers();
 
