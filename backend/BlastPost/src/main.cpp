@@ -54,9 +54,9 @@ Grouping & Attributes (surface & points):
   --group-by <field>           Material_ID (default) | ObjectID | none
   --materials <id,id,...>      Process only specified Material_ID / ObjectID values
   --merge                      Merge all material groups into one output file (default: separate files)
-  --fields <name,name|all>     Interpolate VTU PointData fields onto vertices (e.g. Pressure,Damage)
+  --fields <name|all|none>     Interpolate VTU PointData fields onto vertices (default: all)
   --color-by <field>           Bake RGB vertex colors ('Col') from field (or <vec>_mag)
-  --colormap <name>            turbo (default) | viridis | plasma | rainbow
+  --colormap <name>            turbo (default) | viridis | plasma | rainbow | rainbow-blended-white
   --color-range <min,max>      Explicit min,max range for --color-by
 
 Mesh Compactness, Scale & Output:
@@ -69,7 +69,7 @@ Mesh Compactness, Scale & Output:
   --up-axis <z|y>              Output up-axis orientation (default: z)
   -o, --output <path>          Output file path (or prefix when splitting materials)
   --out-dir <dir>              Output directory for generated files
-  --format <fmt>               ply (default) | vtp | stl | obj
+  --format <fmt[,fmt...]>      ply (default) | vtp | stl | obj (comma-separated for multiple)
   --ascii                      Write ASCII instead of compact binary little-endian
   --threads <int>              OpenMP CPU thread count (default: all cores)
   -v, --verbose                Print per-stage execution timings and brick stats
@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
     bool smooth_set = false;
     bool decimate_set = false;
     bool format_set = false;
+    bool fields_set = false;
 
     std::vector<std::string> raw_inputs;
     std::string output_arg;
@@ -281,9 +282,16 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--merge") {
         sopts.merge_groups = popts.merge_groups = true;
+        sopts.split_groups_explicit = false;
       } else if (arg == "--split-objects") {
         sopts.merge_groups = popts.merge_groups = false;
+        sopts.split_groups_explicit = true;
       } else if (arg == "--fields") {
+        if (!fields_set) {
+          sopts.fields.clear();
+          popts.fields.clear();
+          fields_set = true;
+        }
         auto fs_list = split_csv(require_next(i, arg));
         sopts.fields.insert(sopts.fields.end(), fs_list.begin(), fs_list.end());
         popts.fields.insert(popts.fields.end(), fs_list.begin(), fs_list.end());
@@ -317,7 +325,17 @@ int main(int argc, char** argv) {
         else if (ua == "y" || ua == "Y") sopts.up_axis = popts.up_axis = UpAxis::Y;
         else throw std::runtime_error("Unknown --up-axis '" + ua + "' (z|y)");
       } else if (arg == "--format") {
-        sopts.format = parse_mesh_format(require_next(i, arg));
+        sopts.formats.clear();
+        for (const auto& tok : split_csv(require_next(i, arg))) {
+          MeshFormat mf = parse_mesh_format(tok);
+          if (std::find(sopts.formats.begin(), sopts.formats.end(), mf) == sopts.formats.end()) {
+            sopts.formats.push_back(mf);
+          }
+        }
+        if (sopts.formats.empty()) {
+          throw std::runtime_error("Empty --format specification.");
+        }
+        sopts.format = sopts.formats[0];
         format_set = true;
       } else if (arg == "--ascii") {
         sopts.ascii = popts.ascii = true;
@@ -337,6 +355,7 @@ int main(int argc, char** argv) {
       std::string ext = fs::path(output_arg).extension().string();
       if (!ext.empty()) {
         sopts.format = parse_mesh_format(ext);
+        sopts.formats = {sopts.format};
       }
     }
 

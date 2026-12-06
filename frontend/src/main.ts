@@ -3639,7 +3639,10 @@ networkManager.onMessage(async (data) => {
                 stateManager.setModelStatus(modelId, incomingStatus);
                 if (dataJson.reattached) {
                     stateManager.pushTelemetry(modelId, `[SYSTEM] Re-attached to active BlastSolver process (${incomingStatus}).`, modelId);
+                    if (model) preloadModelSTLGeometries(model);
                     transportController.updateModelStatusDisplay?.();
+                    transportController.updateExecutionStats?.();
+                    requestAndPlotCurrentState(modelId);
                 }
                 if (incomingStatus === 'TERMINATED' || incomingStatus === 'ERROR') {
                     autoRunInFlight.delete(modelId);

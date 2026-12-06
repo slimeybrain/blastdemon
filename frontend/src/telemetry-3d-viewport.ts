@@ -606,7 +606,7 @@ export class Telemetry3DViewport {
         const handleFocus = () => {
             this.stateManager.setFocusedViewport(this.viewportNodeId, this.panelId);
         };
-        this.container.addEventListener('pointerdown', handleFocus, { passive: true });
+        this.container.addEventListener('pointerdown', handleFocus, { capture: true, passive: true });
         this.container.addEventListener('focus', handleFocus, { passive: true });
         this.container.addEventListener('click', handleFocus, { passive: true });
 
@@ -1178,6 +1178,10 @@ export class Telemetry3DViewport {
         this.canvas.addEventListener('mousedown', (e) => {
             e.stopPropagation();
             e.preventDefault();
+            if (document.activeElement !== this.container) {
+                this.container.focus({ preventScroll: true });
+            }
+            this.stateManager.setFocusedViewport(this.viewportNodeId, this.panelId);
             downX = e.clientX;
             downY = e.clientY;
             downTime = performance.now();
@@ -1914,8 +1918,14 @@ export class Telemetry3DViewport {
         refreshBtn.title = 'Manual Telemetry Refresh: Request current state from solver and plot in 3D viewport';
         this.applyButtonStyle(refreshBtn);
         refreshBtn.onclick = () => {
+            const targetModelId = this.getTargetModel()?.id || this.stateManager.getActiveModelId();
             this.sendView3DConfig();
-            const latest = (window as any).playbackBuffer?.getLatestFrame();
+            if (targetModelId && typeof (window as any).executeModelCommand === 'function') {
+                (window as any).executeModelCommand(targetModelId, 'REFRESH');
+                return;
+            }
+            const pb = (window as any).playbackBuffer;
+            const latest = targetModelId ? pb?.getLatestFrameForModel?.(targetModelId) : pb?.getLatestFrame?.();
             if (latest) {
                 if (latest.sliceBuffer) {
                     this.pushFrame(latest.sliceBuffer, latest.modelId);

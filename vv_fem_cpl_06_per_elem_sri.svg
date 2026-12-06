@@ -15,17 +15,17 @@
   <rect width="800" height="450" fill="#0d1117" rx="8"/>
   <text x="400" y="30" text-anchor="middle" class="title">VV-FEM-CPL-06: Per-Element Hex8_SRI Override vs Domain SelectiveReduced (Max ep_bar)</text>
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
-  <text x="67" y="394" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="394" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="326" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="258" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="190" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="122" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">0.00384</text>
+  <text x="67" y="54" text-anchor="end" class="tick">0.00392</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">0</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
@@ -38,11 +38,11 @@
   <text x="627" y="408" text-anchor="middle" class="tick">0.8</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">1</text>
-  <path class="corridor-yellow" d="M 75 -2.6e+06 L 765 -2.6e+06 L 765 2.6e+06 L 75 2.6e+06 Z"/>
-  <path class="corridor-green" d="M 75 -5.2e+05 L 765 -5.2e+05 L 765 5.2e+05 L 75 5.2e+05 Z"/>
-  <path class="exact-curve" d="M 75 81.5 L 765 81.5 "/>
-  <path class="num-curve" d="M 75 78.3 L 765 362 "/>
-  <circle cx="75" cy="78.3" r="3.5" fill="#f0883e"/>
+  <path class="corridor-yellow" d="M 75 -1.49e+06 L 765 -1.49e+06 L 765 1.49e+06 L 75 1.49e+06 Z"/>
+  <path class="corridor-green" d="M 75 -2.98e+05 L 765 -2.98e+05 L 765 2.98e+05 L 75 2.98e+05 Z"/>
+  <path class="exact-curve" d="M 75 78.3 L 765 78.3 "/>
+  <path class="num-curve" d="M 75 85.4 L 765 362 "/>
+  <circle cx="75" cy="85.4" r="3.5" fill="#f0883e"/>
   <circle cx="765" cy="362" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>

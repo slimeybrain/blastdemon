@@ -31,7 +31,7 @@ namespace Blast {
 
 __constant__ float d_current_sim_time;
 
-__device__ inline float computeWeibullFactor_dev(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 1.0e-6f) {
+__device__ inline float computeWeibullFactor_dev(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
     if (weibull_modulus <= 0.001f) return 1.0f;
     uint32_t ix = __float_as_uint(x);
     uint32_t iy = __float_as_uint(y);
@@ -47,10 +47,12 @@ __device__ inline float computeWeibullFactor_dev(float x, float y, float z, floa
     float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
     float gamma_mean = tgammaf(1.0f + 1.0f / m_w);
 
-    // Physically-consistent Weibull volume scaling: (V_ref / V0)^(1 / m_w)
-    float v_ref = (weibull_ref_volume > 1.0e-18f) ? weibull_ref_volume : 1.0e-6f;
-    float v_eff = (V0 > 1.0e-18f) ? V0 : v_ref;
-    float size_scale = powf(v_ref / v_eff, 1.0f / m_w);
+    // weibull_ref_volume <= 0.0: scale-free mean-preserving microstructural scatter (size_scale = 1.0, E[w] = eta_w).
+    // weibull_ref_volume >  0.0: Griffith weakest-link brittle volume scaling (V_ref / V0)^(1 / m_w).
+    float size_scale = 1.0f;
+    if (weibull_ref_volume > 1.0e-18f && V0 > 1.0e-18f) {
+        size_scale = powf(weibull_ref_volume / V0, 1.0f / m_w);
+    }
 
     float w = (powf(-logf(1.0f - u), 1.0f / m_w) / gamma_mean) * eta_w * size_scale;
     return fminf(fmaxf(w, 0.10f), 3.00f);

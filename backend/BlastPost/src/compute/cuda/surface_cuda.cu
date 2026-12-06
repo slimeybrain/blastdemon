@@ -63,13 +63,19 @@ struct DeviceHashView {
   __device__ inline int32_t find(uint64_t k) const {
     if (!keys) return -1;
     uint64_t slot = gpu_hash64(k) & mask;
+    int32_t found = -1;
     for (uint64_t step = 0; step <= mask; ++step) {
       uint64_t cur = keys[slot];
-      if (cur == k) return static_cast<int32_t>(vals[slot]);
-      if (cur == 0xFFFFFFFFFFFFFFFFULL) return -1;
+      if (cur == k) {
+        found = static_cast<int32_t>(vals[slot]);
+        break;
+      }
+      if (cur == 0xFFFFFFFFFFFFFFFFULL) {
+        break;
+      }
       slot = (slot + 1) & mask;
     }
-    return -1;
+    return found;
   }
 };
 

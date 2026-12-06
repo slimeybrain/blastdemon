@@ -1168,7 +1168,7 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Particle Seeding Lattice Pattern',
         category: 'MPM Particle Discretization',
         shortDesc: 'Geometric arrangement of initial particle centroids',
-        detailedDesc: 'Cartesian (standard orthogonal grid seeding; prone to directional slip planes) or Hexagonal (2D Triangular / 3D Hexagonal Close-Packed HCP lattice with 12-fold coordination symmetry; eliminates Cartesian grid alignment artifacts).'
+        detailedDesc: 'Controls initial material point placement: Cartesian (orthogonal sub-cell lattice; fastest, but aligned with background grid axes), Hexagonal (staggered close-packed lattice), Jittered (deterministic stratified random offset within each sub-cell; breaks collinear particle planes with exact per-cell mass conservation and O(N) cost), or BlueNoise (high-amplitude stratified seed followed by 4 isotropic repulsive relaxation passes with exact boundary clamping; produces uniform minimum spacing and completely eliminates axis-aligned fracture paths—best paired with BSpline/GIMP and mild Weibull heterogeneity).'
     },
     'boundary_filling': {
         key: 'boundary_filling',
@@ -1673,19 +1673,19 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
     },
     'failure_strain': {
         key: 'failure_strain',
-        label: 'Failure Strain (JC fracture strain at σ*=1/3 / concrete ε_c0)',
+        label: 'Failure Strain (Fallback ε_f at σ*=1/3 / Concrete ε_c0)',
         unit: 'dim',
         category: 'Material Failure',
-        shortDesc: 'Metals (Johnson-Cook): fracture strain at triaxiality 1/3. Concrete: peak compressive strain (~0.0035).',
-        detailedDesc: 'Metals (Johnson-Cook): the equivalent plastic strain at fracture for uniaxial-tension triaxiality σ*=1/3, scaled by rate and temperature. If jc_d1/jc_d2/jc_d3 are non-zero they only set the SHAPE of the triaxiality dependence: eps_f = failure_strain × D(σ*)/D(1/3) × rate × temperature. Set failure_strain = 0 to use the absolute locus eps_f = D1 + D2·exp(D3·σ*) instead. Damage D accumulates as Δε_p/eps_f and the particle fails at D ≥ 1. If enable_strain_erosion is on, erosion_strain replaces failure_strain as the magnitude. Concrete (RHT, K&C, CSCM): unconfined peak compressive strain (typically 0.0035) governing softening; does not erode elements.'
+        shortDesc: 'Fallback fracture strain at σ*=1/3 when JC D1=D2=0 (or Hypoelastic); concrete ε_c0 (~0.0035).',
+        detailedDesc: 'Metals (Johnson-Cook): used ONLY when Johnson-Cook fracture constants D1 and D2 are both zero (jc_d1 = jc_d2 = 0), where it defines the local true equivalent plastic fracture strain at uniaxial-tension triaxiality σ*=1/3 with smooth Rice-Tracey triaxiality scaling clamp(exp(-1.5·(σ* - 1/3)), 0.15, 4.0). Whenever |jc_d1| > 0 or |jc_d2| > 0, the authoritative Johnson-Cook locus eps_f = (D1 + D2·exp(D3·σ*))·(1 + D4·ln(ε_dot*))·(1 + D5·T*) governs directly with zero hidden rescaling, and failure_strain is hidden in the UI to prevent ambiguity. Concrete (RHT, K&C, CSCM): unconfined peak compressive strain (~0.0035).'
     },
     'tensile_failure_stress': {
         key: 'tensile_failure_stress',
-        label: 'Spall Tensile Cutoff (σ_cut / P_min)',
+        label: 'Tensile Spall / UTS Limit (σ_spall)',
         unit: 'Pa',
         category: 'Material Failure',
-        shortDesc: 'Maximum hydrostatic tensile stress limit',
-        detailedDesc: 'Hydrostatic spall tension limit (Pa). Hydrostatic pressures exceeding this tensile threshold trigger spall micro-void nucleation and cavitation.'
+        shortDesc: 'Tensile spall cutoff (augmented by Bishop-Hill-Mott cavitation limit unless Stress Erosion is enabled)',
+        detailedDesc: 'Tensile stress limit (Pa). For ductile metals without explicit Stress Erosion enabled, 3D hydrostatic cavitation is bounded below by the Bishop-Hill-Mott spherical void cavitation threshold p_cav = (2/3)·Y0·(1 + ln(2G/Y0)) so quasi-static uniaxial UTS values do not trigger premature elastic cleavage, and spall softening is regularized over fracture energy G_c / h_elem.'
     },
     'erosion_source': {
         key: 'erosion_source',
@@ -1847,24 +1847,24 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Johnson-Cook Fracture D1',
         unit: 'dim',
         category: 'Johnson-Cook Damage & Fracture',
-        shortDesc: 'Initial damage strain D1 (Neutral shape default: 1.0 with D2..D5 = 0)',
-        detailedDesc: 'Constant parameter D1 in the Johnson-Cook triaxial fracture strain equation: eps_f = (D1 + D2*exp(D3*eta))*(1 + D4*ln(eps_dot*))*(1 + D5*T*). When failure_strain > 0, D1..D3 supply only the triaxiality shape ratio D(sigma*)/D(1/3). Presets without calibrated D-values receive the explicit neutral identity shape (D1=1.0, D2=D3=D4=D5=0.0) so eps_f equals constant failure_strain and never inherits stale values from another preset. Typical calibrated values: 0.05 for 4340 steel, 0.54 for OFHC copper, 0.07 for 6061-T6 aluminum.'
+        shortDesc: 'Asymptotic high-triaxiality fracture strain D1 (set D1 = D2 = 0 to use fallback failure_strain)',
+        detailedDesc: 'Constant parameter D1 in the authoritative Johnson-Cook (1985) triaxial fracture strain equation: eps_f = max(0.02, D1 + D2·exp(D3·σ*))·(1 + D4·ln(ε_dot*))·(1 + D5·T*). Whenever |D1| > 0 or |D2| > 0, this locus is evaluated directly without any rescaling by failure_strain. Set both D1 = 0 and D2 = 0 to use the simplified uniaxial failure_strain fallback instead. Typical calibrated values: 0.05 for 4340/AR550 steel, 0.54 for OFHC copper/brass, 0.361 for Weldox 700E.'
     },
     'jc_d2': {
         key: 'jc_d2',
         label: 'Johnson-Cook Fracture D2',
         unit: 'dim',
         category: 'Johnson-Cook Damage & Fracture',
-        shortDesc: 'Triaxiality damage multiplier D2 (Recommended: 0.2 to 5.0)',
-        detailedDesc: 'Exponential triaxiality scaling coefficient D2 in the Johnson-Cook fracture criterion. Typical values: 3.44 for 4340 steel, 4.89 for OFHC copper, 1.25 for 6061-T6 aluminum.'
+        shortDesc: 'Triaxiality damage multiplier D2 (Recommended: 0.2 to 5.5)',
+        detailedDesc: 'Exponential triaxiality scaling coefficient D2 in the Johnson-Cook fracture criterion. Typical values: 3.44 for 4340 steel, 1.90 for AR550, 4.89 for OFHC copper/brass, 4.768 for Weldox 700E.'
     },
     'jc_d3': {
         key: 'jc_d3',
         label: 'Johnson-Cook Fracture D3',
         unit: 'dim',
         category: 'Johnson-Cook Damage & Fracture',
-        shortDesc: 'Triaxiality exponent D3 (Recommended: -3.5 to -0.5)',
-        detailedDesc: 'Dimensionless triaxiality exponent D3 governing fracture strain decay under hydrostatic tension (eta = -p/q). Typical values: -2.12 for 4340 steel, -3.03 for OFHC copper, -1.50 for 6061-T6 aluminum.'
+        shortDesc: 'Triaxiality exponent D3 (Recommended: -5.5 to -0.5)',
+        detailedDesc: 'Dimensionless triaxiality exponent D3 governing fracture strain decay under hydrostatic tension (σ* = -p/q). Typical values: -2.12 for 4340 steel, -2.35 for AR550, -3.03 for OFHC copper, -1.50 for 6061-T6 aluminum.'
     },
     'jc_d4': {
         key: 'jc_d4',
@@ -1888,7 +1888,7 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         unit: 'dim',
         category: 'Material Heterogeneity & Fragmentation',
         shortDesc: 'Flaw shape m_w (Recommended: 3.0-15.0, Default: 0.0 disabled)',
-        detailedDesc: 'Dimensionless Weibull shape parameter m_w governing initial material flaw variability. Lower values increase microstructural defect scatter for realistic ductile-to-brittle fragmentation. Recommended values: 3.0 to 6.0 for concrete/rock/ceramics, 8.0 to 12.0 for structural steel & aluminum alloys, 15.0+ for ultra-homogeneous metals. Set to 0.0 to disable initial flaw scatter.'
+        detailedDesc: 'Dimensionless Weibull shape parameter m_w governing initial material flaw variability. Lower values increase microstructural defect scatter for realistic fragmentation. Recommended values: 3.0 to 6.0 for concrete/rock/ceramics, 8.0 to 12.0 for structural steel & aluminum alloys, 15.0+ for ultra-homogeneous metals. Set to 0.0 to disable initial flaw scatter.'
     },
     'weibull_scale': {
         key: 'weibull_scale',
@@ -1896,15 +1896,15 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         unit: 'dim',
         category: 'Material Heterogeneity & Fragmentation',
         shortDesc: 'Flaw scale eta_w (Recommended: 0.8-1.2, Default: 1.0)',
-        detailedDesc: 'Dimensionless Weibull scale parameter eta_w adjusting the mean initial flaw strength distribution across MPM particles. Recommended value: 1.0 (baseline characteristic material strength).'
+        detailedDesc: 'Dimensionless Weibull scale parameter eta_w setting the mean of the initial flaw distribution across MPM particles (E[w] = eta_w when V_ref = 0). Recommended value: 1.0.'
     },
     'weibull_ref_volume': {
         key: 'weibull_ref_volume',
         label: 'Weibull Reference Volume (V_ref)',
         unit: 'm³',
         category: 'Material Heterogeneity & Fragmentation',
-        shortDesc: 'Reference sample volume V_ref (Recommended: 1.0e-6 m³)',
-        detailedDesc: 'Reference sample volume V_ref (m³) at which the characteristic Weibull scale parameter eta_w is calibrated. In statistical weakest-link theory, larger material volumes have a higher probability of containing fatal flaws, causing local characteristic strength to scale as (V_ref / V_p)^(1 / m_w). Accounting for local particle initial volume V_p ensures mesh-resolution independence under spatial refinement (dx and PPC).'
+        shortDesc: '0.0 = scale-free unit-mean scatter (metals); > 0 = Griffith volume scaling (ceramics/rock)',
+        detailedDesc: 'Controls Weibull volume size-effect scaling. Set to 0.0 (default, recommended for all ductile metals) for scale-free, mean-preserving microstructural flaw scatter (E[w] = eta_w, independent of particle volume V_p and grid resolution dx). Set > 0.0 (e.g. 1.0e-6 m³) only for brittle ceramics, glass, concrete, or rock where Griffith weakest-link cleavage strength scales with specimen volume as (V_ref / V_p)^(1 / m_w).'
     },
     'T_melt': {
         key: 'T_melt',
@@ -4292,7 +4292,7 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         category: 'Visualization & Rendering',
         shortDesc: 'Colormap for velocity scalar display on phase particles',
         detailedDesc: 'Colormap applied when phaseParticleQuantity is set to velocity or speed.',
-        allowedValues: ['rainbow', 'turbo', 'viridis', 'plasma', 'inferno', 'coolwarm', 'grayscale'],
+        allowedValues: ['rainbow', 'rainbow-blended-white', 'turbo', 'viridis', 'plasma', 'inferno', 'coolwarm', 'grayscale'],
         defaultVal: 'rainbow'
     },
     'phaseParticleStride': {
@@ -5696,7 +5696,7 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
                 <div class="node-doc-heading">Key Parameter Tuning Guide</div>
                 <ul>
                     <li><code>ppc</code>: Particle density per cell (default 4). Use 9 or 16 for high-curvature circular boundaries or intense shear deformation.</li>
-                    <li><code>particle_distribution</code>: Choose Cartesian for rectilinear shapes or Hexagonal for isotropic plastic flow.</li>
+                    <li><code>particle_distribution</code>: Choose Cartesian, Hexagonal, Jittered (stratified random), or BlueNoise (isotropic relaxed) to eliminate axis-aligned fracture bias.</li>
                     <li><code>boundary_filling</code>: Choose Partial to accurately capture fractional cell boundary volumes or Stairstepped for full nominal cell volumes.</li>
                 </ul>
             </div>
@@ -5740,7 +5740,7 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
                 <ul>
                     <li><code>ppc</code>: Particles per cell (default 8). Select 27 (3×3×3) or 64 (4×4×4) for thin projectile penetrators or fragile fragmenting casings.</li>
                     <li><code>shape_type</code>: Box, Sphere, Cylinder, or STL CAD mesh.</li>
-                    <li><code>particle_distribution</code>: Cartesian or Hexagonal close-packed.</li>
+                    <li><code>particle_distribution</code>: Cartesian, Hexagonal, Jittered (stratified random), or BlueNoise (isotropic relaxed, recommended to eliminate axis-aligned failure).</li>
                     <li><code>voxelization_method</code>: Watertight raycasting or generalized solid-angle winding number for complex CAD files.</li>
                 </ul>
             </div>
@@ -7116,6 +7116,10 @@ export function shouldSkipNodeParameter(
             if (['ideal_R', 'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT', 'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening', 'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C', 'jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta', 'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R'].includes(key)) return true;
             if (key === 'rht_f_el_c' && matModel !== 'RHT Concrete') return true;
             if ((key === 'cs_C' || key === 'cs_P') && matModel !== 'Hypoelastic') return true;
+            if (key === 'failure_strain' && (matModel === 'Johnson-Cook + Mie-Grüneisen' || matModel === 'Johnson-Cook')) {
+                const hasJcD = Math.abs(Number(parameters['jc_d1']) || 0) > 0 || Math.abs(Number(parameters['jc_d2']) || 0) > 0;
+                if (hasJcD) return true;
+            }
         }
 
         if (['afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio', 'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion', 'afterburn_ambient_o2_fraction'].includes(key) && !parameters['afterburn_enabled']) return true;

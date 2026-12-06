@@ -625,7 +625,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
     if (parameters['enable_heterogeneity'] === undefined) parameters['enable_heterogeneity'] = false;
     if (parameters['weibull_modulus'] === undefined) parameters['weibull_modulus'] = 0.0;
     if (parameters['weibull_scale'] === undefined) parameters['weibull_scale'] = 1.0;
-    if (parameters['weibull_ref_volume'] === undefined) parameters['weibull_ref_volume'] = 1.0e-6;
+    if (parameters['weibull_ref_volume'] === undefined) parameters['weibull_ref_volume'] = 0.0;
     if (parameters['jc_d1'] === undefined) parameters['jc_d1'] = 0.0;
     if (parameters['jc_d2'] === undefined) parameters['jc_d2'] = 0.0;
     if (parameters['jc_d3'] === undefined) parameters['jc_d3'] = 0.0;
@@ -1104,13 +1104,47 @@ export function extractModelResources(model: Model, currentModelPath?: string | 
  * 3. Builds a deduplicated list of resource copy operations for the Broker.
  * 4. Serializes the updated model to JSON.
  */
+function rebaseOutputDirForSave(
+    currentVal: unknown,
+    oldDir: string,
+    targetDir: string,
+    defaultSubdir: 'vtk_output' | 'gauge_output'
+): string | null {
+    if (!targetDir || targetDir === '.') return null;
+    const strip = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+    const cur = strip(String(currentVal ?? '').trim().replace(/\\/g, '/'));
+    if (!cur || cur === `./${defaultSubdir}`) {
+        return targetDir;
+    }
+    if (oldDir && oldDir !== targetDir) {
+        if (cur === oldDir || (!cur.startsWith(`${targetDir}/`) && cur !== targetDir)) {
+            return cur.endsWith(`/${defaultSubdir}`) ? `${targetDir}/${defaultSubdir}` : targetDir;
+        }
+    }
+    return null;
+}
+
 export function prepareModelSavePayload(model: Model, targetFilePath: string): PreparedModelSave {
     const lastSlash = targetFilePath.lastIndexOf('/');
     const targetDir = lastSlash !== -1 ? targetFilePath.substring(0, lastSlash) : '.';
+    const oldFilename = (model.filename || '').replace(/\\/g, '/');
+    const oldSlash = oldFilename.lastIndexOf('/');
+    const oldDir = oldSlash > 0 ? oldFilename.substring(0, oldSlash) : (oldSlash === 0 ? '/' : '');
 
     const resources = extractModelResources(model, model.filename);
     const clonedNodes: Node[] = JSON.parse(JSON.stringify(model.nodes || []));
     const clonedConnections: Connection[] = JSON.parse(JSON.stringify(model.connections || []));
+
+    for (const node of clonedNodes) {
+        node.parameters = node.parameters || {};
+        if (node.type === 'VTKOutput') {
+            const rebased = rebaseOutputDirForSave(node.parameters.vtk_dir, oldDir, targetDir, 'vtk_output');
+            if (rebased) node.parameters.vtk_dir = rebased;
+        } else if (node.type === 'VirtualGauges' || (node.type as string) === 'VirtualGauges3D') {
+            const rebased = rebaseOutputDirForSave(node.parameters.output_dir, oldDir, targetDir, 'gauge_output');
+            if (rebased) node.parameters.output_dir = rebased;
+        }
+    }
 
     const copyTasks: ResourceCopyTask[] = [];
     const seenTargets = new Set<string>();
@@ -1296,7 +1330,7 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         enable_heterogeneity: false,
         weibull_modulus: 0.0,
         weibull_scale: 1.0,
-        weibull_ref_volume: 1.0e-6,
+        weibull_ref_volume: 0.0,
         enable_anisotropy: false,
         anisotropy_ratio: 1.0,
         anisotropy_axis: 'X',
@@ -5811,27 +5845,11 @@ export class StateManager {
             n.parameters = n.parameters || {};
             if (dirPath) {
                 if (n.type === 'VirtualGauges' || (n.type as string) === 'VirtualGauges3D') {
-                    const cur = stripTrailingSlash(String(n.parameters.output_dir || '').trim().replace(/\\/g, '/'));
-                    if (!cur) {
-                        n.parameters.output_dir = dirPath;
-                    } else if (oldDir && oldDir !== dirPath) {
-                        if (cur === oldDir) {
-                            n.parameters.output_dir = dirPath;
-                        } else if (cur === `${oldDir}/gauge_output`) {
-                            n.parameters.output_dir = `${dirPath}/gauge_output`;
-                        }
-                    }
+                    const rebased = rebaseOutputDirForSave(n.parameters.output_dir, oldDir, dirPath, 'gauge_output');
+                    if (rebased) n.parameters.output_dir = rebased;
                 } else if (n.type === 'VTKOutput') {
-                    const cur = stripTrailingSlash(String(n.parameters.vtk_dir || '').trim().replace(/\\/g, '/'));
-                    if (!cur) {
-                        n.parameters.vtk_dir = dirPath;
-                    } else if (oldDir && oldDir !== dirPath) {
-                        if (cur === oldDir) {
-                            n.parameters.vtk_dir = dirPath;
-                        } else if (cur === `${oldDir}/vtk_output`) {
-                            n.parameters.vtk_dir = `${dirPath}/vtk_output`;
-                        }
-                    }
+                    const rebased = rebaseOutputDirForSave(n.parameters.vtk_dir, oldDir, dirPath, 'vtk_output');
+                    if (rebased) n.parameters.vtk_dir = rebased;
                 }
             }
             if (updateBundledResourceRefs) {

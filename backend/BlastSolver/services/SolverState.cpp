@@ -133,6 +133,7 @@ std::atomic<bool> sim_fem_3d_terminate{false};
 std::atomic<bool> sim_fsi_running{false};
 std::atomic<bool> sim_fsi_3d_running{false};
 std::atomic<bool> sim_fem_fsi_3d_running{false};
+std::atomic<bool> global_force_telemetry_refresh{false};
 
 // General Model and Hardware Identifiers
 size_t global_last_valid_nvml_vram = 0;

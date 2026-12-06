@@ -225,12 +225,13 @@ struct SurfaceOptions {
   // Material / Object grouping
   std::string group_by = "Material_ID";  // "Material_ID", "ObjectID", or "none"
   std::vector<int> material_filter;      // If non-empty, only process these group IDs
-  bool merge_groups = false;             // Default false: emit separate surface per Material_ID
+  bool merge_groups = false;             // Default false: split PLY/STL/OBJ per material; VTP merges unless --split-objects
+  bool split_groups_explicit = false;    // True when --split-objects is explicitly passed
 
   // Field interpolation & coloring
-  std::vector<std::string> fields;  // Empty = none, {"all"} = all PointData, or explicit names
-  std::string color_by;             // Optional field name to bake RGB vertex colors
-  std::string colormap = "turbo";   // turbo, viridis, plasma, rainbow
+  std::vector<std::string> fields = {"all"};  // {"all"} = all PointData (default), {"none"}, or explicit names
+  std::string color_by;                       // Optional field name to bake RGB vertex colors
+  std::string colormap = "turbo";             // turbo, viridis, plasma, rainbow
   std::optional<std::pair<float, float>> color_range;
 
   // Mesh post-processing & compactness
@@ -243,6 +244,7 @@ struct SurfaceOptions {
   float scale = 1.0f;  // Coordinate multiplier (e.g. 1000.0 for meters -> mm in Blender)
   UpAxis up_axis = UpAxis::Z;
   MeshFormat format = MeshFormat::Ply;
+  std::vector<MeshFormat> formats;  // Optional multi-format list; falls back to {format} if empty
   bool ascii = false;
   int threads = 0;  // 0 = OpenMP default (all cores)
   bool verbose = false;
@@ -259,7 +261,7 @@ struct PointsOptions {
   std::vector<int> material_filter;
   bool merge_groups = false;
   size_t stride = 1;  // Subsampling stride (1 = keep all filtered points)
-  std::vector<std::string> fields;
+  std::vector<std::string> fields = {"all"};
   std::string color_by;
   std::string colormap = "turbo";
   std::optional<std::pair<float, float>> color_range;

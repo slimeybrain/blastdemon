@@ -29,7 +29,7 @@ static inline uint32_t floatToBits(float f) {
     return u;
 }
 
-static inline float computeWeibullFactor(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 1.0e-6f) {
+static inline float computeWeibullFactor(float x, float y, float z, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
     if (weibull_modulus <= 0.001f) return 1.0f;
     uint32_t ix = floatToBits(x);
     uint32_t iy = floatToBits(y);
@@ -45,10 +45,12 @@ static inline float computeWeibullFactor(float x, float y, float z, float V0, fl
     float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
     float gamma_mean = std::tgamma(1.0f + 1.0f / m_w);
 
-    // Physically-consistent Weibull volume scaling: (V_ref / V0)^(1 / m_w)
-    float v_ref = (weibull_ref_volume > 1.0e-18f) ? weibull_ref_volume : 1.0e-6f;
-    float v_eff = (V0 > 1.0e-18f) ? V0 : v_ref;
-    float size_scale = std::pow(v_ref / v_eff, 1.0f / m_w);
+    // weibull_ref_volume <= 0.0: scale-free mean-preserving microstructural scatter (size_scale = 1.0, E[w] = eta_w).
+    // weibull_ref_volume >  0.0: Griffith weakest-link brittle volume scaling (V_ref / V0)^(1 / m_w).
+    float size_scale = 1.0f;
+    if (weibull_ref_volume > 1.0e-18f && V0 > 1.0e-18f) {
+        size_scale = std::pow(weibull_ref_volume / V0, 1.0f / m_w);
+    }
 
     float w = (std::pow(-std::log(1.0f - u), 1.0f / m_w) / gamma_mean) * eta_w * size_scale;
     return std::clamp(w, 0.10f, 3.0f);
@@ -365,6 +367,160 @@ float MPMSolver3D::evalWendland_C2(float r, float R_supp) const {
     return (term * term * term * term) * (1.0f + 4.0f * q);
 }
 
+namespace {
+
+struct UnitPt3D { float x, y, z; };
+
+// Generate a boundaryless, translation-invariant 3D blue-noise tile on the periodic 3-torus [0, Mx) x [0, My) x [0, Mz).
+// Because zero walls exist on a torus, cropping to any geometry produces zero surface crust and zero sub-surface depletion.
+std::vector<UnitPt3D> generatePeriodicBlueNoiseTile3D(int Mx, int My, int Mz, int obj_id) {
+    Mx = std::clamp(Mx, 6, 36);
+    My = std::clamp(My, 6, 36);
+    Mz = std::clamp(Mz, 6, 36);
+    const float Lx = static_cast<float>(Mx);
+    const float Ly = static_cast<float>(My);
+    const float Lz = static_cast<float>(Mz);
+    const float inv_Lx = 1.0f / Lx;
+    const float inv_Ly = 1.0f / Ly;
+    const float inv_Lz = 1.0f / Lz;
+    const size_t N = static_cast<size_t>(Mx) * My * Mz;
+
+    std::vector<UnitPt3D> pts(N);
+    size_t idx = 0;
+    for (int kz = 0; kz < Mz; ++kz) {
+        for (int ky = 0; ky < My; ++ky) {
+            for (int kx = 0; kx < Mx; ++kx, ++idx) {
+                float ux = (hashJitterUnit(obj_id, kx, ky, kz, 301u) + 0.5f) * Lx;
+                float uy = (hashJitterUnit(obj_id, kx, ky, kz, 302u) + 0.5f) * Ly;
+                float uz = (hashJitterUnit(obj_id, kx, ky, kz, 303u) + 0.5f) * Lz;
+                if (ux >= Lx) ux -= Lx;
+                if (uy >= Ly) uy -= Ly;
+                if (uz >= Lz) uz -= Lz;
+                pts[idx] = {ux, uy, uz};
+            }
+        }
+    }
+
+    const float r_cut = 1.55f;
+    const float r_cut2 = r_cut * r_cut;
+    const float inv_r_cut = 1.0f / r_cut;
+    const float max_step = 0.35f;
+    constexpr int num_iters = 15;
+
+    const int gx = std::max(3, static_cast<int>(std::floor(Lx / r_cut)));
+    const int gy = std::max(3, static_cast<int>(std::floor(Ly / r_cut)));
+    const int gz = std::max(3, static_cast<int>(std::floor(Lz / r_cut)));
+    const float inv_hx = static_cast<float>(gx) / Lx;
+    const float inv_hy = static_cast<float>(gy) / Ly;
+    const float inv_hz = static_cast<float>(gz) / Lz;
+    const size_t n_cells = static_cast<size_t>(gx) * gy * gz;
+
+    std::vector<int> cell_id(N, 0);
+    std::vector<int> cell_counts(n_cells, 0);
+    std::vector<int> cell_offsets(n_cells + 1, 0);
+    std::vector<int> cursor(n_cells, 0);
+    std::vector<int> sorted_ids(N, 0);
+    std::vector<UnitPt3D> disp(N);
+
+    for (int iter = 0; iter < num_iters; ++iter) {
+        const float alpha_relax = 0.24f * (1.0f - 0.65f * (static_cast<float>(iter) / static_cast<float>(num_iters)));
+        std::fill(cell_counts.begin(), cell_counts.end(), 0);
+        for (size_t k = 0; k < N; ++k) {
+            int cx = std::clamp(static_cast<int>(pts[k].x * inv_hx), 0, gx - 1);
+            int cy = std::clamp(static_cast<int>(pts[k].y * inv_hy), 0, gy - 1);
+            int cz = std::clamp(static_cast<int>(pts[k].z * inv_hz), 0, gz - 1);
+            int cid = cx + cy * gx + cz * gx * gy;
+            cell_id[k] = cid;
+            cell_counts[cid]++;
+        }
+        cell_offsets[0] = 0;
+        for (size_t c = 0; c < n_cells; ++c) {
+            cell_offsets[c + 1] = cell_offsets[c] + cell_counts[c];
+            cursor[c] = cell_offsets[c];
+        }
+        for (size_t k = 0; k < N; ++k) {
+            sorted_ids[cursor[cell_id[k]]++] = static_cast<int>(k);
+        }
+
+        #pragma omp parallel for schedule(static)
+        for (int ki = 0; ki < static_cast<int>(N); ++ki) {
+            const size_t k = static_cast<size_t>(ki);
+            const float xi = pts[k].x;
+            const float yi = pts[k].y;
+            const float zi = pts[k].z;
+            const int cid = cell_id[k];
+            const int cx = cid % gx;
+            const int cy = (cid / gx) % gy;
+            const int cz = cid / (gx * gy);
+
+            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+            for (int dz_c = -1; dz_c <= 1; ++dz_c) {
+                const int ncz = (cz + dz_c + gz) % gz;
+                for (int dy_c = -1; dy_c <= 1; ++dy_c) {
+                    const int ncy = (cy + dy_c + gy) % gy;
+                    for (int dx_c = -1; dx_c <= 1; ++dx_c) {
+                        const int ncx = (cx + dx_c + gx) % gx;
+                        const int ncid = ncx + ncy * gx + ncz * gx * gy;
+                        const int beg = cell_offsets[ncid];
+                        const int end = cell_offsets[ncid + 1];
+                        for (int s = beg; s < end; ++s) {
+                            const size_t m = static_cast<size_t>(sorted_ids[s]);
+                            if (m == k) continue;
+                            float rx = xi - pts[m].x;
+                            float ry = yi - pts[m].y;
+                            float rz = zi - pts[m].z;
+                            rx -= Lx * std::nearbyintf(rx * inv_Lx);
+                            ry -= Ly * std::nearbyintf(ry * inv_Ly);
+                            rz -= Lz * std::nearbyintf(rz * inv_Lz);
+                            float r2 = rx * rx + ry * ry + rz * rz;
+                            if (r2 < r_cut2) {
+                                if (r2 < 1.0e-18f) {
+                                    float ux = hashJitterUnit(obj_id, ki, iter, 0, 201u);
+                                    float uy = hashJitterUnit(obj_id, ki, iter, 0, 202u);
+                                    float uz = hashJitterUnit(obj_id, ki, iter, 0, 203u);
+                                    float un = std::sqrt(ux * ux + uy * uy + uz * uz) + 1.0e-9f;
+                                    sx += ux / un;
+                                    sy += uy / un;
+                                    sz += uz / un;
+                                } else {
+                                    float r = std::sqrt(r2);
+                                    float q = 1.0f - r * inv_r_cut;
+                                    float w = (q * q) / r;
+                                    sx += w * rx;
+                                    sy += w * ry;
+                                    sz += w * rz;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            float dpx = alpha_relax * sx;
+            float dpy = alpha_relax * sy;
+            float dpz = alpha_relax * sz;
+            float dmag = std::sqrt(dpx * dpx + dpy * dpy + dpz * dpz);
+            if (dmag > max_step) {
+                float sc = max_step / dmag;
+                dpx *= sc;
+                dpy *= sc;
+                dpz *= sc;
+            }
+            disp[k] = {dpx, dpy, dpz};
+        }
+
+        #pragma omp parallel for schedule(static)
+        for (int ki = 0; ki < static_cast<int>(N); ++ki) {
+            pts[ki].x = std::fmod(pts[ki].x + disp[ki].x + Lx, Lx);
+            pts[ki].y = std::fmod(pts[ki].y + disp[ki].y + Ly, Ly);
+            pts[ki].z = std::fmod(pts[ki].z + disp[ki].z + Lz, Lz);
+        }
+    }
+    return pts;
+}
+
+} // anonymous namespace
+
 void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z,
                                float size_x, float size_y, float size_z,
                                float vel_x, float vel_y, float vel_z,
@@ -435,6 +591,91 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
         return (rem < 1.0e-3f || std::abs(rem - 90.0f) < 1.0e-3f);
     };
     const bool is_oblique_rot = !(is_ninety_multiple(rot_x) && is_ninety_multiple(rot_y) && is_ninety_multiple(rot_z));
+
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int Mx = std::clamp(nx_p, 6, 36);
+        const int My = std::clamp(ny_p, 6, 36);
+        const int Mz = std::clamp(nz_p, 6, 36);
+        const auto tile = generatePeriodicBlueNoiseTile3D(Mx, My, Mz, obj_id);
+        const int ntx = (nx_p + Mx - 1) / Mx;
+        const int nty = (ny_p + My - 1) / My;
+        const int ntz = (nz_p + Mz - 1) / Mz;
+
+        const size_t start_idx_bn = m_particles.size();
+        size_t n_pre_clip = 0;
+        for (int tz = 0; tz < ntz; ++tz) {
+            for (int ty = 0; ty < nty; ++ty) {
+                for (int tx = 0; tx < ntx; ++tx) {
+                    for (const auto& u : tile) {
+                        const float gu_x = static_cast<float>(tx * Mx) + u.x;
+                        const float gu_y = static_cast<float>(ty * My) + u.y;
+                        const float gu_z = static_cast<float>(tz * Mz) + u.z;
+                        if (gu_x >= static_cast<float>(nx_p) ||
+                            gu_y >= static_cast<float>(ny_p) ||
+                            gu_z >= static_cast<float>(nz_p)) {
+                            continue;
+                        }
+                        ++n_pre_clip;
+                        const float lx = min_x + gu_x * step_x;
+                        const float ly = min_y + gu_y * step_y;
+                        const float lz = min_z + gu_z * step_z;
+
+                        Point3D r_rot = rotate_point_euler(lx - pos_x, ly - pos_y, lz - pos_z, rot_x, rot_y, rot_z);
+                        const float final_x = pos_x + r_rot.x;
+                        const float final_y = pos_y + r_rot.y;
+                        const float final_z = pos_z + r_rot.z;
+                        if (final_x < dom_min_x || final_x > dom_max_x ||
+                            final_y < dom_min_y || final_y > dom_max_y ||
+                            final_z < dom_min_z || final_z > dom_max_z ||
+                            final_z < clip_z_min || final_z > clip_z_max) {
+                            continue;
+                        }
+
+                        MPMParticle3D p{};
+                        p.x[0] = final_x; p.x[1] = final_y; p.x[2] = final_z;
+                        p.v[0] = vel_x + (angular_vel_y * r_rot.z - angular_vel_z * r_rot.y);
+                        p.v[1] = vel_y + (angular_vel_z * r_rot.x - angular_vel_x * r_rot.z);
+                        p.v[2] = vel_z + (angular_vel_x * r_rot.y - angular_vel_y * r_rot.x);
+                        p.B[0][0] = 0.0f;           p.B[0][1] = -angular_vel_z; p.B[0][2] =  angular_vel_y;
+                        p.B[1][0] =  angular_vel_z; p.B[1][1] = 0.0f;           p.B[1][2] = -angular_vel_x;
+                        p.B[2][0] = -angular_vel_y; p.B[2][1] =  angular_vel_x; p.B[2][2] = 0.0f;
+                        p.lp[0] = 0.5f * step_x;
+                        p.lp[1] = 0.5f * step_y;
+                        p.lp[2] = 0.5f * step_z;
+                        p.m = p_mass;
+                        p.V0 = p_vol;
+                        p.V = p_vol;
+                        p.contact_radius = 0.5f * std::cbrt(std::max(1.0e-18f, p_vol));
+                        p.damage = 0.0f;
+                        p.has_failed = false;
+                        p.sigma.zero();
+                        p.ep_bar = 0.0f;
+                        p.object_id = obj_id;
+                        p.transfer_scheme = mat.transfer_scheme;
+                        if (mat.enable_heterogeneity && mat.weibull_modulus > 0.001f) {
+                            p.weibull_factor = computeWeibullFactor(final_x, final_y, final_z, p.V0, mat.weibull_modulus, mat.weibull_scale, mat.weibull_ref_volume);
+                        } else {
+                            p.weibull_factor = 1.0f;
+                        }
+                        m_particles.push_back(p);
+                    }
+                }
+            }
+        }
+        if (n_pre_clip > 0 && m_particles.size() > start_idx_bn) {
+            const float exact_vol_per_p = ((max_x - min_x) * (max_y - min_y) * (max_z - min_z)) / static_cast<float>(n_pre_clip);
+            const float exact_m_per_p = exact_vol_per_p * density;
+            const float exact_cr = 0.5f * std::cbrt(std::max(1.0e-18f, exact_vol_per_p));
+            for (size_t i = start_idx_bn; i < m_particles.size(); ++i) {
+                m_particles[i].V0 = exact_vol_per_p;
+                m_particles[i].V  = exact_vol_per_p;
+                m_particles[i].m  = exact_m_per_p;
+                m_particles[i].contact_radius = exact_cr;
+            }
+        }
+        seedMottGradyFragments(obj_id);
+        return;
+    }
 
     // When a Box is obliquely rotated and Partial boundary filling is selected, seed interior particles
     // on the exact world Cartesian 2x2x2 sub-grid (f_vol = 1.0, zero interior Moire beat stripes) and
@@ -543,8 +784,12 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
             m_particles.push_back(p);
         };
 
-        for (float coord_c = w_min_arr[c_ax] + 0.5f * p_d_arr[c_ax]; coord_c < w_max_arr[c_ax]; coord_c += p_d_arr[c_ax]) {
-            for (float coord_b = w_min_arr[b_ax] + 0.5f * p_d_arr[b_ax]; coord_b < w_max_arr[b_ax]; coord_b += p_d_arr[b_ax]) {
+        const bool use_jitter_ob = (particle_dist == MPMParticleDistribution::Jittered);
+
+        int idx_c = 0;
+        for (float coord_c = w_min_arr[c_ax] + 0.5f * p_d_arr[c_ax]; coord_c < w_max_arr[c_ax]; coord_c += p_d_arr[c_ax], ++idx_c) {
+            int idx_b = 0;
+            for (float coord_b = w_min_arr[b_ax] + 0.5f * p_d_arr[b_ax]; coord_b < w_max_arr[b_ax]; coord_b += p_d_arr[b_ax], ++idx_b) {
                 float orig_w[3] = {0.0f, 0.0f, 0.0f};
                 orig_w[b_ax] = coord_b;
                 orig_w[c_ax] = coord_c;
@@ -572,11 +817,22 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
                 int i_start = static_cast<int>(std::ceil((t_enter - m_mina) / p_da));
                 int i_end   = static_cast<int>(std::floor((t_exit - m_mina) / p_da));
 
-                auto emit_at_a = [&](float coord_a, float f_vol) {
+                auto emit_at_a = [&](float coord_a, float f_vol, int idx_a_jit, bool allow_jit) {
                     float pt[3];
                     pt[a_ax] = coord_a;
                     pt[b_ax] = coord_b;
                     pt[c_ax] = coord_c;
+                    if (allow_jit && use_jitter_ob) {
+                        float jpt[3] = {
+                            pt[0] + hashJitterUnit(obj_id, idx_a_jit, idx_b, idx_c, 1u) * p_dx,
+                            pt[1] + hashJitterUnit(obj_id, idx_a_jit, idx_b, idx_c, 2u) * p_dy,
+                            pt[2] + hashJitterUnit(obj_id, idx_a_jit, idx_b, idx_c, 3u) * p_dz
+                        };
+                        Point3D loc = inv_rotate_point_euler(jpt[0] - pos_x, jpt[1] - pos_y, jpt[2] - pos_z, rot_x, rot_y, rot_z);
+                        if (std::abs(loc.x) <= half_sx && std::abs(loc.y) <= half_sy && std::abs(loc.z) <= half_sz) {
+                            pt[0] = jpt[0]; pt[1] = jpt[1]; pt[2] = jpt[2];
+                        }
+                    }
                     emit_oblique_particle(pt[0], pt[1], pt[2], f_vol);
                 };
 
@@ -588,25 +844,25 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
 
                     float w_left = (t_first_int - t_enter) / p_da;
                     float f_left = 0.5f * w_left;
-                    emit_at_a(t_enter + 0.25f * (t_first_int - t_enter), f_left);
-                    emit_at_a(t_enter + 0.75f * (t_first_int - t_enter), f_left);
+                    emit_at_a(t_enter + 0.25f * (t_first_int - t_enter), f_left, i_start, false);
+                    emit_at_a(t_enter + 0.75f * (t_first_int - t_enter), f_left, i_start + 1, false);
 
                     for (int i = i_first_int; i < i_last_int; ++i) {
-                        emit_at_a(m_mina + (static_cast<float>(i) + 0.5f) * p_da, 1.0f);
+                        emit_at_a(m_mina + (static_cast<float>(i) + 0.5f) * p_da, 1.0f, i, true);
                     }
 
                     float w_right = (t_exit - t_last_int) / p_da;
                     float f_right = 0.5f * w_right;
-                    emit_at_a(t_last_int + 0.25f * (t_exit - t_last_int), f_right);
-                    emit_at_a(t_last_int + 0.75f * (t_exit - t_last_int), f_right);
+                    emit_at_a(t_last_int + 0.25f * (t_exit - t_last_int), f_right, i_last_int, false);
+                    emit_at_a(t_last_int + 0.75f * (t_exit - t_last_int), f_right, i_end, false);
                 } else {
                     float w_chord = (t_exit - t_enter) / p_da;
                     if (w_chord >= 1.0f) {
                         float f_half = 0.5f * w_chord;
-                        emit_at_a(t_enter + 0.25f * (t_exit - t_enter), f_half);
-                        emit_at_a(t_enter + 0.75f * (t_exit - t_enter), f_half);
+                        emit_at_a(t_enter + 0.25f * (t_exit - t_enter), f_half, i_start, false);
+                        emit_at_a(t_enter + 0.75f * (t_exit - t_enter), f_half, i_end, false);
                     } else if (w_chord >= 0.20f) {
-                        emit_at_a(0.5f * (t_enter + t_exit), w_chord);
+                        emit_at_a(0.5f * (t_enter + t_exit), w_chord, i_start, false);
                     }
                 }
             }
@@ -618,15 +874,18 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
     const bool use_hex_stagger = (particle_dist == MPMParticleDistribution::Hexagonal) &&
                                  (boundary_fill == MPMBoundaryFilling::Partial) &&
                                  (ny_p >= 2);
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
 
     for (int iz = 0; iz < nz_p; ++iz) {
-        float z = min_z + (static_cast<float>(iz) + 0.5f) * step_z;
+        float z_base = min_z + (static_cast<float>(iz) + 0.5f) * step_z;
         for (int ix = 0; ix < nx_p; ++ix) {
-            float x = min_x + (static_cast<float>(ix) + 0.5f) * step_x;
+            float x_base = min_x + (static_cast<float>(ix) + 0.5f) * step_x;
             const bool odd_col = use_hex_stagger && (((iz + ix) & 1) == 1);
             const int ny_col = odd_col ? (ny_p + 1) : ny_p;
             for (int iy = 0; iy < ny_col; ++iy) {
+                float x = x_base;
                 float y = min_y + (static_cast<float>(iy) + 0.5f) * step_y;
+                float z = z_base;
                 float vol_scale = 1.0f;
                 if (odd_col) {
                     if (iy == 0) {
@@ -639,6 +898,13 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
                         y = min_y + static_cast<float>(iy) * step_y;
                         vol_scale = 1.0f;
                     }
+                } else if (use_jitter) {
+                    x = std::clamp(x + hashJitterUnit(obj_id, ix, iy, iz, 1u) * step_x,
+                                   min_x + 1.0e-5f * step_x, max_x - 1.0e-5f * step_x);
+                    y = std::clamp(y + hashJitterUnit(obj_id, ix, iy, iz, 2u) * step_y,
+                                   min_y + 1.0e-5f * step_y, max_y - 1.0e-5f * step_y);
+                    z = std::clamp(z + hashJitterUnit(obj_id, ix, iy, iz, 3u) * step_z,
+                                   min_z + 1.0e-5f * step_z, max_z - 1.0e-5f * step_z);
                 }
                 MPMParticle3D p{};
 
@@ -666,9 +932,9 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
                 p.B[1][0] =  angular_vel_z;   p.B[1][1] = 0.0f;           p.B[1][2] = -angular_vel_x;
                 p.B[2][0] = -angular_vel_y;   p.B[2][1] =  angular_vel_x; p.B[2][2] = 0.0f;
 
-                p.lp[0] = 0.5f * p_dx;
-                p.lp[1] = 0.5f * p_dy * vol_scale;
-                p.lp[2] = 0.5f * p_dz;
+                p.lp[0] = 0.5f * step_x;
+                p.lp[1] = 0.5f * step_y * vol_scale;
+                p.lp[2] = 0.5f * step_z;
 
                 float eff_vol = p_vol * vol_scale;
                 p.m = p_mass * vol_scale;
@@ -750,6 +1016,91 @@ void MPMSolver3D::addSphereObject(int obj_id, float pos_x, float pos_y, float po
         mat.erosion_strain = failure_strain;
     }
 
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int nx_b = std::max(6, static_cast<int>(std::ceil((2.0f * radius) / p_dx)));
+        const int ny_b = std::max(6, static_cast<int>(std::ceil((2.0f * radius) / p_dy)));
+        const int nz_b = std::max(6, static_cast<int>(std::ceil((2.0f * radius) / p_dz)));
+        const int Mx = std::clamp(nx_b, 6, 36);
+        const int My = std::clamp(ny_b, 6, 36);
+        const int Mz = std::clamp(nz_b, 6, 36);
+        const auto tile = generatePeriodicBlueNoiseTile3D(Mx, My, Mz, obj_id);
+        const int ntx = (nx_b + Mx - 1) / Mx;
+        const int nty = (ny_b + My - 1) / My;
+        const int ntz = (nz_b + Mz - 1) / Mz;
+        const size_t start_idx_bn = m_particles.size();
+        size_t n_pre_clip = 0;
+        for (int tz = 0; tz < ntz; ++tz) {
+            for (int ty = 0; ty < nty; ++ty) {
+                for (int tx = 0; tx < ntx; ++tx) {
+                    for (const auto& u : tile) {
+                        const float rx = -radius + (static_cast<float>(tx * Mx) + u.x) * p_dx;
+                        const float ry = -radius + (static_cast<float>(ty * My) + u.y) * p_dy;
+                        const float rz = -radius + (static_cast<float>(tz * Mz) + u.z) * p_dz;
+                        const float dist_sq = rx * rx + ry * ry + rz * rz;
+                        if (dist_sq > r2 || dist_sq < r_in2) continue;
+                        ++n_pre_clip;
+
+                        Point3D r_rot = rotate_point_euler(rx, ry, rz, rot_x, rot_y, rot_z);
+                        const float final_px = pos_x + r_rot.x;
+                        const float final_py = pos_y + r_rot.y;
+                        const float final_pz = pos_z + r_rot.z;
+                        if (final_px < dom_min_x || final_px > dom_max_x ||
+                            final_py < dom_min_y || final_py > dom_max_y ||
+                            final_pz < dom_min_z || final_pz > dom_max_z ||
+                            final_pz < clip_z_min || final_pz > clip_z_max) {
+                            continue;
+                        }
+
+                        MPMParticle3D p{};
+                        p.x[0] = final_px; p.x[1] = final_py; p.x[2] = final_pz;
+                        p.v[0] = vel_x + (angular_vel_y * r_rot.z - angular_vel_z * r_rot.y);
+                        p.v[1] = vel_y + (angular_vel_z * r_rot.x - angular_vel_x * r_rot.z);
+                        p.v[2] = vel_z + (angular_vel_x * r_rot.y - angular_vel_y * r_rot.x);
+                        p.B[0][0] = 0.0f;           p.B[0][1] = -angular_vel_z; p.B[0][2] =  angular_vel_y;
+                        p.B[1][0] =  angular_vel_z; p.B[1][1] = 0.0f;           p.B[1][2] = -angular_vel_x;
+                        p.B[2][0] = -angular_vel_y; p.B[2][1] =  angular_vel_x; p.B[2][2] = 0.0f;
+                        p.lp[0] = 0.5f * p_dx;
+                        p.lp[1] = 0.5f * p_dy;
+                        p.lp[2] = 0.5f * p_dz;
+                        p.m = nominal_vol * density;
+                        p.V0 = nominal_vol;
+                        p.V = nominal_vol;
+                        p.contact_radius = 0.5f * std::cbrt(std::max(1.0e-18f, nominal_vol));
+                        p.damage = 0.0f;
+                        p.has_failed = false;
+                        p.sigma.zero();
+                        p.ep_bar = 0.0f;
+                        p.object_id = obj_id;
+                        p.transfer_scheme = mat.transfer_scheme;
+                        if (mat.enable_heterogeneity && mat.weibull_modulus > 0.001f) {
+                            p.weibull_factor = computeWeibullFactor(final_px, final_py, final_pz, p.V0, mat.weibull_modulus, mat.weibull_scale, mat.weibull_ref_volume);
+                        } else {
+                            p.weibull_factor = 1.0f;
+                        }
+                        m_particles.push_back(p);
+                    }
+                }
+            }
+        }
+        if (n_pre_clip > 0 && m_particles.size() > start_idx_bn) {
+            const float r_in_c = std::max(0.0f, inner_radius);
+            const float exact_vol = (4.0f / 3.0f) * static_cast<float>(M_PI) * (radius * radius * radius - r_in_c * r_in_c * r_in_c);
+            const float exact_vol_per_p = exact_vol / static_cast<float>(n_pre_clip);
+            const float exact_m_per_p = exact_vol_per_p * density;
+            const float exact_cr = 0.5f * std::cbrt(std::max(1.0e-18f, exact_vol_per_p));
+            for (size_t i = start_idx_bn; i < m_particles.size(); ++i) {
+                m_particles[i].V0 = exact_vol_per_p;
+                m_particles[i].V  = exact_vol_per_p;
+                m_particles[i].m  = exact_m_per_p;
+                m_particles[i].contact_radius = exact_cr;
+            }
+        }
+        seedMottGradyFragments(obj_id);
+        return;
+    }
+
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
+
     int layer_k = 0;
     for (float z = min_z + 0.5f * p_dz; z < max_z; z += p_dz, ++layer_k) {
         bool is_layer_b = (particle_dist == MPMParticleDistribution::Hexagonal && (layer_k % 2 == 1));
@@ -760,11 +1111,13 @@ void MPMSolver3D::addSphereObject(int obj_id, float pos_x, float pos_y, float po
             if (particle_dist == MPMParticleDistribution::Hexagonal) {
                 x_offset = ((row_j + (is_layer_b ? 1 : 0)) % 2 == 1) ? (0.5f * p_dx) : 0.0f;
             }
-            for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
+            int col_i = 0;
+            for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_i) {
                 float final_x = x;
                 float final_y = y;
                 float final_z = z;
                 float f_vol = 1.0f;
+                bool partial_boundary = false;
 
                 if (boundary_fill == MPMBoundaryFilling::Partial) {
                     int sub_count = 0;
@@ -795,6 +1148,7 @@ void MPMSolver3D::addSphereObject(int obj_id, float pos_x, float pos_y, float po
                         final_x = sum_sx / static_cast<float>(sub_count);
                         final_y = sum_sy / static_cast<float>(sub_count);
                         final_z = sum_sz / static_cast<float>(sub_count);
+                        partial_boundary = true;
                     }
                 } else {
                     float rx = x - pos_x;
@@ -802,6 +1156,21 @@ void MPMSolver3D::addSphereObject(int obj_id, float pos_x, float pos_y, float po
                     float rz = z - pos_z;
                     float dist_sq = rx * rx + ry * ry + rz * rz;
                     if (dist_sq > r2 || dist_sq < r_in2) continue;
+                }
+
+                if (use_jitter && !partial_boundary) {
+                    float jx = final_x + hashJitterUnit(obj_id, col_i, row_j, layer_k, 1u) * p_dx;
+                    float jy = final_y + hashJitterUnit(obj_id, col_i, row_j, layer_k, 2u) * p_dy;
+                    float jz = final_z + hashJitterUnit(obj_id, col_i, row_j, layer_k, 3u) * p_dz;
+                    float dxj = jx - pos_x;
+                    float dyj = jy - pos_y;
+                    float dzj = jz - pos_z;
+                    float d2 = dxj * dxj + dyj * dyj + dzj * dzj;
+                    if (d2 <= r2 && d2 >= r_in2) {
+                        final_x = jx;
+                        final_y = jy;
+                        final_z = jz;
+                    }
                 }
 
                 float p_vol = f_vol * nominal_vol;
@@ -920,6 +1289,91 @@ void MPMSolver3D::addCylinderObject(int obj_id, float pos_x, float pos_y, float 
         mat.erosion_strain = failure_strain;
     }
 
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int nx_b = std::max(6, static_cast<int>(std::ceil((2.0f * radius) / p_dx)));
+        const int ny_b = std::max(6, static_cast<int>(std::ceil((2.0f * radius) / p_dy)));
+        const int nz_b = std::max(6, static_cast<int>(std::ceil(height / p_dz)));
+        const int Mx = std::clamp(nx_b, 6, 36);
+        const int My = std::clamp(ny_b, 6, 36);
+        const int Mz = std::clamp(nz_b, 6, 36);
+        const auto tile = generatePeriodicBlueNoiseTile3D(Mx, My, Mz, obj_id);
+        const int ntx = (nx_b + Mx - 1) / Mx;
+        const int nty = (ny_b + My - 1) / My;
+        const int ntz = (nz_b + Mz - 1) / Mz;
+        const size_t start_idx_bn = m_particles.size();
+        size_t n_pre_clip = 0;
+        for (int tz = 0; tz < ntz; ++tz) {
+            for (int ty = 0; ty < nty; ++ty) {
+                for (int tx = 0; tx < ntx; ++tx) {
+                    for (const auto& u : tile) {
+                        const float rx = -radius + (static_cast<float>(tx * Mx) + u.x) * p_dx;
+                        const float ry = -radius + (static_cast<float>(ty * My) + u.y) * p_dy;
+                        const float rz = -half_h + (static_cast<float>(tz * Mz) + u.z) * p_dz;
+                        const float r_xy2 = rx * rx + ry * ry;
+                        if (r_xy2 > r_outer2 || r_xy2 < r_inner2 || std::abs(rz) > half_h) continue;
+                        ++n_pre_clip;
+
+                        Point3D r_rot = rotate_point_euler(rx, ry, rz, rot_x, rot_y, rot_z);
+                        const float final_px = pos_x + r_rot.x;
+                        const float final_py = pos_y + r_rot.y;
+                        const float final_pz = pos_z + r_rot.z;
+                        if (final_px < dom_min_x || final_px > dom_max_x ||
+                            final_py < dom_min_y || final_py > dom_max_y ||
+                            final_pz < dom_min_z || final_pz > dom_max_z ||
+                            final_pz < clip_z_min || final_pz > clip_z_max) {
+                            continue;
+                        }
+
+                        MPMParticle3D p{};
+                        p.x[0] = final_px; p.x[1] = final_py; p.x[2] = final_pz;
+                        p.v[0] = vel_x + (angular_vel_y * r_rot.z - angular_vel_z * r_rot.y);
+                        p.v[1] = vel_y + (angular_vel_z * r_rot.x - angular_vel_x * r_rot.z);
+                        p.v[2] = vel_z + (angular_vel_x * r_rot.y - angular_vel_y * r_rot.x);
+                        p.B[0][0] = 0.0f;           p.B[0][1] = -angular_vel_z; p.B[0][2] =  angular_vel_y;
+                        p.B[1][0] =  angular_vel_z; p.B[1][1] = 0.0f;           p.B[1][2] = -angular_vel_x;
+                        p.B[2][0] = -angular_vel_y; p.B[2][1] =  angular_vel_x; p.B[2][2] = 0.0f;
+                        p.lp[0] = 0.5f * p_dx;
+                        p.lp[1] = 0.5f * p_dy;
+                        p.lp[2] = 0.5f * p_dz;
+                        p.m = nominal_vol * density;
+                        p.V0 = nominal_vol;
+                        p.V = nominal_vol;
+                        p.contact_radius = 0.5f * std::cbrt(std::max(1.0e-18f, nominal_vol));
+                        p.damage = 0.0f;
+                        p.has_failed = false;
+                        p.sigma.zero();
+                        p.ep_bar = 0.0f;
+                        p.object_id = obj_id;
+                        p.transfer_scheme = mat.transfer_scheme;
+                        if (mat.enable_heterogeneity && mat.weibull_modulus > 0.001f) {
+                            p.weibull_factor = computeWeibullFactor(final_px, final_py, final_pz, p.V0, mat.weibull_modulus, mat.weibull_scale, mat.weibull_ref_volume);
+                        } else {
+                            p.weibull_factor = 1.0f;
+                        }
+                        m_particles.push_back(p);
+                    }
+                }
+            }
+        }
+        if (n_pre_clip > 0 && m_particles.size() > start_idx_bn) {
+            const float r_in_c = std::max(0.0f, inner_radius);
+            const float exact_vol = static_cast<float>(M_PI) * (r_outer2 - r_in_c * r_in_c) * height;
+            const float exact_vol_per_p = exact_vol / static_cast<float>(n_pre_clip);
+            const float exact_m_per_p = exact_vol_per_p * density;
+            const float exact_cr = 0.5f * std::cbrt(std::max(1.0e-18f, exact_vol_per_p));
+            for (size_t i = start_idx_bn; i < m_particles.size(); ++i) {
+                m_particles[i].V0 = exact_vol_per_p;
+                m_particles[i].V  = exact_vol_per_p;
+                m_particles[i].m  = exact_m_per_p;
+                m_particles[i].contact_radius = exact_cr;
+            }
+        }
+        seedMottGradyFragments(obj_id);
+        return;
+    }
+
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
+
     int layer_k = 0;
     for (float z = min_z + 0.5f * p_dz; z < max_z; z += p_dz, ++layer_k) {
         bool is_layer_b = (particle_dist == MPMParticleDistribution::Hexagonal && (layer_k % 2 == 1));
@@ -930,11 +1384,13 @@ void MPMSolver3D::addCylinderObject(int obj_id, float pos_x, float pos_y, float 
             if (particle_dist == MPMParticleDistribution::Hexagonal) {
                 x_offset = ((row_j + (is_layer_b ? 1 : 0)) % 2 == 1) ? (0.5f * p_dx) : 0.0f;
             }
-            for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
+            int col_i = 0;
+            for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_i) {
                 float final_x = x;
                 float final_y = y;
                 float final_z = z;
                 float f_vol = 1.0f;
+                bool partial_boundary = false;
 
                 if (boundary_fill == MPMBoundaryFilling::Partial) {
                     int sub_count = 0;
@@ -965,6 +1421,7 @@ void MPMSolver3D::addCylinderObject(int obj_id, float pos_x, float pos_y, float 
                         final_x = sum_sx / static_cast<float>(sub_count);
                         final_y = sum_sy / static_cast<float>(sub_count);
                         final_z = sum_sz / static_cast<float>(sub_count);
+                        partial_boundary = true;
                     }
                 } else {
                     float rx = x - pos_x;
@@ -972,6 +1429,21 @@ void MPMSolver3D::addCylinderObject(int obj_id, float pos_x, float pos_y, float 
                     float rz = z - pos_z;
                     float r2 = rx * rx + ry * ry;
                     if (r2 > r_outer2 || r2 < r_inner2 || std::abs(rz) > half_h) continue;
+                }
+
+                if (use_jitter && !partial_boundary) {
+                    float jx = final_x + hashJitterUnit(obj_id, col_i, row_j, layer_k, 1u) * p_dx;
+                    float jy = final_y + hashJitterUnit(obj_id, col_i, row_j, layer_k, 2u) * p_dy;
+                    float jz = final_z + hashJitterUnit(obj_id, col_i, row_j, layer_k, 3u) * p_dz;
+                    float dxj = jx - pos_x;
+                    float dyj = jy - pos_y;
+                    float dzj = jz - pos_z;
+                    float rj2 = dxj * dxj + dyj * dyj;
+                    if (rj2 <= r_outer2 && rj2 >= r_inner2 && std::abs(dzj) <= half_h) {
+                        final_x = jx;
+                        final_y = jy;
+                        final_z = jz;
+                    }
                 }
 
                 float p_vol = f_vol * nominal_vol;
@@ -1184,6 +1656,172 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
         return p;
     };
 
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int nx_b = std::max(6, static_cast<int>(std::ceil((max_x - min_x) / p_dx)));
+        const int ny_b = std::max(6, static_cast<int>(std::ceil((max_y - min_y) / p_dy)));
+        const int nz_b = std::max(6, static_cast<int>(std::ceil((max_z - min_z) / p_dz)));
+        const int Mx = std::clamp(nx_b, 6, 36);
+        const int My = std::clamp(ny_b, 6, 36);
+        const int Mz = std::clamp(nz_b, 6, 36);
+        const auto tile = generatePeriodicBlueNoiseTile3D(Mx, My, Mz, obj_id);
+        const int ntx = (nx_b + Mx - 1) / Mx;
+        const int nty = (ny_b + My - 1) / My;
+        const int ntz = (nz_b + Mz - 1) / Mz;
+
+        if (voxelization_method == "winding_number") {
+            std::vector<MPMParticle3D> new_particles;
+            #pragma omp parallel
+            {
+                std::vector<MPMParticle3D> local_particles;
+                #pragma omp for collapse(2) schedule(dynamic)
+                for (int tz = 0; tz < ntz; ++tz) {
+                    for (int ty = 0; ty < nty; ++ty) {
+                        for (int tx = 0; tx < ntx; ++tx) {
+                            for (const auto& u : tile) {
+                                const float px = min_x + (static_cast<float>(tx * Mx) + u.x) * p_dx;
+                                const float py = min_y + (static_cast<float>(ty * My) + u.y) * p_dy;
+                                const float pz = min_z + (static_cast<float>(tz * Mz) + u.z) * p_dz;
+                                if (px >= max_x || py >= max_y || pz >= max_z) continue;
+                                Point3D P = { px, py, pz };
+                                float sum_solid_angle = 0.0f;
+                                for (const auto& tri : triangles) {
+                                    sum_solid_angle += signed_solid_angle(P, tri.v0, tri.v1, tri.v2);
+                                }
+                                if (std::abs(sum_solid_angle / (4.0f * static_cast<float>(M_PI))) > 0.5f) {
+                                    local_particles.push_back(createParticle(px, py, pz));
+                                }
+                            }
+                        }
+                    }
+                }
+                #pragma omp critical
+                {
+                    new_particles.insert(new_particles.end(), local_particles.begin(), local_particles.end());
+                }
+            }
+            m_particles.insert(m_particles.end(), new_particles.begin(), new_particles.end());
+        } else {
+            int ny_bins = std::clamp(static_cast<int>(std::ceil((max_y - min_y) / p_dy)), 1, 2048);
+            int nz_bins = std::clamp(static_cast<int>(std::ceil((max_z - min_z) / p_dz)), 1, 2048);
+            const float bin_dy = (max_y - min_y) / static_cast<float>(ny_bins);
+            const float bin_dz = (max_z - min_z) / static_cast<float>(nz_bins);
+            std::vector<std::vector<int>> yz_bins(static_cast<size_t>(ny_bins) * nz_bins);
+
+            for (int i = 0; i < static_cast<int>(triangles.size()); ++i) {
+                const auto& tri = triangles[i];
+                float t_min_y = std::min({tri.v0.y, tri.v1.y, tri.v2.y});
+                float t_max_y = std::max({tri.v0.y, tri.v1.y, tri.v2.y});
+                float t_min_z = std::min({tri.v0.z, tri.v1.z, tri.v2.z});
+                float t_max_z = std::max({tri.v0.z, tri.v1.z, tri.v2.z});
+                if (t_max_y < min_y || t_min_y > max_y || t_max_z < min_z || t_min_z > max_z) continue;
+                int by0 = std::clamp(static_cast<int>(std::floor((t_min_y - min_y) / bin_dy)), 0, ny_bins - 1);
+                int by1 = std::clamp(static_cast<int>(std::floor((t_max_y - min_y) / bin_dy)), 0, ny_bins - 1);
+                int bz0 = std::clamp(static_cast<int>(std::floor((t_min_z - min_z) / bin_dz)), 0, nz_bins - 1);
+                int bz1 = std::clamp(static_cast<int>(std::floor((t_max_z - min_z) / bin_dz)), 0, nz_bins - 1);
+                for (int bz = bz0; bz <= bz1; ++bz) {
+                    for (int by = by0; by <= by1; ++by) {
+                        yz_bins[by + bz * ny_bins].push_back(i);
+                    }
+                }
+            }
+
+            std::vector<MPMParticle3D> new_particles;
+            #pragma omp parallel
+            {
+                std::vector<MPMParticle3D> local_particles;
+                std::vector<float> intersects;
+                std::vector<int> candidate_indices;
+                #pragma omp for collapse(2) schedule(dynamic)
+                for (int tz = 0; tz < ntz; ++tz) {
+                    for (int ty = 0; ty < nty; ++ty) {
+                        for (const auto& u : tile) {
+                            const float py = min_y + (static_cast<float>(ty * My) + u.y) * p_dy;
+                            const float pz = min_z + (static_cast<float>(tz * Mz) + u.z) * p_dz;
+                            if (py >= max_y || pz >= max_z) continue;
+
+                            int by = std::clamp(static_cast<int>(std::floor((py - min_y) / bin_dy)), 0, ny_bins - 1);
+                            int bz = std::clamp(static_cast<int>(std::floor((pz - min_z) / bin_dz)), 0, nz_bins - 1);
+                            candidate_indices.clear();
+                            for (int cbz = std::max(0, bz - 1); cbz <= std::min(nz_bins - 1, bz + 1); ++cbz) {
+                                for (int cby = std::max(0, by - 1); cby <= std::min(ny_bins - 1, by + 1); ++cby) {
+                                    const auto& bin_tris = yz_bins[cby + cbz * ny_bins];
+                                    candidate_indices.insert(candidate_indices.end(), bin_tris.begin(), bin_tris.end());
+                                }
+                            }
+                            if (candidate_indices.empty()) continue;
+                            std::sort(candidate_indices.begin(), candidate_indices.end());
+                            candidate_indices.erase(std::unique(candidate_indices.begin(), candidate_indices.end()), candidate_indices.end());
+
+                            auto traceRay = [&](float y_pos, float z_pos, std::vector<float>& out_intersects) {
+                                out_intersects.clear();
+                                Point3D O = { stl_min_x - 1.0f * p_dx, y_pos, z_pos };
+                                Point3D D = { 1.0f, 0.0f, 0.0f };
+                                for (int idx : candidate_indices) {
+                                    const auto& tri = triangles[idx];
+                                    float t;
+                                    if (ray_triangle_intersect(O, D, tri.v0, tri.v1, tri.v2, t) && t >= 0.0f) {
+                                        out_intersects.push_back(O.x + t);
+                                    }
+                                }
+                                if (out_intersects.empty()) return;
+                                std::sort(out_intersects.begin(), out_intersects.end());
+                                std::vector<float> clustered;
+                                const float eps_merge = std::max(1e-3f * p_dx, 1e-5f);
+                                for (float xi : out_intersects) {
+                                    if (clustered.empty() || (xi - clustered.back() > eps_merge)) {
+                                        clustered.push_back(xi);
+                                    }
+                                }
+                                out_intersects = std::move(clustered);
+                            };
+
+                            traceRay(py + 1.234e-4f * p_dy, pz + 5.678e-4f * p_dz, intersects);
+                            if (intersects.size() % 2 != 0) {
+                                const float perturb_offsets[4][2] = {
+                                    { -0.05f * p_dy,  0.03f * p_dz },
+                                    {  0.07f * p_dy, -0.04f * p_dz },
+                                    { -0.03f * p_dy, -0.06f * p_dz },
+                                    {  0.06f * p_dy,  0.07f * p_dz }
+                                };
+                                for (int off_i = 0; off_i < 4; ++off_i) {
+                                    std::vector<float> alt_intersects;
+                                    traceRay(py + perturb_offsets[off_i][0], pz + perturb_offsets[off_i][1], alt_intersects);
+                                    if (!alt_intersects.empty() && alt_intersects.size() % 2 == 0) {
+                                        intersects = std::move(alt_intersects);
+                                        break;
+                                    }
+                                }
+                            }
+                            size_t num_pairs = intersects.size() / 2;
+                            if (num_pairs == 0) continue;
+
+                            for (int tx = 0; tx < ntx; ++tx) {
+                                const float px = min_x + (static_cast<float>(tx * Mx) + u.x) * p_dx;
+                                if (px >= max_x) continue;
+                                for (size_t p_idx = 0; p_idx < num_pairs; ++p_idx) {
+                                    if (px >= intersects[2 * p_idx] && px <= intersects[2 * p_idx + 1]) {
+                                        local_particles.push_back(createParticle(px, py, pz));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                #pragma omp critical
+                {
+                    new_particles.insert(new_particles.end(), local_particles.begin(), local_particles.end());
+                }
+            }
+            m_particles.insert(m_particles.end(), new_particles.begin(), new_particles.end());
+        }
+        seedMottGradyFragments(obj_id);
+        std::cout << "[INFO] Generated " << (m_particles.size() - particle_count_before) << " MPM particles for STL object " << obj_id << std::endl;
+        return;
+    }
+
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
+
     if (voxelization_method == "winding_number") {
         int nz_steps = std::max(1, static_cast<int>(std::ceil((max_z - min_z) / p_dz)));
         int ny_steps = std::max(1, static_cast<int>(std::ceil((max_y - min_y) / p_dy)));
@@ -1207,7 +1845,8 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                         x_offset = ((row_j + (is_layer_b ? 1 : 0)) % 2 == 1) ? (0.5f * p_dx) : 0.0f;
                     }
 
-                    for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
+                    int col_i = 0;
+                    for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_i) {
                         Point3D P = { x, y, z };
                         float sum_solid_angle = 0.0f;
                         for (const auto& tri : triangles) {
@@ -1215,7 +1854,21 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                         }
                         float w = sum_solid_angle / (4.0f * static_cast<float>(M_PI));
                         if (std::abs(w) > 0.5f) {
-                            local_particles.push_back(createParticle(x, y, z));
+                            float px = x, py = y, pz = z;
+                            if (use_jitter) {
+                                float jx = std::clamp(x + hashJitterUnit(obj_id, col_i, row_j, layer_k, 1u) * p_dx, min_x, max_x);
+                                float jy = std::clamp(y + hashJitterUnit(obj_id, col_i, row_j, layer_k, 2u) * p_dy, min_y, max_y);
+                                float jz = std::clamp(z + hashJitterUnit(obj_id, col_i, row_j, layer_k, 3u) * p_dz, min_z, max_z);
+                                Point3D Pj = { jx, jy, jz };
+                                float s_j = 0.0f;
+                                for (const auto& tri : triangles) {
+                                    s_j += signed_solid_angle(Pj, tri.v0, tri.v1, tri.v2);
+                                }
+                                if (std::abs(s_j / (4.0f * static_cast<float>(M_PI))) > 0.5f) {
+                                    px = jx; py = jy; pz = jz;
+                                }
+                            }
+                            local_particles.push_back(createParticle(px, py, pz));
                         }
                     }
                 }
@@ -1353,12 +2006,14 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                     size_t num_pairs = intersects.size() / 2;
                     if (num_pairs == 0) continue;
 
-                    for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
+                    int col_i = 0;
+                    for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_i) {
                         if (boundary_fill == MPMBoundaryFilling::Partial) {
                             float x_left = x - 0.5f * p_dx;
                             float x_right = x + 0.5f * p_dx;
                             float overlap = 0.0f;
                             float weighted_cx = 0.0f;
+                            float seg_min = x_left, seg_max = x_right;
                             for (size_t p_idx = 0; p_idx < num_pairs; ++p_idx) {
                                 float seg_a = std::max(x_left, intersects[2 * p_idx]);
                                 float seg_b = std::min(x_right, intersects[2 * p_idx + 1]);
@@ -1366,23 +2021,49 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                                     float len = seg_b - seg_a;
                                     overlap += len;
                                     weighted_cx += len * 0.5f * (seg_a + seg_b);
+                                    seg_min = intersects[2 * p_idx];
+                                    seg_max = intersects[2 * p_idx + 1];
                                 }
                             }
                             float f_vol = overlap / p_dx;
                             if (f_vol >= 0.10f) {
                                 float final_x = (f_vol < 0.999f) ? (weighted_cx / overlap) : x;
-                                local_particles.push_back(createParticle(final_x, y, z, std::min(1.0f, f_vol)));
+                                float final_y = y;
+                                float final_z = z;
+                                if (use_jitter && f_vol >= 0.999f) {
+                                    float jx = final_x + hashJitterUnit(obj_id, col_i, row_j, layer_k, 1u) * p_dx;
+                                    float jy = final_y + 0.5f * hashJitterUnit(obj_id, col_i, row_j, layer_k, 2u) * p_dy;
+                                    float jz = final_z + 0.5f * hashJitterUnit(obj_id, col_i, row_j, layer_k, 3u) * p_dz;
+                                    final_x = std::clamp(jx, seg_min + 0.05f * p_dx, seg_max - 0.05f * p_dx);
+                                    final_y = std::clamp(jy, min_y, max_y);
+                                    final_z = std::clamp(jz, min_z, max_z);
+                                }
+                                local_particles.push_back(createParticle(final_x, final_y, final_z, std::min(1.0f, f_vol)));
                             }
                         } else {
                             bool inside = false;
+                            float seg_min = min_x, seg_max = max_x;
                             for (size_t p_idx = 0; p_idx < num_pairs; ++p_idx) {
                                 if (x >= intersects[2 * p_idx] && x <= intersects[2 * p_idx + 1]) {
                                     inside = true;
+                                    seg_min = intersects[2 * p_idx];
+                                    seg_max = intersects[2 * p_idx + 1];
                                     break;
                                 }
                             }
                             if (inside) {
-                                local_particles.push_back(createParticle(x, y, z));
+                                float final_x = x, final_y = y, final_z = z;
+                                if (use_jitter) {
+                                    float jx = x + hashJitterUnit(obj_id, col_i, row_j, layer_k, 1u) * p_dx;
+                                    float jy = y + 0.5f * hashJitterUnit(obj_id, col_i, row_j, layer_k, 2u) * p_dy;
+                                    float jz = z + 0.5f * hashJitterUnit(obj_id, col_i, row_j, layer_k, 3u) * p_dz;
+                                    if (seg_max - seg_min > 0.2f * p_dx) {
+                                        final_x = std::clamp(jx, seg_min + 0.05f * p_dx, seg_max - 0.05f * p_dx);
+                                    }
+                                    final_y = std::clamp(jy, min_y, max_y);
+                                    final_z = std::clamp(jz, min_z, max_z);
+                                }
+                                local_particles.push_back(createParticle(final_x, final_y, final_z));
                             }
                         }
                     }

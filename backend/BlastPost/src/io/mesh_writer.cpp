@@ -288,17 +288,61 @@ void write_vtp_impl(const std::string& path, const SurfaceMesh& mesh, bool ascii
     return;
   }
 
-  // Raw appended binary VTP with UInt64 headers
+  // Raw appended ZLIB-compressed binary VTP with UInt64 headers
   struct RawBlock {
     std::vector<uint8_t> data;
     uint64_t offset = 0;
   };
   auto make_block = [](const void* ptr, size_t bytes) {
     RawBlock b;
-    b.data.resize(8 + bytes);
-    uint64_t sz64 = static_cast<uint64_t>(bytes);
-    std::memcpy(b.data.data(), &sz64, 8);
-    if (bytes > 0) std::memcpy(b.data.data() + 8, ptr, bytes);
+    constexpr size_t CHUNK_SIZE = 32768;
+    const uint8_t* src = static_cast<const uint8_t*>(ptr);
+    if (bytes == 0) {
+      uint64_t hdr[4] = {1, CHUNK_SIZE, 0, 0};
+      uLongf dest_len = compressBound(0);
+      std::vector<uint8_t> comp(dest_len);
+      compress2(comp.data(), &dest_len, src, 0, Z_DEFAULT_COMPRESSION);
+      hdr[3] = static_cast<uint64_t>(dest_len);
+      b.data.resize(sizeof(hdr) + dest_len);
+      std::memcpy(b.data.data(), hdr, sizeof(hdr));
+      std::memcpy(b.data.data() + sizeof(hdr), comp.data(), dest_len);
+      return b;
+    }
+
+    uint64_t num_blocks = (bytes + CHUNK_SIZE - 1) / CHUNK_SIZE;
+    uint64_t last_block_size = bytes % CHUNK_SIZE;
+    if (last_block_size == 0) last_block_size = CHUNK_SIZE;
+
+    std::vector<uint64_t> hdr(3 + num_blocks, 0);
+    hdr[0] = num_blocks;
+    hdr[1] = CHUNK_SIZE;
+    hdr[2] = last_block_size;
+
+    std::vector<std::vector<uint8_t>> chunks(num_blocks);
+    size_t total_comp = 0;
+    for (uint64_t bi = 0; bi < num_blocks; ++bi) {
+      size_t u_off = static_cast<size_t>(bi) * CHUNK_SIZE;
+      size_t u_len = (bi + 1 < num_blocks) ? CHUNK_SIZE : static_cast<size_t>(last_block_size);
+      uLongf dest_len = compressBound(static_cast<uLong>(u_len));
+      chunks[bi].resize(dest_len);
+      int rc = compress2(chunks[bi].data(), &dest_len, src + u_off,
+                         static_cast<uLong>(u_len), Z_DEFAULT_COMPRESSION);
+      if (rc != Z_OK) {
+        throw std::runtime_error("zlib compress2 failed while writing VTP");
+      }
+      chunks[bi].resize(dest_len);
+      hdr[3 + bi] = static_cast<uint64_t>(dest_len);
+      total_comp += dest_len;
+    }
+
+    size_t hdr_bytes = hdr.size() * sizeof(uint64_t);
+    b.data.resize(hdr_bytes + total_comp);
+    std::memcpy(b.data.data(), hdr.data(), hdr_bytes);
+    size_t pos = hdr_bytes;
+    for (const auto& ch : chunks) {
+      std::memcpy(b.data.data() + pos, ch.data(), ch.size());
+      pos += ch.size();
+    }
     return b;
   };
 
@@ -331,7 +375,7 @@ void write_vtp_impl(const std::string& path, const SurfaceMesh& mesh, bool ascii
   uint64_t offs_off = add_block(poly_offsets.data(), poly_offsets.size() * sizeof(int32_t));
 
   ofs << "<?xml version=\"1.0\"?>\n"
-      << "<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"LittleEndian\" header_type=\"UInt64\">\n"
+      << "<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"LittleEndian\" header_type=\"UInt64\" compressor=\"vtkZLibDataCompressor\">\n"
       << "  <PolyData>\n"
       << "    <Piece NumberOfPoints=\"" << nv << "\" NumberOfPolys=\"" << nt << "\">\n"
       << "      <Points>\n"

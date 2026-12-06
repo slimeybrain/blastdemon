@@ -4,6 +4,7 @@
 
 export type ColormapId =
     | 'rainbow'
+    | 'rainbow-blended-white'
     | 'turbo'
     | 'plasma'
     | 'viridis'
@@ -28,17 +29,18 @@ export interface QuantityContourStyle {
 }
 
 export const COLORMAP_OPTIONS: ReadonlyArray<{ id: ColormapId; label: string; shaderIndex: number }> = [
-    { id: 'rainbow',   label: 'Rainbow',           shaderIndex: 2 },
-    { id: 'turbo',     label: 'Turbo',             shaderIndex: 7 },
-    { id: 'plasma',    label: 'Plasma',            shaderIndex: 0 },
-    { id: 'viridis',   label: 'Viridis',           shaderIndex: 1 },
-    { id: 'inferno',   label: 'Inferno',           shaderIndex: 8 },
-    { id: 'magma',     label: 'Magma',             shaderIndex: 9 },
-    { id: 'jet',       label: 'Jet',               shaderIndex: 10 },
-    { id: 'coolwarm',  label: 'Cool-Warm',         shaderIndex: 3 },
-    { id: 'cividis',   label: 'Cividis',           shaderIndex: 4 },
-    { id: 'grayscale', label: 'Grayscale',         shaderIndex: 5 },
-    { id: 'materials', label: 'Materials / Phase', shaderIndex: 6 }
+    { id: 'rainbow',               label: 'Rainbow',               shaderIndex: 2 },
+    { id: 'rainbow-blended-white', label: 'Rainbow Blended White', shaderIndex: 11 },
+    { id: 'turbo',                 label: 'Turbo',                 shaderIndex: 7 },
+    { id: 'plasma',                label: 'Plasma',                shaderIndex: 0 },
+    { id: 'viridis',               label: 'Viridis',               shaderIndex: 1 },
+    { id: 'inferno',               label: 'Inferno',               shaderIndex: 8 },
+    { id: 'magma',                 label: 'Magma',                 shaderIndex: 9 },
+    { id: 'jet',                   label: 'Jet',                   shaderIndex: 10 },
+    { id: 'coolwarm',              label: 'Cool-Warm',             shaderIndex: 3 },
+    { id: 'cividis',               label: 'Cividis',               shaderIndex: 4 },
+    { id: 'grayscale',             label: 'Grayscale',             shaderIndex: 5 },
+    { id: 'materials',             label: 'Materials / Phase',     shaderIndex: 6 }
 ];
 
 export const CONTOUR_BAND_PRESETS: ReadonlyArray<number> = [5, 8, 10, 12, 16, 20, 24];
@@ -50,6 +52,9 @@ export function normalizeColormapId(name?: string | null): ColormapId {
         case 'plasma': return 'plasma';
         case 'viridis': return 'viridis';
         case 'rainbow': return 'rainbow';
+        case 'rainbow-blended-white':
+        case 'rainbow_blended_white':
+        case 'rainbow blended white': return 'rainbow-blended-white';
         case 'coolwarm':
         case 'cool-warm': return 'coolwarm';
         case 'cividis': return 'cividis';
@@ -80,6 +85,7 @@ export function getColormapIndex(name?: string | null): number {
         case 'inferno': return 8;
         case 'magma': return 9;
         case 'jet': return 10;
+        case 'rainbow-blended-white': return 11;
         default: return 2;
     }
 }
@@ -849,6 +855,17 @@ const CONTINUOUS_COLORMAP_STOPS: Record<Exclude<ColormapId, 'materials'>, Stops9
         [1.0000, 0.5000, 0.0000], // 0.875 Orange
         [1.0000, 0.0000, 0.0000]  // 1.000 Red
     ],
+    'rainbow-blended-white': [
+        [1.0000, 1.0000, 1.0000], // 0.000 White
+        [0.3800, 0.3800, 1.0000], // 0.125 Soft Lavender-Blue
+        [0.0000, 0.3500, 1.0000], // 0.250 Blue
+        [0.0000, 0.9000, 1.0000], // 0.375 Cyan
+        [0.0000, 1.0000, 0.2500], // 0.500 Green
+        [0.6500, 1.0000, 0.0000], // 0.625 Yellow-Green
+        [1.0000, 0.8500, 0.0000], // 0.750 Yellow
+        [1.0000, 0.3500, 0.0000], // 0.875 Orange-Red
+        [0.8500, 0.0000, 0.0000]  // 1.000 Red
+    ],
     jet: [
         [0.0000, 0.0000, 0.5000], // 0.000 Dark Navy
         [0.0000, 0.0000, 1.0000], // 0.125 Blue
@@ -1115,8 +1132,9 @@ function fmtFloat(n: number): string {
 }
 
 function buildGLSLColormapFunction(name: string, stops: Stops9): string {
+    const safeName = name.replace(/-/g, '_');
     const v = (c: RGBTuple) => `vec3(${fmtFloat(c[0])}, ${fmtFloat(c[1])}, ${fmtFloat(c[2])})`;
-    return `vec3 colormap_${name}(float t) {
+    return `vec3 colormap_${safeName}(float t) {
     float s = clamp(t, 0.0, 1.0) * 8.0;
     if (s < 4.0) {
         if (s < 2.0) {
@@ -1139,8 +1157,9 @@ function buildGLSLColormapFunction(name: string, stops: Stops9): string {
 }
 
 function buildWGSLColormapFunction(name: string, stops: Stops9): string {
+    const safeName = name.replace(/-/g, '_');
     const v = (c: RGBTuple) => `vec3<f32>(${fmtFloat(c[0])}, ${fmtFloat(c[1])}, ${fmtFloat(c[2])})`;
-    return `fn colormap_${name}(t: f32) -> vec3<f32> {
+    return `fn colormap_${safeName}(t: f32) -> vec3<f32> {
     let s = clamp(t, 0.0, 1.0) * 8.0;
     if (s < 4.0) {
         if (s < 2.0) {
@@ -1187,6 +1206,7 @@ export const GLSL_COLORMAP_FUNCTIONS: string = [
     if (cmap == 8) return colormap_inferno(t);
     if (cmap == 9) return colormap_magma(t);
     if (cmap == 10) return colormap_jet(t);
+    if (cmap == 11) return colormap_rainbow_blended_white(t);
     return colormap_rainbow(t);
 }`,
     `float getT(float raw, float minVal, float maxVal, bool useLogScale) {
@@ -1240,6 +1260,7 @@ export const WGSL_COLORMAP_FUNCTIONS: string = [
     if (c == 8) { return colormap_inferno(t); }
     if (c == 9) { return colormap_magma(t); }
     if (c == 10) { return colormap_jet(t); }
+    if (c == 11) { return colormap_rainbow_blended_white(t); }
     return colormap_rainbow(t);
 }`,
     `fn getT(raw: f32, minVal: f32, maxVal: f32, useLogScale: f32) -> f32 {

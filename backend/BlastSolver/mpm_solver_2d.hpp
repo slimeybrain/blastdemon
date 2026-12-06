@@ -17,7 +17,7 @@ static inline uint32_t floatToBits2D(float f) {
     return u;
 }
 
-inline float computeWeibullFactor2D(float x, float y, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 1.0e-4f) {
+inline float computeWeibullFactor2D(float x, float y, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
     if (weibull_modulus <= 0.001f) return 1.0f;
     uint32_t ix = floatToBits2D(x);
     uint32_t iy = floatToBits2D(y);
@@ -32,10 +32,12 @@ inline float computeWeibullFactor2D(float x, float y, float V0, float weibull_mo
     float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
     float gamma_mean = std::tgamma(1.0f + 1.0f / m_w);
 
-    // Physically-consistent 2D Weibull area/volume scaling: (V_ref / V0)^(1 / m_w)
-    float v_ref = (weibull_ref_volume > 1.0e-18f) ? weibull_ref_volume : 1.0e-4f;
-    float v_eff = (V0 > 1.0e-18f) ? V0 : v_ref;
-    float size_scale = std::pow(v_ref / v_eff, 1.0f / m_w);
+    // weibull_ref_volume <= 0.0: scale-free mean-preserving microstructural scatter (size_scale = 1.0, E[w] = eta_w).
+    // weibull_ref_volume >  0.0: Griffith weakest-link brittle area/volume scaling (V_ref / V0)^(1 / m_w).
+    float size_scale = 1.0f;
+    if (weibull_ref_volume > 1.0e-18f && V0 > 1.0e-18f) {
+        size_scale = std::pow(weibull_ref_volume / V0, 1.0f / m_w);
+    }
 
     float w = (std::pow(-std::log(1.0f - u), 1.0f / m_w) / gamma_mean) * eta_w * size_scale;
     return std::clamp(w, 0.10f, 3.0f);
@@ -184,7 +186,7 @@ struct MPMParticle2D {
     bool enable_heterogeneity{false}; // Enable spatial Weibull flaw scatter (false = homogeneous)
     float weibull_modulus{0.0f}; // Weibull modulus m_w (0.0 = homogeneous)
     float weibull_scale{1.0f};   // Weibull scale eta_w (1.0 = baseline)
-    float weibull_ref_volume{1.0e-4f}; // Reference flaw area/volume V_ref (m^2) for Weibull size effect
+    float weibull_ref_volume{0.0f}; // Reference flaw area/volume V_ref (m^2): <= 0.0 = scale-free unit-mean scatter; > 0.0 = Griffith scaling
     float weibull_factor{1.0f};  // Pre-computed spatial Weibull strength multiplier (mean-normalized)
 
     // Directional Material Anisotropy & Orientation
@@ -423,9 +425,25 @@ enum class MPMTransferScheme {
     CubicBSpline = 4
 };
 
+inline float hashJitterUnit(int obj_id, int ix, int iy, int iz, uint32_t channel) {
+    uint64_t h = static_cast<uint64_t>(static_cast<uint32_t>(obj_id)) * 0x9E3779B97F4A7C15ULL;
+    h ^= static_cast<uint64_t>(static_cast<uint32_t>(ix)) * 0xBF58476D1CE4E5B9ULL;
+    h ^= static_cast<uint64_t>(static_cast<uint32_t>(iy)) * 0x94D049BB133111EBULL;
+    h ^= static_cast<uint64_t>(static_cast<uint32_t>(iz)) * 0xD6E8FEB86659FD93ULL;
+    h ^= static_cast<uint64_t>(channel) * 0xA0761D6478BD642FULL;
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+    h = h ^ (h >> 31);
+    // Map upper 24 bits uniformly to [-0.5f, +0.5f]
+    float u = static_cast<float>((h >> 40) & 0xFFFFFFULL) / 16777215.0f;
+    return u - 0.5f;
+}
+
 enum class MPMParticleDistribution {
     Cartesian = 0,
-    Hexagonal = 1
+    Hexagonal = 1,
+    Jittered = 2,
+    BlueNoise = 3
 };
 
 enum class MPMBoundaryFilling {

@@ -17,7 +17,7 @@ import { GaugeManagerModal } from './gauge-manager-modal.js';
 import { showModelErrorModal, getErrorBadgeTooltip } from './model-error-modal.js';
 
 export type CameraPreset = 'iso' | '+x' | '-x' | '+y' | '-y' | '+z' | '-z' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'reset';
-export type ColormapType = 'rainbow' | 'plasma' | 'viridis' | 'inferno' | 'magma' | 'coolwarm' | 'cividis' | 'turbo' | 'jet' | 'grayscale' | 'hot' | 'seismic' | 'rdylbu';
+export type ColormapType = 'rainbow' | 'rainbow-blended-white' | 'plasma' | 'viridis' | 'inferno' | 'magma' | 'coolwarm' | 'cividis' | 'turbo' | 'jet' | 'grayscale' | 'hot' | 'seismic' | 'rdylbu';
 export type WorkstationTab = 'sim_view' | 'camera_view' | 'slices_matrix' | 'shading_lighting' | 'gauges_roi' | 'context_object';
 
 export interface TransportControllerOptions {
@@ -240,6 +240,9 @@ export class TransportController {
     private execStepValue: HTMLElement | null = null;
     private execTimeValue: HTMLElement | null = null;
     private execDtValue: HTMLElement | null = null;
+    private headerStepValue: HTMLElement | null = null;
+    private headerTimeValue: HTMLElement | null = null;
+    private headerDtValue: HTMLElement | null = null;
 
     constructor(options: TransportControllerOptions) {
         this.buffer = options.playbackBuffer;
@@ -795,6 +798,8 @@ export class TransportController {
         this.syncStateFromViewport();
         this.renderActiveTabContent();
         this.updateModelStatusDisplay();
+        this.syncActiveModelStatsContext();
+        this.flushStatsNow();
     }
 
     /**
@@ -897,9 +902,52 @@ export class TransportController {
 
         this.tabsHeader.appendChild(tabsNav);
 
-        // Right status / model quick badge
+        // Right status / model quick badge + always-visible persistent stats
         const rightStatus = document.createElement('div');
         rightStatus.className = 'workstation-status-strip';
+
+        const headerStats = document.createElement('div');
+        headerStats.className = 'workstation-header-stats';
+        headerStats.style.display = 'inline-flex';
+        headerStats.style.alignItems = 'center';
+        headerStats.style.gap = '10px';
+        headerStats.style.fontFamily = 'var(--font-mono, monospace)';
+        headerStats.style.fontSize = '11px';
+        headerStats.style.color = '#cbd5e1';
+        headerStats.style.background = 'rgba(15, 23, 42, 0.55)';
+        headerStats.style.border = '1px solid rgba(148, 163, 184, 0.2)';
+        headerStats.style.borderRadius = '4px';
+        headerStats.style.padding = '2px 8px';
+        headerStats.style.marginRight = '6px';
+        headerStats.title = 'Live Solver Execution Stats (Step, Sim Time, Δt)';
+
+        const mkStat = (lbl: string, initVal: string): { wrap: HTMLElement; val: HTMLElement } => {
+            const wrap = document.createElement('span');
+            wrap.style.display = 'inline-flex';
+            wrap.style.alignItems = 'center';
+            wrap.style.gap = '4px';
+            const l = document.createElement('span');
+            l.style.color = '#64748b';
+            l.style.fontWeight = '600';
+            l.textContent = lbl;
+            const v = document.createElement('span');
+            v.style.color = '#e2e8f0';
+            v.style.fontWeight = '600';
+            v.textContent = initVal;
+            wrap.appendChild(l);
+            wrap.appendChild(v);
+            return { wrap, val: v };
+        };
+
+        const hStep = mkStat('STEP', '0');
+        const hTime = mkStat('TIME', '0.000 s');
+        const hDt = mkStat('Δt', '--');
+        this.headerStepValue = hStep.val;
+        this.headerTimeValue = hTime.val;
+        this.headerDtValue = hDt.val;
+        headerStats.appendChild(hStep.wrap);
+        headerStats.appendChild(hTime.wrap);
+        headerStats.appendChild(hDt.wrap);
 
         this.statusBadge = document.createElement('span');
         this.statusBadge.className = 'workstation-status-pill ready';
@@ -917,6 +965,7 @@ export class TransportController {
         this.modelInfoBadge.className = 'workstation-model-pill';
         this.modelInfoBadge.textContent = 'Active Model';
 
+        rightStatus.appendChild(headerStats);
         rightStatus.appendChild(this.statusBadge);
         rightStatus.appendChild(this.modelInfoBadge);
         this.tabsHeader.appendChild(rightStatus);
@@ -1005,6 +1054,8 @@ export class TransportController {
                 this.renderTabContextObject();
                 break;
         }
+        this.syncActiveModelStatsContext();
+        this.flushStatsNow();
     }
 
     private getPipelineContext(modelId?: string | null): {
@@ -1808,7 +1859,7 @@ export class TransportController {
             const tdColormap = document.createElement('td');
             const cmapSel = document.createElement('select');
             cmapSel.className = 'table-select';
-            ['rainbow', 'plasma', 'viridis', 'turbo', 'inferno', 'coolwarm'].forEach(cm => {
+            ['rainbow', 'rainbow-blended-white', 'plasma', 'viridis', 'turbo', 'inferno', 'coolwarm'].forEach(cm => {
                 const opt = document.createElement('option');
                 opt.value = cm;
                 opt.textContent = cm.toUpperCase();
@@ -5796,6 +5847,15 @@ export class TransportController {
         if (this.execDtValue) {
             this.execDtValue.textContent = this.formatDt(curDt);
         }
+        if (this.headerStepValue) {
+            this.headerStepValue.textContent = (curStep || 0).toLocaleString();
+        }
+        if (this.headerTimeValue) {
+            this.headerTimeValue.textContent = this.formatSimTime(curTime || 0);
+        }
+        if (this.headerDtValue) {
+            this.headerDtValue.textContent = this.formatDt(curDt);
+        }
     }
 
     public updateModelStatusDisplay(): void {
@@ -6166,8 +6226,11 @@ export class TransportController {
                 this.onFrameDispatch?.(cached, this.isLiveLocked, this);
             }
         }
-        this.onManualRefresh?.();
-        this.onSimCommand?.('REFRESH');
+        if (this.onSimCommand) {
+            this.onSimCommand('REFRESH');
+        } else {
+            this.onManualRefresh?.();
+        }
     }
 
     private createButton(text: string, className: string, onClick: () => void): HTMLButtonElement {

@@ -49,7 +49,7 @@ struct MaterialTable3D {
     float poissons_ratio{0.3f};            // ratio
     float yield_stress{400.0e6f};          // Pa
     float hardening_modulus{1.0e9f};     // Pa
-    float failure_strain{0.25f};        // strain
+    float failure_strain{0.0f};          // strain (0.0 = non-fracturing unless > 0 or |jc_d1|>0 / |jc_d2|>0)
     float tensile_failure_stress{600.0e6f};// Pa
 
     // Concrete Standard Properties
@@ -252,13 +252,13 @@ struct MaterialTable3D {
     bool enable_heterogeneity{false};     // Enable spatial Weibull flaw scatter (false = homogeneous)
     float weibull_modulus{0.0f};          // Weibull flaw distribution shape parameter m (0.0 = homogeneous/disabled)
     float weibull_scale{1.0f};            // Weibull flaw distribution scale factor
-    float weibull_ref_volume{1.0e-6f};    // Reference flaw volume V_ref (m^3) for Weibull size effect scaling
+    float weibull_ref_volume{0.0f};       // Reference flaw volume V_ref (m^3): <= 0.0 = scale-free unit-mean scatter (V_ref = V0); > 0.0 = Griffith brittle size scaling (V_ref / V0)^(1/m)
 
     // Directional Material Anisotropy & Orientation
     bool enable_anisotropy{false};        // Enable directional material anisotropy (false = isotropic)
     float anisotropy_ratio{1.0f};         // Transverse-to-longitudinal yield strength ratio (0.5 to 2.0, 1.0 = isotropic)
     float anisotropy_dir[3]{1.0f, 0.0f, 0.0f}; // Primary material orientation / rolling / fiber axis vector
-    float jc_d1{0.0f};                   // Johnson-Cook damage parameter D1 (shape of triaxiality dependence; failure_strain sets magnitude, failure_strain=0 selects absolute D1+D2*exp(D3*sigma*))
+    float jc_d1{0.0f};                   // Johnson-Cook damage parameter D1 (when |D1|>0 or |D2|>0, authoritative D1+D2*exp(D3*sigma*) locus; when D1=D2=0, failure_strain fallback applies)
     float jc_d2{0.0f};                   // Johnson-Cook damage parameter D2
     float jc_d3{0.0f};                   // Johnson-Cook damage parameter D3
     float jc_d4{0.0f};                   // Johnson-Cook damage parameter D4

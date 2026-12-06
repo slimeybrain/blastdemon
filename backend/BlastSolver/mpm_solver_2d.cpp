@@ -206,6 +206,134 @@ float MPMSolver2D::evalWendland_C2(float r, float R_supp) const {
     return (term * term * term * term) * (1.0f + 4.0f * q);
 }
 
+namespace {
+
+struct UnitPt2D { float x, y; };
+
+// Generate a boundaryless, translation-invariant 2D blue-noise tile on the periodic torus [0, Mx) x [0, My).
+// Because zero walls exist on a torus, cropping to any geometry produces zero surface crust and zero sub-surface depletion.
+std::vector<UnitPt2D> generatePeriodicBlueNoiseTile2D(int Mx, int My, int obj_id) {
+    Mx = std::clamp(Mx, 8, 64);
+    My = std::clamp(My, 8, 64);
+    const float Lx = static_cast<float>(Mx);
+    const float Ly = static_cast<float>(My);
+    const float inv_Lx = 1.0f / Lx;
+    const float inv_Ly = 1.0f / Ly;
+    const size_t N = static_cast<size_t>(Mx) * My;
+
+    std::vector<UnitPt2D> pts(N);
+    size_t idx = 0;
+    for (int ky = 0; ky < My; ++ky) {
+        for (int kx = 0; kx < Mx; ++kx, ++idx) {
+            float ux = (hashJitterUnit(obj_id, kx, ky, 0, 301u) + 0.5f) * Lx;
+            float uy = (hashJitterUnit(obj_id, kx, ky, 0, 302u) + 0.5f) * Ly;
+            if (ux >= Lx) ux -= Lx;
+            if (uy >= Ly) uy -= Ly;
+            pts[idx] = {ux, uy};
+        }
+    }
+
+    const float r_cut = 1.45f;
+    const float r_cut2 = r_cut * r_cut;
+    const float inv_r_cut = 1.0f / r_cut;
+    const float max_step = 0.35f;
+    constexpr int num_iters = 15;
+
+    const int gx = std::max(3, static_cast<int>(std::floor(Lx / r_cut)));
+    const int gy = std::max(3, static_cast<int>(std::floor(Ly / r_cut)));
+    const float inv_hx = static_cast<float>(gx) / Lx;
+    const float inv_hy = static_cast<float>(gy) / Ly;
+    const size_t n_cells = static_cast<size_t>(gx) * gy;
+
+    std::vector<int> cell_id(N, 0);
+    std::vector<int> cell_counts(n_cells, 0);
+    std::vector<int> cell_offsets(n_cells + 1, 0);
+    std::vector<int> cursor(n_cells, 0);
+    std::vector<int> sorted_ids(N, 0);
+    std::vector<UnitPt2D> disp(N);
+
+    for (int iter = 0; iter < num_iters; ++iter) {
+        const float alpha_relax = 0.28f * (1.0f - 0.65f * (static_cast<float>(iter) / static_cast<float>(num_iters)));
+        std::fill(cell_counts.begin(), cell_counts.end(), 0);
+        for (size_t k = 0; k < N; ++k) {
+            int cx = std::clamp(static_cast<int>(pts[k].x * inv_hx), 0, gx - 1);
+            int cy = std::clamp(static_cast<int>(pts[k].y * inv_hy), 0, gy - 1);
+            int cid = cx + cy * gx;
+            cell_id[k] = cid;
+            cell_counts[cid]++;
+        }
+        cell_offsets[0] = 0;
+        for (size_t c = 0; c < n_cells; ++c) {
+            cell_offsets[c + 1] = cell_offsets[c] + cell_counts[c];
+            cursor[c] = cell_offsets[c];
+        }
+        for (size_t k = 0; k < N; ++k) {
+            sorted_ids[cursor[cell_id[k]]++] = static_cast<int>(k);
+        }
+
+        for (size_t k = 0; k < N; ++k) {
+            const float xi = pts[k].x;
+            const float yi = pts[k].y;
+            const int cid = cell_id[k];
+            const int cx = cid % gx;
+            const int cy = cid / gx;
+
+            float sx = 0.0f, sy = 0.0f;
+            for (int dy_c = -1; dy_c <= 1; ++dy_c) {
+                const int ncy = (cy + dy_c + gy) % gy;
+                for (int dx_c = -1; dx_c <= 1; ++dx_c) {
+                    const int ncx = (cx + dx_c + gx) % gx;
+                    const int ncid = ncx + ncy * gx;
+                    const int beg = cell_offsets[ncid];
+                    const int end = cell_offsets[ncid + 1];
+                    for (int s = beg; s < end; ++s) {
+                        const size_t m = static_cast<size_t>(sorted_ids[s]);
+                        if (m == k) continue;
+                        float rx = xi - pts[m].x;
+                        float ry = yi - pts[m].y;
+                        rx -= Lx * std::nearbyintf(rx * inv_Lx);
+                        ry -= Ly * std::nearbyintf(ry * inv_Ly);
+                        float r2 = rx * rx + ry * ry;
+                        if (r2 < r_cut2) {
+                            if (r2 < 1.0e-18f) {
+                                float ux = hashJitterUnit(obj_id, static_cast<int>(k), iter, 0, 101u);
+                                float uy = hashJitterUnit(obj_id, static_cast<int>(k), iter, 0, 102u);
+                                float un = std::sqrt(ux * ux + uy * uy) + 1.0e-9f;
+                                sx += ux / un;
+                                sy += uy / un;
+                            } else {
+                                float r = std::sqrt(r2);
+                                float q = 1.0f - r * inv_r_cut;
+                                float w = (q * q) / r;
+                                sx += w * rx;
+                                sy += w * ry;
+                            }
+                        }
+                    }
+                }
+            }
+
+            float dpx = alpha_relax * sx;
+            float dpy = alpha_relax * sy;
+            float dmag = std::sqrt(dpx * dpx + dpy * dpy);
+            if (dmag > max_step) {
+                float sc = max_step / dmag;
+                dpx *= sc;
+                dpy *= sc;
+            }
+            disp[k] = {dpx, dpy};
+        }
+
+        for (size_t k = 0; k < N; ++k) {
+            pts[k].x = std::fmod(pts[k].x + disp[k].x + Lx, Lx);
+            pts[k].y = std::fmod(pts[k].y + disp[k].y + Ly, Ly);
+        }
+    }
+    return pts;
+}
+
+} // anonymous namespace
+
 void MPMSolver2D::addRectangleObject(int obj_id, float pos_x, float pos_y, float size_x, float size_y,
                                      float vel_x, float vel_y, float angular_vel, float density, float E, float nu,
                                      float yield_stress, float hardening, float failure_strain, float tensile_failure_stress, int ppc,
@@ -226,17 +354,94 @@ void MPMSolver2D::addRectangleObject(int obj_id, float pos_x, float pos_y, float
     float p_vol = p_dx * p_dy;
     float p_mass = p_vol * density;
 
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int nx_est = std::max(1, static_cast<int>(std::round(size_x / p_dx)));
+        const int ny_est = std::max(1, static_cast<int>(std::round(size_y / p_dy)));
+        const float step_x = size_x / static_cast<float>(nx_est);
+        const float step_y = size_y / static_cast<float>(ny_est);
+        const int Mx = std::clamp(nx_est, 8, 64);
+        const int My = std::clamp(ny_est, 8, 64);
+        const auto tile = generatePeriodicBlueNoiseTile2D(Mx, My, obj_id);
+
+        const int ntx = (nx_est + Mx - 1) / Mx;
+        const int nty = (ny_est + My - 1) / My;
+        const size_t start_idx = m_particles.size();
+        for (int ty = 0; ty < nty; ++ty) {
+            for (int tx = 0; tx < ntx; ++tx) {
+                for (const auto& u : tile) {
+                    const float gx_u = static_cast<float>(tx * Mx) + u.x;
+                    const float gy_u = static_cast<float>(ty * My) + u.y;
+                    if (gx_u >= static_cast<float>(nx_est) || gy_u >= static_cast<float>(ny_est)) continue;
+                    const float px = min_x + gx_u * step_x;
+                    const float py = min_y + gy_u * step_y;
+
+                    MPMParticle2D p{};
+                    p.x[0] = px;
+                    p.x[1] = py;
+                    float rx = px - pos_x;
+                    float ry = py - pos_y;
+                    p.v[0] = vel_x - angular_vel * ry;
+                    p.v[1] = vel_y + angular_vel * rx;
+                    p.B[0][0] = 0.0f;           p.B[0][1] = -angular_vel;
+                    p.B[1][0] =  angular_vel;   p.B[1][1] = 0.0f;
+                    p.lp[0] = 0.5f * step_x;
+                    p.lp[1] = 0.5f * step_y;
+                    p.m = step_x * step_y * density;
+                    p.V0 = step_x * step_y;
+                    p.V = step_x * step_y;
+                    p.density = density;
+                    p.youngs_modulus = E;
+                    p.poissons_ratio = nu;
+                    p.yield_stress = yield_stress;
+                    p.hardening_modulus = hardening;
+                    p.failure_strain = failure_strain;
+                    p.tensile_failure_stress = tensile_failure_stress;
+                    p.damage = 0.0f;
+                    p.has_failed = false;
+                    p.sigma.zero();
+                    p.ep_bar = 0.0f;
+                    p.object_id = obj_id;
+                    m_particles.push_back(p);
+                }
+            }
+        }
+        // Normalize exact rectangle volume/mass when nx_est/ny_est is not an exact multiple of Mx/My
+        const size_t n_added = m_particles.size() - start_idx;
+        if (n_added > 0) {
+            const float exact_vol_per_p = (size_x * size_y) / static_cast<float>(n_added);
+            const float exact_m_per_p = exact_vol_per_p * density;
+            for (size_t i = start_idx; i < m_particles.size(); ++i) {
+                m_particles[i].V0 = exact_vol_per_p;
+                m_particles[i].V  = exact_vol_per_p;
+                m_particles[i].m  = exact_m_per_p;
+            }
+        }
+        return;
+    }
+
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
+
     int row_idx = 0;
     for (float y = min_y + 0.5f * p_dy; y < max_y; y += p_dy, ++row_idx) {
         float x_offset = (particle_dist == MPMParticleDistribution::Hexagonal && (row_idx % 2 == 1)) ? 
                          0.5f * p_dx : 0.0f;
-        for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
-            MPMParticle2D p{};
-            p.x[0] = x;
-            p.x[1] = y;
+        int col_idx = 0;
+        for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_idx) {
+            float px = x;
+            float py = y;
+            if (use_jitter) {
+                px = std::clamp(x + hashJitterUnit(obj_id, col_idx, row_idx, 0, 1u) * p_dx,
+                                min_x + 1.0e-5f * p_dx, max_x - 1.0e-5f * p_dx);
+                py = std::clamp(y + hashJitterUnit(obj_id, col_idx, row_idx, 0, 2u) * p_dy,
+                                min_y + 1.0e-5f * p_dy, max_y - 1.0e-5f * p_dy);
+            }
 
-            float rx = x - pos_x;
-            float ry = y - pos_y;
+            MPMParticle2D p{};
+            p.x[0] = px;
+            p.x[1] = py;
+
+            float rx = px - pos_x;
+            float ry = py - pos_y;
 
             p.v[0] = vel_x - angular_vel * ry;
             p.v[1] = vel_y + angular_vel * rx;
@@ -290,14 +495,80 @@ void MPMSolver2D::addCircleObject(int obj_id, float pos_x, float pos_y, float ra
     float r2 = radius * radius;
     float nominal_vol = p_dx * p_dy;
 
+    if (particle_dist == MPMParticleDistribution::BlueNoise) {
+        const int nx_est = std::max(8, static_cast<int>(std::ceil((2.0f * radius) / p_dx)));
+        const int ny_est = std::max(8, static_cast<int>(std::ceil((2.0f * radius) / p_dy)));
+        const int Mx = std::clamp(nx_est, 8, 64);
+        const int My = std::clamp(ny_est, 8, 64);
+        const auto tile = generatePeriodicBlueNoiseTile2D(Mx, My, obj_id);
+        const int ntx = (nx_est + Mx - 1) / Mx;
+        const int nty = (ny_est + My - 1) / My;
+        const float bx0 = pos_x - radius;
+        const float by0 = pos_y - radius;
+        const size_t start_idx = m_particles.size();
+        for (int ty = 0; ty < nty; ++ty) {
+            for (int tx = 0; tx < ntx; ++tx) {
+                for (const auto& u : tile) {
+                    const float px = bx0 + (static_cast<float>(tx * Mx) + u.x) * p_dx;
+                    const float py = by0 + (static_cast<float>(ty * My) + u.y) * p_dy;
+                    const float rx = px - pos_x;
+                    const float ry = py - pos_y;
+                    if (rx * rx + ry * ry > r2) continue;
+
+                    MPMParticle2D p{};
+                    p.x[0] = px;
+                    p.x[1] = py;
+                    p.v[0] = vel_x - angular_vel * ry;
+                    p.v[1] = vel_y + angular_vel * rx;
+                    p.B[0][0] = 0.0f;           p.B[0][1] = -angular_vel;
+                    p.B[1][0] =  angular_vel;   p.B[1][1] = 0.0f;
+                    p.lp[0] = 0.5f * p_dx;
+                    p.lp[1] = 0.5f * p_dy;
+                    p.m = nominal_vol * density;
+                    p.V0 = nominal_vol;
+                    p.V = nominal_vol;
+                    p.density = density;
+                    p.youngs_modulus = E;
+                    p.poissons_ratio = nu;
+                    p.yield_stress = yield_stress;
+                    p.hardening_modulus = hardening;
+                    p.failure_strain = failure_strain;
+                    p.tensile_failure_stress = tensile_failure_stress;
+                    p.damage = 0.0f;
+                    p.has_failed = false;
+                    p.sigma.zero();
+                    p.ep_bar = 0.0f;
+                    p.object_id = obj_id;
+                    m_particles.push_back(p);
+                }
+            }
+        }
+        const size_t n_added = m_particles.size() - start_idx;
+        if (n_added > 0) {
+            const float exact_area = static_cast<float>(M_PI) * r2;
+            const float exact_vol_per_p = exact_area / static_cast<float>(n_added);
+            const float exact_m_per_p = exact_vol_per_p * density;
+            for (size_t i = start_idx; i < m_particles.size(); ++i) {
+                m_particles[i].V0 = exact_vol_per_p;
+                m_particles[i].V  = exact_vol_per_p;
+                m_particles[i].m  = exact_m_per_p;
+            }
+        }
+        return;
+    }
+
+    const bool use_jitter = (particle_dist == MPMParticleDistribution::Jittered);
+
     int row_idx = 0;
     for (float y = min_y + 0.5f * p_dy; y < max_y; y += p_dy, ++row_idx) {
         float x_offset = (particle_dist == MPMParticleDistribution::Hexagonal && (row_idx % 2 == 1)) ? 
                          0.5f * p_dx : 0.0f;
-        for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx) {
+        int col_idx = 0;
+        for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_idx) {
             float final_x = x;
             float final_y = y;
             float f_vol = 1.0f;
+            bool partial_boundary = false;
 
             if (boundary_fill == MPMBoundaryFilling::Partial) {
                 // 3x3 Sub-sampling for partial cell volume fraction
@@ -322,11 +593,23 @@ void MPMSolver2D::addCircleObject(int obj_id, float pos_x, float pos_y, float ra
                 if (sub_count < 9) {
                     final_x = sum_sx / static_cast<float>(sub_count);
                     final_y = sum_sy / static_cast<float>(sub_count);
+                    partial_boundary = true;
                 }
             } else {
                 float rx = x - pos_x;
                 float ry = y - pos_y;
                 if (rx * rx + ry * ry > r2) continue;
+            }
+
+            if (use_jitter && !partial_boundary) {
+                float jx = final_x + hashJitterUnit(obj_id, col_idx, row_idx, 0, 1u) * p_dx;
+                float jy = final_y + hashJitterUnit(obj_id, col_idx, row_idx, 0, 2u) * p_dy;
+                float drx = jx - pos_x;
+                float dry = jy - pos_y;
+                if (drx * drx + dry * dry <= r2) {
+                    final_x = jx;
+                    final_y = jy;
+                }
             }
 
             float p_vol = f_vol * nominal_vol;

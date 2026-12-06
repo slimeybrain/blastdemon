@@ -663,6 +663,30 @@ RGBColor sample_colormap(float t, const std::string& colormap) {
         {255, 255, 0}, {255, 128, 0}, {255, 0, 0}}};
     return eval_stops(stops);
   }
+  if (colormap == "rainbow-blended-white" || colormap == "rainbow-blender-white" ||
+      colormap == "rainbow-white" || colormap == "rainbow_blended_white" ||
+      colormap == "rainbow_blender_white" || colormap == "rainbow_white") {
+    struct Stop {
+      float pos;
+      std::array<uint8_t, 3> rgb;
+    };
+    static constexpr std::array<Stop, 7> stops = {{
+        {0.00f, {255, 255, 255}},
+        {0.17f, {0, 0, 255}},
+        {0.34f, {0, 255, 255}},
+        {0.50f, {0, 255, 0}},
+        {0.67f, {255, 255, 0}},
+        {0.84f, {255, 0, 0}},
+        {1.00f, {224, 0, 255}},
+    }};
+    for (size_t i = 0; i + 1 < stops.size(); ++i) {
+      if (t <= stops[i + 1].pos) {
+        float f = (t - stops[i].pos) / (stops[i + 1].pos - stops[i].pos);
+        return lerp_rgb(stops[i].rgb, stops[i + 1].rgb, std::clamp(f, 0.0f, 1.0f));
+      }
+    }
+    return {stops.back().rgb[0], stops.back().rgb[1], stops.back().rgb[2]};
+  }
   // Default: turbo
   static constexpr std::array<std::array<uint8_t, 3>, 6> turbo_stops = {{
       {48, 18, 59}, {70, 134, 251}, {27, 229, 181},

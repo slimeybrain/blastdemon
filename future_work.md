@@ -3091,3 +3091,47 @@ Quantitatively verify and validate the complete marine multi-physics pipeline in
 
 ---
 
+## 15. NIJ Level IV Ceramic/Composite Ballistic Armor Modeling Architecture (MPM & Hybrid Coupling)
+
+### 15.1 Problem Statement & Baseline Capability
+Modeling NIJ Level IV ballistic threats (e.g., `.30-06 M2 AP` hardened steel core + copper jacket + lead filler at `~878 m/s` impacting monolithic or tiled `SiC`, `B4C`, or `Al2O3` ceramic strike faces backed by `UHMWPE` / `Kevlar-Epoxy` composites and an optional clay witness block) is partially supported by existing BlastDaemon infrastructure:
+- **Ceramic Strike Face:** `MPMMaterialModel::JohnsonHolmquistJH2` in [ConstitutiveDispatcher.hpp](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/materials/ConstitutiveDispatcher.hpp#L676-L702) with calibrated `B4C`, `SiC`, and `Al2O3` presets in [mpm-presets.ts](file:///home/chris/antigrav/blastdemon/frontend/src/mpm-presets.ts#L3848-L3871), plus spatial Weibull flaw scatter (`enable_heterogeneity`, `weibull_modulus`, `weibull_ref_volume` in [mpm_solver_3d.hpp](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/mpm_solver_3d.hpp#L252-L255)).
+- **AP Projectile & Multi-Material Contact:** `MPMMaterialModel::JohnsonCookMieGruneisen` for the steel core/jacket and `MPMContactMethod::MultiVelocityBardenhagen` in [mpm_solver_3d_cuda.hpp](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/mpm_solver_3d_cuda.hpp#L81-L108) with `setInitialContactTie` and compact multi-material slot storage.
+- **Hybrid MPM–FEM Option:** [MPM_FEM_TiedContact.hpp](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/coupling/MPM_FEM_TiedContact.hpp) for coupling MPM strike-face/penetrator domains to Lagrangian FEM composite backings.
+
+However, achieving quantitative `V50` ballistic limit and Backface Signature (`BFS <= 44 mm`) accuracy requires five targeted solver additions.
+
+---
+
+### 15.2 Planned Solver & Constitutive Additions
+
+#### 15.2.1 Orthotropic Elastic + Progressive Damage Composite Model (`OrthotropicComposite`)
+* **Gap:** `Hill48Orthotropic` in [ConstitutiveSolids.hpp](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/materials/ConstitutiveSolids.hpp#L665-L705) uses isotropic elasticity (`G0`, `K0`) with anisotropic plastic yield, while `UHMWPE` and `Kevlar-Epoxy Composite` in [mpm-presets.ts](file:///home/chris/antigrav/blastdemon/frontend/src/mpm-presets.ts#L3808-L3843) currently fall back to isotropic `JohnsonCookMieGruneisen`.
+* **Target Implementation:**
+  - Add `MPMMaterialModel::OrthotropicComposite` (Hashin / Chang-Chang / MAT_162-style) evaluating the full 3D orthotropic stiffness tensor (`E1, E2, E3, G12, G23, G31, nu12, nu23, nu31`) in the corotational fiber frame (reusing the existing `hill_axes[6]` SoA buffers in [MPMParticle3DSoA](file:///home/chris/antigrav/blastdemon/backend/BlastSolver/mpm_solver_3d_cuda.hpp#L37)).
+  - Track decoupled damage variables for fiber tension/compression, matrix cracking/crushing, and through-thickness punch shear / delamination.
+  - Include strain-rate enhancement factors on fiber tensile and transverse shear strengths for `UHMWPE` (Dyneema) membrane-stretching fidelity.
+
+#### 15.2.2 Inter-Laminar Tie-Break & Cohesive Delamination in Bardenhagen Contact
+* **Gap:** `setInitialContactTie(true)` fuses initially touching Bardenhagen velocity fields permanently unless released externally, whereas composite armor dissipates major kinetic energy via ceramic-to-backing debonding and inter-ply delamination.
+* **Target Implementation:**
+  - Extend `MPMContactMethod::MultiVelocityBardenhagen` with a **Tie-Break / Cohesive Interface** mode between designated `material_id` pairs (`ceramic <-> backing`, `ply_i <-> ply_j`).
+  - Maintain `v_i = v_cm` while the quadratic traction criterion `(sigma_n / sigma_n_max)^2 + (tau_s / tau_s_max)^2 < 1` (or mixed-mode fracture energy `G_I / G_Ic + G_II / G_IIc < 1`) holds, then smoothly release to standard frictional Bardenhagen contact upon debonding.
+
+#### 15.2.3 Ceramic Dwell, Interface Defeat & `JH-1` / `JHB` Extensions
+* **Gap:** `JohnsonHolmquistJH2` uses continuous damage softening (`D ∈ [0, 1]`), which can under-predict ceramic dwell / interface defeat and `B4C` high-pressure amorphization.
+* **Target Implementation:**
+  - Add a `JH-1` / `JHB` (Johnson-Holmquist-Beissel) constitutive option supporting threshold intact-to-failed strength transitions and phase-transformation pressure softening.
+  - Ensure fully damaged (`damage == 1.0`) ceramic particles retain pressure-dependent failed shear strength (`sigma_f* = B * (p*)^M`) under confinement while flowing laterally around the eroding AP core without artificial tensile clumping.
+
+#### 15.2.4 Multi-Rate Sub-Cycling / Graded Background Grid for High-Wave-Speed Ceramics
+* **Gap:** `B4C` (`c0 ~ 9,710 m/s`) and `SiC` (`c0 ~ 8,190 m/s`) on sub-millimeter grids (`dx ~ 0.4 - 0.5 mm` to resolve a `7.62 mm` AP core) force global timesteps `Δt ~ 20 - 30 ns` across the entire domain.
+* **Target Implementation:**
+  - Support multi-rate temporal sub-cycling (stepping stiff ceramic/projectile regions at `Δt_fine` and softer backing/clay regions at `N * Δt_fine`) or stretched/graded background grid spacing away from the impact axis.
+
+#### 15.2.5 Calibrated Clay Witness (`Roma Plastilina No. 1`) & `BFS` Metrology
+* **Target Implementation:**
+  - Add a rate-dependent viscoplastic clay preset calibrated to NIJ 0101.06/0101.07 drop-test indenter curves.
+  - Add an automated Backface Signature (`BFS`) cavity-depth probe in `BlastPost` / MPM telemetry to report peak dynamic and residual permanent indentation against the `44 mm` certification threshold.
+
+---

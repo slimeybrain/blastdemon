@@ -425,9 +425,22 @@ export class LayoutManager {
         panelEl.className = 'panel';
         panelEl.dataset.panelId = node.id;
         panelEl.tabIndex = -1;
-        panelEl.addEventListener('pointerdown', () => {
+        panelEl.addEventListener('pointerdown', (e: PointerEvent) => {
             this.setActivePanel(node.id);
-        }, { passive: true });
+            const target = e.target as HTMLElement | null;
+            const isEditable = target && (
+                target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT' ||
+                target.isContentEditable
+            );
+            if (!isEditable) {
+                const activeEl = document.activeElement as HTMLElement | null;
+                if (!activeEl || !panelEl.contains(activeEl)) {
+                    panelEl.focus({ preventScroll: true });
+                }
+            }
+        }, { capture: true, passive: true });
         if (this.activePanelId === node.id) {
             panelEl.classList.add('panel-active');
         }

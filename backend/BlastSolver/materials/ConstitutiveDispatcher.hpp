@@ -372,6 +372,66 @@ struct ConstitutiveDispatcher3D {
         }
     }
 
+    // Physical hydrostatic cavitation spall limit for ductile metals:
+    //   - When explicit stress erosion is enabled, honor the user's explicit hydrostatic tension limit directly.
+    //   - Otherwise, prevent quasi-static uniaxial UTS values stored in tensile_failure_stress from prematurely
+    //     capping 3D hydrostatic tension (and zeroing bulk tangent modulus) below the Bishop-Hill-Mott
+    //     elastic-plastic spherical void cavitation threshold: p_cav = (2/3) * Y0 * [1 + ln(2 * G / Y0)].
+    HD_MAT_FUNC static T computeCavitationSpallLimit(
+        T Y0_unscaled,
+        T G_shear,
+        T tensile_fail_base,
+        bool enable_stress_erosion,
+        T scatter_aniso
+    ) {
+        if (enable_stress_erosion && tensile_fail_base > static_cast<T>(0.0)) {
+            return tensile_fail_base;
+        }
+        // When a caller explicitly specifies a tensile cutoff below yield (e.g. weak plane, brazed joint,
+        // brittle cast alloy, or explicit low-stress spall test where tensile_failure_stress < 0.95 * Y0),
+        // it cannot be a ductile metal's uniaxial UTS (which always satisfies UTS >= Y0); honor it directly.
+        if (tensile_fail_base > static_cast<T>(0.0) &&
+            tensile_fail_base < static_cast<T>(0.95) * Y0_unscaled * scatter_aniso) {
+            return tensile_fail_base;
+        }
+        const T Y_pos = std::max(static_cast<T>(1.0e5), Y0_unscaled);
+        const T ratio = std::max(static_cast<T>(1.0), (static_cast<T>(2.0) * G_shear) / Y_pos);
+        const T p_cav_hill = (static_cast<T>(2.0) / static_cast<T>(3.0)) * Y_pos *
+            (static_cast<T>(1.0) + std::log(ratio)) * scatter_aniso;
+        return std::max(tensile_fail_base, p_cav_hill);
+    }
+
+    // Mesh-objective, timestep-invariant Hillerborg / Grady fracture-energy spall evolution:
+    //   Replaces arbitrary per-step damage jumps with volumetric separation work G_c / h_elem so that
+    //   elastic unloading waves cannot trigger zero-energy {100} grid-plane brittle cleavage unzipping.
+    template <typename MatType>
+    HD_MAT_FUNC static void advanceSpallFractureEnergyDamage(
+        const MatType& mat,
+        ConstitutiveState3D<T>& state,
+        T neg_p_raw,
+        T p_spall_limit,
+        T tr_deps,
+        T h_elem,
+        T K_bulk
+    ) {
+        if (p_spall_limit <= static_cast<T>(0.0) || neg_p_raw <= p_spall_limit) return;
+        if (mat.enable_stress_erosion) {
+            state.damage = std::max(state.damage, std::min(neg_p_raw / p_spall_limit, static_cast<T>(1.0)));
+        } else if (tr_deps > static_cast<T>(0.0)) {
+            const T G_c = std::max(static_cast<T>(100.0), static_cast<T>(mat.cohesive_fracture_energy));
+            const T h_char = std::max(static_cast<T>(1.0e-5), h_elem);
+            const T eps_v_spall = std::max(static_cast<T>(0.02),
+                (static_cast<T>(2.0) * G_c) / std::max(static_cast<T>(1.0), p_spall_limit * h_char));
+            const T K_tens = (usesMieGruneisenEOS(mat.material_model) && mat.mg_c0 > 0.0f)
+                ? (static_cast<T>(mat.density) * static_cast<T>(mat.mg_c0) * static_cast<T>(mat.mg_c0))
+                : K_bulk;
+            const T J_cur = std::max(static_cast<T>(0.25), state.J);
+            const T dp_step = std::max(static_cast<T>(1.0), (K_tens * tr_deps) / J_cur);
+            const T f_above = std::min(static_cast<T>(1.0), std::max(static_cast<T>(0.0), (neg_p_raw - p_spall_limit) / dp_step));
+            state.damage = std::min(static_cast<T>(1.0), state.damage + (f_above * tr_deps) / eps_v_spall);
+        }
+    }
+
     template <typename MatType>
     HD_MAT_FUNC static void step(
         const MatType& mat,
@@ -745,12 +805,12 @@ struct ConstitutiveDispatcher3D {
                     state.damage = std::min(static_cast<T>(1.0), state.damage + d_ep / static_cast<T>(mat.failure_strain * w_factor));
                 }
             }
-            const T fail_stress = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor;
-            if (fail_stress > static_cast<T>(0.0) && p_hydro < -fail_stress) {
-                if (mat.enable_stress_erosion) {
-                    state.damage = std::max(state.damage, std::min(static_cast<T>(1.0), (-p_hydro) / fail_stress));
-                }
-                p_hydro = std::max(p_hydro, -fail_stress * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
+            const T fail_stress_sg = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor;
+            const T p_spall_sg = computeCavitationSpallLimit(static_cast<T>(mat.sg_Y0), G_shear, fail_stress_sg, mat.enable_stress_erosion, w_factor);
+            const T p_hydro_sg_raw = p_hydro;
+            advanceSpallFractureEnergyDamage(mat, state, -p_hydro_sg_raw, p_spall_sg, tr_deps, h_elem, K_bulk);
+            if (p_spall_sg > static_cast<T>(0.0) && p_hydro < static_cast<T>(0.0)) {
+                p_hydro = std::max(p_hydro, -p_spall_sg * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
             }
             if (state.damage >= static_cast<T>(1.0)) {
                 clampFailedDeviatoricTransition(mat, state, s_dev);
@@ -825,13 +885,12 @@ struct ConstitutiveDispatcher3D {
                 : static_cast<T>(1.0);
             const T jc_yield = strain_term * rate_term * temp_term * aniso_factor;
 
-            const T fail_strain_base = ((mat.enable_strain_erosion && mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor * aniso_factor;
-            const T tensile_fail_base = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor * aniso_factor;
-            const T p_spall_limit = std::max(tensile_fail_base, static_cast<T>(1.5) * A * w_factor * aniso_factor);
+            const T w_aniso = w_factor * aniso_factor;
+            const T fail_strain_fallback = static_cast<T>(mat.failure_strain) * w_aniso;
+            const T erode_strain_limit = ((mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_aniso;
+            const T tensile_fail_base = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_aniso;
+            const T p_spall_limit = computeCavitationSpallLimit(A, G_shear, tensile_fail_base, mat.enable_stress_erosion, w_aniso);
             const T p_hydro_raw = p_hydro;
-            if (p_spall_limit > static_cast<T>(0.0) && p_hydro < static_cast<T>(0.0)) {
-                p_hydro = std::max(p_hydro, -p_spall_limit * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
-            }
 
             T delta_ep = static_cast<T>(0.0);
             if (q_trial > jc_yield) {
@@ -851,53 +910,38 @@ struct ConstitutiveDispatcher3D {
                 state.temperature = static_cast<T>(mat.T_room) + state.e_internal / static_cast<T>(mat.Cp);
             }
 
-            // Johnson-Cook fracture strain eps_f. Predictable hierarchy (documented in parameter-definitions.ts):
-            //   1. failure_strain (or erosion_strain when strain erosion is enabled) > 0  -> it IS the fracture
-            //      strain at uniaxial-tension triaxiality (sigma* = 1/3). D1-D3 only supply the *shape* across
-            //      stress states (ratio D(sigma*)/D(1/3)); D4/D5 supply the rate / temperature factors.
-            //        eps_f = failure_strain * [D(sigma*)/D(1/3)] * (1 + D4 ln eps_dot*) * (1 + D5 T*)
-            //   2. failure_strain == 0 and D1/D2 given -> absolute JC locus
-            //        eps_f = (D1 + D2 exp(D3 sigma*)) * (1 + D4 ln eps_dot*) * (1 + D5 T*)
-            //   3. no D-values and strain erosion enabled -> failure_strain with a simple triaxiality multiplier.
-            // This guarantees the failure strain the user types in is the one the solver uses, regardless of
-            // whether a preset also carries D-values.
+            // Unambiguous Johnson-Cook fracture strain hierarchy (documented in parameter-definitions.ts):
+            //   1. When Johnson-Cook D1 or D2 is specified (|D1| > 0 or |D2| > 0), evaluate the authoritative
+            //      published Johnson-Cook (1985) locus directly with zero hidden rescaling by failure_strain:
+            //        eps_f = max(0.02, D1 + D2 exp(D3 sigma*)) * (1 + D4 ln eps_dot*) * (1 + D5 T*) * w * aniso
+            //   2. When D1 == 0 and D2 == 0 and failure_strain > 0, failure_strain serves as the uniaxial-tension
+            //      fracture strain at sigma* = 1/3 with smooth Rice-Tracey triaxiality scaling:
+            //        eps_f = failure_strain * clamp(exp(-1.5 * (sigma* - 1/3)), 0.15, 4.0) * (1 + D4 ln eps_dot*) * (1 + D5 T*) * w * aniso
             const bool has_jc_damage = (std::abs(mat.jc_d1) > 0.0f || std::abs(mat.jc_d2) > 0.0f);
             const T jc_flow_undam = std::max(jc_yield, static_cast<T>(1.0e6));
             const T sigma_star = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5), -p_hydro_raw / jc_flow_undam));
             const T jc_rate_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) + static_cast<T>(mat.jc_d4) * std::log(std::max(static_cast<T>(1.0), eps_dot_star)));
-            const T jc_temp_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) + static_cast<T>(mat.jc_d5) * T_star);
+            const T jc_temp_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) - static_cast<T>(0.0) + static_cast<T>(mat.jc_d5) * T_star);
 
             T eps_f = static_cast<T>(0.0);
-            if (has_jc_damage && fail_strain_base > static_cast<T>(0.0)) {
-                // fail_strain_base already carries the Weibull / anisotropy scatter factors.
-                const T triax_ratio = jc_fracture_triaxiality_ratio<T>(
-                    static_cast<T>(mat.jc_d1), static_cast<T>(mat.jc_d2), static_cast<T>(mat.jc_d3), sigma_star);
-                eps_f = std::max(static_cast<T>(1.0e-4), fail_strain_base * triax_ratio * jc_rate_f * jc_temp_f);
-            } else if (has_jc_damage) {
+            if (has_jc_damage) {
                 const T exp_arg = std::max(static_cast<T>(-30.0), std::min(static_cast<T>(30.0), static_cast<T>(mat.jc_d3) * sigma_star));
-                const T jc_triax = std::max(static_cast<T>(1.0e-4), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2) * std::exp(exp_arg));
-                eps_f = std::max(static_cast<T>(1.0e-4), jc_triax * jc_rate_f * jc_temp_f * w_factor * aniso_factor);
-            } else if (mat.enable_strain_erosion && fail_strain_base > static_cast<T>(0.0)) {
-                const T triax_mult = (sigma_star >= static_cast<T>(0.33))
-                    ? static_cast<T>(1.0)
-                    : ((sigma_star >= static_cast<T>(0.0)) ? (static_cast<T>(2.0) - static_cast<T>(3.0) * sigma_star) : static_cast<T>(4.0));
-                eps_f = std::max(static_cast<T>(1.0e-4), fail_strain_base * triax_mult);
+                const T jc_triax = std::max(static_cast<T>(0.02), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2) * std::exp(exp_arg));
+                eps_f = std::max(static_cast<T>(1.0e-4), jc_triax * jc_rate_f * jc_temp_f * w_aniso);
+            } else if (fail_strain_fallback > static_cast<T>(0.0)) {
+                const T rt_arg = std::max(static_cast<T>(-10.0), std::min(static_cast<T>(10.0),
+                    static_cast<T>(-1.5) * (sigma_star - static_cast<T>(1.0 / 3.0))));
+                const T triax_mult = std::max(static_cast<T>(0.15), std::min(static_cast<T>(4.0), std::exp(rt_arg)));
+                eps_f = std::max(static_cast<T>(1.0e-4), fail_strain_fallback * triax_mult * jc_rate_f * jc_temp_f);
             }
 
             if (delta_ep > static_cast<T>(0.0) && eps_f > static_cast<T>(0.0)) {
                 state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep / eps_f);
             }
-            if (mat.enable_strain_erosion && fail_strain_base > static_cast<T>(0.0)) {
-                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), state.ep_bar / fail_strain_base)));
+            if (mat.enable_strain_erosion && erode_strain_limit > static_cast<T>(0.0)) {
+                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), state.ep_bar / erode_strain_limit)));
             }
-            if (p_spall_limit > static_cast<T>(0.0) && (-p_hydro_raw) > p_spall_limit) {
-                if (mat.enable_stress_erosion) {
-                    state.damage = std::max(state.damage, std::min((-p_hydro_raw) / p_spall_limit, static_cast<T>(1.0)));
-                } else if (J_eff > static_cast<T>(1.025) && tr_deps > static_cast<T>(0.0)) {
-                    const T spall_over = ((-p_hydro_raw) - p_spall_limit) / p_spall_limit;
-                    state.damage = std::min(static_cast<T>(1.0), state.damage + static_cast<T>(0.5) * spall_over);
-                }
-            }
+            advanceSpallFractureEnergyDamage(mat, state, -p_hydro_raw, p_spall_limit, tr_deps, h_elem, K_bulk);
             if (p_spall_limit > static_cast<T>(0.0) && p_hydro < static_cast<T>(0.0)) {
                 p_hydro = std::max(p_hydro, -p_spall_limit * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
             }
@@ -1032,11 +1076,8 @@ struct ConstitutiveDispatcher3D {
         const T yield_base = static_cast<T>(mat.yield_stress) * w_factor;
         const T fail_strain_base = ((mat.enable_strain_erosion && mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor * aniso_factor;
         const T fail_stress = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor * aniso_factor;
-        const T p_spall_hypo = std::max(fail_stress, static_cast<T>(1.5) * yield_base * aniso_factor);
+        const T p_spall_hypo = computeCavitationSpallLimit(static_cast<T>(mat.yield_stress), G_shear, fail_stress, mat.enable_stress_erosion, w_factor * aniso_factor);
         const T press_raw = press;
-        if (p_spall_hypo > static_cast<T>(0.0) && press < static_cast<T>(0.0)) {
-            press = std::max(press, -p_spall_hypo * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
-        }
 
         T cs_rate = static_cast<T>(1.0);
         if (mat.cs_C > 0.0f && mat.cs_P > 0.0f && eps_dot_eq > static_cast<T>(0.0)) {
@@ -1075,13 +1116,9 @@ struct ConstitutiveDispatcher3D {
         if (mat.enable_strain_erosion && fail_strain_base > static_cast<T>(0.0)) {
             state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), state.ep_bar / fail_strain_base)));
         }
-        if (p_spall_hypo > static_cast<T>(0.0) && (-press_raw) > p_spall_hypo) {
-            if (mat.enable_stress_erosion) {
-                state.damage = std::max(state.damage, std::min((-press_raw) / p_spall_hypo, static_cast<T>(1.0)));
-            } else if (state.ep_bar > static_cast<T>(0.005) || state.J > static_cast<T>(1.03)) {
-                const T spall_over = ((-press_raw) - p_spall_hypo) / p_spall_hypo;
-                state.damage = std::min(static_cast<T>(1.0), state.damage + static_cast<T>(0.5) * spall_over);
-            }
+        advanceSpallFractureEnergyDamage(mat, state, -press_raw, p_spall_hypo, tr_deps, h_elem, K_bulk);
+        if (p_spall_hypo > static_cast<T>(0.0) && press < static_cast<T>(0.0)) {
+            press = std::max(press, -p_spall_hypo * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage));
         }
 
         if (state.damage >= static_cast<T>(1.0)) {

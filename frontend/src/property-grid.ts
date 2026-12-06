@@ -1179,7 +1179,7 @@ export class PropertyGrid {
             })));
 
             // Colormap
-            const colormaps = ['rainbow', 'plasma', 'turbo', 'viridis', 'inferno', 'coolwarm', 'magma', 'jet'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'plasma', 'turbo', 'viridis', 'inferno', 'coolwarm', 'magma', 'jet'];
             fieldTable.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, slice.colormap || 'rainbow', (val) => {
                 updateSlice({ colormap: val });
             })));
@@ -2164,7 +2164,7 @@ export class PropertyGrid {
             })));
 
             // 5. Colormap Selector
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'magma', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'magma', 'grayscale'];
             const currentCmap = slice.colormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap', this.createDropdown(colormaps, currentCmap, (val) => {
                 updateSlice({ colormap: val });
@@ -3110,7 +3110,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'mpmParticleQuantity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const curCmap = p.mpmParticleColormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, curCmap, (val) => {
                 this.updateDisplayParam(node, 'mpmParticleColormap', val);
@@ -3240,7 +3240,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'femQuantity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const curCmap = p.femColormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, curCmap, (val) => {
                 this.updateDisplayParam(node, 'femColormap', val);
@@ -3330,7 +3330,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'beamQuantity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const curCmap = p.beamColormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, curCmap, (val) => {
                 this.updateDisplayParam(node, 'beamColormap', val);
@@ -3454,7 +3454,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'stl_quantity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const curCmap = p.stl_colormap || p.stlColormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, curCmap, (val) => {
                 this.updateDisplayParam(node, 'stl_colormap', val);
@@ -3544,7 +3544,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'obstacles_quantity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const curCmap = p.obstacles_colormap || p.obstaclesColormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap Palette', this.createDropdown(colormaps, curCmap, (val) => {
                 this.updateDisplayParam(node, 'obstacles_colormap', val);
@@ -3801,7 +3801,7 @@ export class PropertyGrid {
                 this.updateDisplayParam(node, 'opacity', val);
             })));
 
-            const colormaps = ['rainbow', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
+            const colormaps = ['rainbow', 'rainbow-blended-white', 'viridis', 'plasma', 'turbo', 'jet', 'coolwarm', 'inferno', 'cividis', 'grayscale'];
             const currentCmap = node.parameters.colormap || 'rainbow';
             table.appendChild(this.createTableRow('Colormap', this.createDropdown(colormaps, currentCmap, (val) => {
                 this.updateDisplayParam(node, 'colormap', val);
@@ -5030,12 +5030,12 @@ export class PropertyGrid {
             'rebar_formulation': ['TimoshenkoBeam3D', 'AxialTruss1D'],
             'beam_formulation': ['TimoshenkoBeam3D', 'AxialTruss1D'],
             'beamQuantity': ['plasticStrain', 'vonMises', 'momentOrForce', 'velocity', 'damage'],
-            'beamColormap': ['rainbow', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
+            'beamColormap': ['rainbow', 'rainbow-blended-white', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
             'mpmParticleQuantity': ['vonMises', 'plastic_strain', 'damage', 'cluster_id', 'pressure', 'velocity', 'density', 'has_failed', 'object_id'],
-            'mpmParticleColormap': ['rainbow', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
+            'mpmParticleColormap': ['rainbow', 'rainbow-blended-white', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
             'mpmParticleRenderMode': ['auto', 'points', 'spheres'],
             'femQuantity': ['vonMises', 'plasticStrain', 'pressure', 'velocity', 'damage'],
-            'femColormap': ['rainbow', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
+            'femColormap': ['rainbow', 'rainbow-blended-white', 'plasma', 'viridis', 'turbo', 'coolwarm', 'cividis', 'grayscale'],
             'coupling_scheme': ['Two-Way Staggered', 'Sub-Cycling'],
             'pressure_integration': ['2x2 Gauss Quadrature', '1-Point Centroid'],
             'uncovering_method': ['Conservative IDW + Vacuum Cavity', 'Ghost-Fluid Standard'],
@@ -5080,11 +5080,11 @@ export class PropertyGrid {
             'plot_stride': ['1', '2', '5', '10', '20', '50', '100'],
             'charge_shape': node.type === 'Charge3D' ? ['Sphere', 'Cylinder', 'Block'] : ['Sphere', 'Cylinder'],
             'material_type': ['Air', 'JWL Charge', 'Ideal Gas Charge'],
-            'colormap': ['rainbow', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
-            'stl_colormap': ['rainbow', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
+            'colormap': ['rainbow', 'rainbow-blended-white', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
+            'stl_colormap': ['rainbow', 'rainbow-blended-white', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
             'stl_quantity': ['pressure', 'density', 'velocity', 'energy', 'species1', 'species2', 'species3', 'peak_overpressure', 'peak_impulse'],
             'stl_sampling_mode': ['nearest', 'linear'],
-            'obstacles_colormap': ['rainbow', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
+            'obstacles_colormap': ['rainbow', 'rainbow-blended-white', 'turbo', 'plasma', 'viridis', 'inferno', 'magma', 'jet', 'coolwarm', 'cividis', 'grayscale'],
             'obstacles_quantity': ['pressure', 'density', 'velocity', 'energy', 'species1', 'species2', 'species3', 'peak_overpressure', 'peak_impulse'],
             'gauge_quantity': ['pressure', 'velocity', 'peak_overpressure', 'status'],
             'refresh_rate': ['0.016', '0.033', '0.05', '0.1', '0.2', '0.5', '1.0', '2.0', '5.0', '10.0', '20.0', '50.0', '100.0', '1000.0'],
@@ -5097,7 +5097,7 @@ export class PropertyGrid {
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
-            'particle_distribution': ['Cartesian', 'Hexagonal'],
+            'particle_distribution': ['Cartesian', 'Hexagonal', 'Jittered', 'BlueNoise'],
             'boundary_filling': ['Stairstepped', 'Partial'],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
             'smooth_plastic_strain': ['Enabled', 'Disabled'],

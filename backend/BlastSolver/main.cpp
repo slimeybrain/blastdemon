@@ -636,7 +636,7 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     mat.weibull_modulus = static_cast<float>(get_json_double(obj, "weibull_modulus", enable_het ? 8.0 : 0.0));
     if (!enable_het) mat.weibull_modulus = 0.0f;
     mat.weibull_scale = static_cast<float>(get_json_double(obj, "weibull_scale", 1.0));
-    mat.weibull_ref_volume = static_cast<float>(get_json_double(obj, "weibull_ref_volume", 1.0e-6));
+    mat.weibull_ref_volume = static_cast<float>(get_json_double(obj, "weibull_ref_volume", 0.0));
 
     // Directional Material Anisotropy Controls
     mat.enable_anisotropy = get_json_bool(obj, "enable_anisotropy", false);
@@ -656,11 +656,11 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
         mat.anisotropy_dir[0] = 1.0f; mat.anisotropy_dir[1] = 0.0f; mat.anisotropy_dir[2] = 0.0f;
     }
 
-    mat.jc_d1 = static_cast<float>(get_json_double(obj, "jc_d1", is_jc ? 0.05 : 0.0));
-    mat.jc_d2 = static_cast<float>(get_json_double(obj, "jc_d2", is_jc ? 3.44 : 0.0));
-    mat.jc_d3 = static_cast<float>(get_json_double(obj, "jc_d3", is_jc ? -2.12 : 0.0));
-    mat.jc_d4 = static_cast<float>(get_json_double(obj, "jc_d4", is_jc ? 0.002 : 0.0));
-    mat.jc_d5 = static_cast<float>(get_json_double(obj, "jc_d5", is_jc ? 0.61 : 0.0));
+    mat.jc_d1 = static_cast<float>(get_json_double(obj, "jc_d1", 0.0));
+    mat.jc_d2 = static_cast<float>(get_json_double(obj, "jc_d2", 0.0));
+    mat.jc_d3 = static_cast<float>(get_json_double(obj, "jc_d3", 0.0));
+    mat.jc_d4 = static_cast<float>(get_json_double(obj, "jc_d4", 0.0));
+    mat.jc_d5 = static_cast<float>(get_json_double(obj, "jc_d5", 0.0));
 
     // Drucker-Prager & Mohr-Coulomb Soil / Geomaterial Parameters
     mat.dp_cohesion = static_cast<float>(get_json_double(obj, "dp_cohesion", get_json_double(obj, "cohesion", 20.0e3)));
@@ -737,9 +737,13 @@ inline void setupMPM2DObjectFromJson(
     int ppc = std::max(1, get_json_int(obj, "ppc", domain_ppc));
 
     std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
-    Blast::MPMParticleDistribution particle_dist = (p_dist_str == "Hexagonal")
-        ? Blast::MPMParticleDistribution::Hexagonal
-        : Blast::MPMParticleDistribution::Cartesian;
+    auto parse_p_dist = [](const std::string& s) -> Blast::MPMParticleDistribution {
+        if (s == "Hexagonal") return Blast::MPMParticleDistribution::Hexagonal;
+        if (s == "Jittered")  return Blast::MPMParticleDistribution::Jittered;
+        if (s == "BlueNoise") return Blast::MPMParticleDistribution::BlueNoise;
+        return Blast::MPMParticleDistribution::Cartesian;
+    };
+    Blast::MPMParticleDistribution particle_dist = parse_p_dist(p_dist_str);
 
     std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
     Blast::MPMBoundaryFilling boundary_fill = (b_fill_str == "Partial")
@@ -2429,7 +2433,7 @@ void worker_thread_func() {
         auto now = std::chrono::steady_clock::now();
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
         int target_interval_ms = std::max(16, global_telemetry_interval_ms_1d.load());
-        if (elapsed_ms >= target_interval_ms) {
+        if (elapsed_ms >= target_interval_ms || global_force_telemetry_refresh.exchange(false)) {
             int steps_in_interval = std::max(1, interval_steps);
             global_last_compute_ms = interval_compute_ms / steps_in_interval;
             global_last_io_ms = interval_io_ms / steps_in_interval;
@@ -3626,7 +3630,7 @@ void worker_3d_thread_func() {
             auto now = std::chrono::steady_clock::now();
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int target_interval_ms = std::max(16, global_telemetry_interval_ms.load());
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
             if (should_emit) {
                 int steps_in_interval = std::max(1, interval_steps);
                 global_last_compute_ms = interval_compute_ms / steps_in_interval;
@@ -3847,7 +3851,7 @@ void worker_2d_thread_func() {
         auto now = std::chrono::steady_clock::now();
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
         int target_interval_ms = std::max(16, global_telemetry_interval_ms.load());
-        bool should_emit = (elapsed_ms >= target_interval_ms);
+        bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
         if (should_emit) {
             int steps_in_interval = std::max(1, interval_steps);
             global_last_compute_ms = interval_compute_ms / steps_in_interval;
@@ -4010,7 +4014,7 @@ void worker_mpm_2d_thread_func() {
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int user_interval = (global_telemetry_interval_ms.load() > 0) ? global_telemetry_interval_ms.load() : static_cast<int>(global_refresh_rate_mpm.load() * 1000.0);
             int target_interval_ms = std::max(16, user_interval);
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 double sim_time = global_solver_mpm_2d->getSimTime();
@@ -4201,7 +4205,7 @@ void worker_mpm_3d_thread_func() {
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int user_interval = (global_telemetry_interval_ms.load() > 0) ? global_telemetry_interval_ms.load() : static_cast<int>(global_refresh_rate_mpm_3d.load() * 1000.0);
             int target_interval_ms = std::max(16, user_interval);
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 int steps_in_interval = std::max(1, interval_steps);
@@ -4304,7 +4308,7 @@ void worker_mpm_3d_thread_func() {
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int user_interval = (global_telemetry_interval_ms.load() > 0) ? global_telemetry_interval_ms.load() : static_cast<int>(global_refresh_rate_mpm_3d.load() * 1000.0);
             int target_interval_ms = std::max(16, user_interval);
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 int steps_in_interval = std::max(1, interval_steps);
@@ -4612,7 +4616,7 @@ void worker_fem_3d_thread_func() {
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int user_interval = (global_telemetry_interval_ms.load() > 0) ? global_telemetry_interval_ms.load() : static_cast<int>(global_refresh_rate_fem_3d.load() * 1000.0);
             int target_interval_ms = std::max(16, user_interval);
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 int steps_in_interval = std::max(1, interval_steps);
@@ -5127,7 +5131,7 @@ void worker_fsi_2d_thread_func() {
             auto now = std::chrono::steady_clock::now();
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int target_interval_ms = std::max(16, global_telemetry_interval_ms.load());
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 double sim_time = global_solver_mpm_2d ? global_solver_mpm_2d->getSimTime() : global_t2d;
@@ -5878,7 +5882,7 @@ void worker_fsi_3d_thread_func() {
             auto now = std::chrono::steady_clock::now();
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int target_interval_ms = std::max(16, global_telemetry_interval_ms.load());
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
 
             if (should_emit || done) {
                 double sim_time = global_t3d;
@@ -6162,7 +6166,7 @@ void worker_fem_fsi_3d_thread_func() {
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
             int user_interval = (global_telemetry_interval_ms.load() > 0) ? global_telemetry_interval_ms.load() : static_cast<int>(global_refresh_rate_fem_3d.load() * 1000.0);
             int target_interval_ms = std::max(16, user_interval);
-            bool should_emit = (elapsed_ms >= target_interval_ms);
+            bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
             if (should_emit || (global_target_steps_fem_fsi_3d.load() == 0 && !global_exec_until_end_fem_fsi_3d.load())) {
                 int steps_in_interval = std::max(1, interval_steps);
                 global_last_compute_ms = interval_compute_ms / steps_in_interval;
@@ -6505,6 +6509,10 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
         Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
         if (p_dist_str == "Hexagonal") {
             particle_dist = Blast::MPMParticleDistribution::Hexagonal;
+        } else if (p_dist_str == "Jittered") {
+            particle_dist = Blast::MPMParticleDistribution::Jittered;
+        } else if (p_dist_str == "BlueNoise") {
+            particle_dist = Blast::MPMParticleDistribution::BlueNoise;
         }
 
         std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
@@ -7954,6 +7962,10 @@ int main() {
                             Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
                             if (p_dist_str == "Hexagonal") {
                                 particle_dist = Blast::MPMParticleDistribution::Hexagonal;
+                            } else if (p_dist_str == "Jittered") {
+                                particle_dist = Blast::MPMParticleDistribution::Jittered;
+                            } else if (p_dist_str == "BlueNoise") {
+                                particle_dist = Blast::MPMParticleDistribution::BlueNoise;
                             }
 
                             std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
@@ -9030,6 +9042,10 @@ int main() {
                             Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
                             if (p_dist_str == "Hexagonal") {
                                 particle_dist = Blast::MPMParticleDistribution::Hexagonal;
+                            } else if (p_dist_str == "Jittered") {
+                                particle_dist = Blast::MPMParticleDistribution::Jittered;
+                            } else if (p_dist_str == "BlueNoise") {
+                                particle_dist = Blast::MPMParticleDistribution::BlueNoise;
                             }
 
                             std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
@@ -10357,25 +10373,35 @@ int main() {
                             emit_telemetry_fem_3d(-1.0, false, -1);
                         }
                     } else if (command == "REFRESH_STATE" || command == "REFRESH" || command == "POLL_STATE") {
-                        if (global_solver) {
-                            emit_telemetry(*global_solver, global_t, false, global_step_1d.load());
-                        }
-                        if (has_solver_2d()) {
-                            emit_telemetry_2d(global_t2d, false, global_step_2d.load());
-                        }
-                        if (global_solver_mpm_2d) {
-                            emit_telemetry_mpm_2d(global_solver_mpm_2d->getSimTime(), false, global_step_fsi_2d.load());
-                        }
-                        bool mpm_emitted = false;
-                        if (global_solver_3d) {
-                            emit_telemetry_3d(global_t3d, false, global_step_3d.load());
-                            mpm_emitted = true;
-                        } else if (global_solver_mpm_3d || global_solver_mpm_3d_cuda) {
-                            emit_telemetry_mpm_3d(global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getSimTime() : global_solver_mpm_3d->getSimTime(), false, global_step_fsi_3d.load());
-                            mpm_emitted = true;
-                        }
-                        if (!global_fem_solvers_cuda_float.empty() || !global_fem_solvers_cuda_double.empty() || !global_fem_solvers_float.empty() || !global_fem_solvers_double.empty()) {
-                            emit_telemetry_fem_3d(-1.0, false, global_step_fem_fsi_3d.load(), !mpm_emitted);
+                        bool any_running = sim_running.load() || sim2d_running.load() || sim3d_running.load() ||
+                                           sim_mpm_running.load() || sim_mpm_3d_running.load() ||
+                                           sim_fem_3d_running.load() || sim_fsi_running.load() ||
+                                           sim_fsi_3d_running.load() || sim_fem_fsi_3d_running.load();
+                        bool any_paused = sim_paused.load() || sim2d_paused.load() || sim3d_paused.load() ||
+                                          sim_mpm_3d_paused.load() || sim_fem_3d_paused.load();
+                        if (any_running && !any_paused) {
+                            global_force_telemetry_refresh.store(true);
+                        } else {
+                            if (global_solver) {
+                                emit_telemetry(*global_solver, global_t, false, global_step_1d.load());
+                            }
+                            if (has_solver_2d()) {
+                                emit_telemetry_2d(global_t2d, false, global_step_2d.load());
+                            }
+                            if (global_solver_mpm_2d) {
+                                emit_telemetry_mpm_2d(global_solver_mpm_2d->getSimTime(), false, -1);
+                            }
+                            bool mpm_emitted = false;
+                            if (global_solver_3d) {
+                                emit_telemetry_3d(global_t3d, false, -1);
+                                mpm_emitted = true;
+                            } else if (global_solver_mpm_3d || global_solver_mpm_3d_cuda) {
+                                emit_telemetry_mpm_3d(global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getSimTime() : global_solver_mpm_3d->getSimTime(), false, -1);
+                                mpm_emitted = true;
+                            }
+                            if (!global_fem_solvers_cuda_float.empty() || !global_fem_solvers_cuda_double.empty() || !global_fem_solvers_float.empty() || !global_fem_solvers_double.empty()) {
+                                emit_telemetry_fem_3d(-1.0, false, -1, !mpm_emitted);
+                            }
                         }
                     }
                 } else if (command == "WRITE_VTK") {

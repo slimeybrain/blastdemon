@@ -972,7 +972,7 @@ export class NodeViewer {
                 { id: 8, label: 'MPM ε_p (-)' }
             );
         }
-        const COLORMAPS = ['rainbow', 'turbo', 'viridis', 'plasma', 'inferno', 'magma', 'jet', 'cividis', 'coolwarm', 'grayscale'];
+        const COLORMAPS = ['rainbow', 'rainbow-blended-white', 'turbo', 'viridis', 'plasma', 'inferno', 'magma', 'jet', 'cividis', 'coolwarm', 'grayscale'];
 
         const header = document.createElement('div');
         header.className = 'viewer-header';

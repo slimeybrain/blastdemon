@@ -110,10 +110,16 @@ std::string make_output_path(const std::string& input_path,
   if (!is_batch && !output_arg.empty()) {
     fs::path out_p(output_arg);
     if (!split_file) {
-      if (!out_dir.empty() && !out_p.is_absolute()) {
-        return (fs::path(out_dir) / out_p).string();
+      fs::path target = out_p;
+      if (target.has_extension()) {
+        target.replace_extension(ext);
+      } else {
+        target += ext;
       }
-      return out_p.string();
+      if (!out_dir.empty() && !target.is_absolute()) {
+        return (fs::path(out_dir) / target).string();
+      }
+      return target.string();
     }
     // Split per-material: use output_arg stem & parent directory, keeping any trailing frame at the end
     fs::path parent = out_p.parent_path();
@@ -314,7 +320,8 @@ void run_surface_pipeline(const std::vector<std::string>& input_files,
   float locked_dp = 0.0f;
   float locked_voxel_size = 0.0f;
   const bool is_batch = (input_files.size() > 1);
-  const std::string ext = mesh_format_extension(opts.format);
+  const std::vector<MeshFormat> out_formats =
+      opts.formats.empty() ? std::vector<MeshFormat>{opts.format} : opts.formats;
 
   for (size_t fi = 0; fi < input_files.size(); ++fi) {
     const std::string& in_file = input_files[fi];
@@ -339,46 +346,82 @@ void run_surface_pipeline(const std::vector<std::string>& input_files,
       continue;
     }
 
-    const bool has_multiple_groups = (!opts.merge_groups && !group_results[0].group_prefix.empty());
+    const bool has_multiple_groups = (!group_results[0].group_prefix.empty());
 
-    if (opts.merge_groups || !has_multiple_groups) {
-      SurfaceMesh merged;
+    // Build merged mesh lazily if any requested format needs merged output
+    bool need_merged = false;
+    bool need_split = false;
+    for (MeshFormat fmt : out_formats) {
+      bool merge_fmt = opts.merge_groups || !has_multiple_groups ||
+                       (fmt == MeshFormat::Vtp && !opts.split_groups_explicit);
+      if (merge_fmt) need_merged = true;
+      else need_split = true;
+    }
+
+    SurfaceMesh merged;
+    if (need_merged) {
       for (const auto& gr : group_results) {
-        append_mesh(merged, gr.mesh);
+        SurfaceMesh part = gr.mesh;
+        if (!gr.group_prefix.empty()) {
+          std::string attr_name = (gr.group_prefix == "mat") ? "Material_ID" : "ObjectID";
+          bool exists = false;
+          for (const auto& a : part.attributes) {
+            if (a.name == attr_name) {
+              exists = true;
+              break;
+            }
+          }
+          if (!exists) {
+            MeshAttribute ga;
+            ga.name = attr_name;
+            ga.num_components = 1;
+            ga.values.assign(part.num_vertices(), static_cast<float>(gr.group_id));
+            part.attributes.push_back(std::move(ga));
+          }
+        }
+        append_mesh(merged, part);
       }
-      if (!opts.color_by.empty() && opts.merge_groups && !opts.color_range.has_value()) {
+      if (!opts.color_by.empty() && !opts.color_range.has_value() && group_results.size() > 1) {
         // Re-bake across global merged min/max so colors share a unified scale
         bake_vertex_colors(merged, opts.color_by, opts.colormap, opts.color_range);
       }
-      std::string out_path = make_output_path(
-          in_file, output_arg, out_dir, is_batch, false, "", 0, ext);
-      if (fs::path(out_path).has_parent_path()) {
-        fs::create_directories(fs::path(out_path).parent_path());
-      }
-      {
-        ScopedTimer t("write_mesh", opts.verbose);
-        write_mesh(out_path, merged, opts.format, opts.ascii);
-      }
-      std::cout << out_path << "  (verts=" << merged.num_vertices()
-                << ", tris=" << merged.num_triangles()
-                << ", h=" << locked_voxel_size << ")\n";
-    } else {
-      for (const auto& gr : group_results) {
+    }
+
+    for (MeshFormat fmt : out_formats) {
+      const std::string ext = mesh_format_extension(fmt);
+      const bool merge_fmt = opts.merge_groups || !has_multiple_groups ||
+                             (fmt == MeshFormat::Vtp && !opts.split_groups_explicit);
+      if (merge_fmt) {
         std::string out_path = make_output_path(
-            in_file, output_arg, out_dir, is_batch, true,
-            gr.group_prefix, gr.group_id, ext);
+            in_file, output_arg, out_dir, is_batch, false, "", 0, ext);
         if (fs::path(out_path).has_parent_path()) {
           fs::create_directories(fs::path(out_path).parent_path());
         }
         {
           ScopedTimer t("write_mesh", opts.verbose);
-          write_mesh(out_path, gr.mesh, opts.format, opts.ascii);
+          write_mesh(out_path, merged, fmt, opts.ascii);
         }
-        std::cout << out_path << "  [" << gr.group_prefix << "=" << gr.group_id
-                  << ", particles=" << gr.stats.active_particles
-                  << ", bricks=" << gr.stats.active_bricks
-                  << ", verts=" << gr.mesh.num_vertices()
-                  << ", tris=" << gr.mesh.num_triangles() << "]\n";
+        std::cout << out_path << "  (verts=" << merged.num_vertices()
+                  << ", tris=" << merged.num_triangles()
+                  << ", h=" << locked_voxel_size << ")\n";
+      } else if (need_split) {
+        for (const auto& gr : group_results) {
+          std::string out_path = make_output_path(
+              in_file, output_arg, out_dir, is_batch, true,
+              gr.group_prefix, gr.group_id, ext);
+          if (fs::path(out_path).has_parent_path()) {
+            fs::create_directories(fs::path(out_path).parent_path());
+          }
+          {
+            ScopedTimer t("write_mesh", opts.verbose);
+            write_mesh(out_path, gr.mesh, fmt, opts.ascii);
+          }
+          std::cout << out_path << "  [" << gr.group_prefix << "=" << gr.group_id
+                    << ", particles=" << gr.stats.active_particles
+                    << ", bricks=" << gr.stats.active_bricks
+                    << ", verts=" << gr.mesh.num_vertices()
+                    << ", tris=" << gr.mesh.num_triangles() << "]\n";
+        }
       }
     }
   }
@@ -475,6 +518,21 @@ void run_points_pipeline(const std::vector<std::string>& input_files,
           }
         }
         pts_holder.attributes.push_back(std::move(ma));
+
+        if (nc == 3) {
+          const auto& vec_vals = pts_holder.attributes.back().values;
+          MeshAttribute mag_a;
+          mag_a.name = fa->name + "_mag";
+          mag_a.num_components = 1;
+          mag_a.values.resize(idxs.size());
+          for (size_t k = 0; k < idxs.size(); ++k) {
+            float vx = vec_vals[k * 3 + 0];
+            float vy = vec_vals[k * 3 + 1];
+            float vz = vec_vals[k * 3 + 2];
+            mag_a.values[k] = std::sqrt(vx * vx + vy * vy + vz * vz);
+          }
+          pts_holder.attributes.push_back(std::move(mag_a));
+        }
       }
 
       if (!opts.color_by.empty()) {

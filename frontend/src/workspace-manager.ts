@@ -1027,9 +1027,9 @@ export class WorkspaceManager {
         paneContainer.addEventListener('focusin', () => {
             this.setFocusedPane(paneId);
         });
-        paneContainer.addEventListener('mousedown', () => {
+        paneContainer.addEventListener('pointerdown', () => {
             this.setFocusedPane(paneId);
-        });
+        }, { capture: true, passive: true });
 
         const paneHeader = document.createElement('div');
         paneHeader.className = 'stage-pane-header';
@@ -2114,7 +2114,7 @@ export class WorkspaceManager {
             const cur = String(cfg.colormap || 'rainbow');
             const curLevels = Number(cfg.contourLevels ?? 0);
             const isSmooth = curLevels <= 1;
-            const cmaps = ['rainbow', 'plasma', 'viridis', 'turbo', 'inferno', 'coolwarm', 'jet', 'magma', 'cividis', 'grayscale'];
+            const cmaps = ['rainbow', 'rainbow-blended-white', 'plasma', 'viridis', 'turbo', 'inferno', 'coolwarm', 'jet', 'magma', 'cividis', 'grayscale'];
             const items = [
                 { value: '__toggle_auto', label: `⚙️ Range: ${cfg.autoScale ? 'AUTO' : 'MANUAL'}`, active: Boolean(cfg.autoScale) },
                 { value: '__toggle_log', label: `📐 Scale: ${cfg.logScale ? 'LOG' : 'LINEAR'}`, active: Boolean(cfg.logScale) },
@@ -4062,6 +4062,8 @@ export class WorkspaceManager {
     }
 
     public setFocusedPane(paneId: string): void {
+        const wasFocused = this.focusedPaneId === paneId;
+        let modelChanged = false;
         this.focusedPaneId = paneId;
         this.panes.forEach(p => {
             const isFocused = p.id === paneId;
@@ -4069,12 +4071,15 @@ export class WorkspaceManager {
             if (isFocused) {
                 if (p.modelId && p.modelId !== this.stateManager.getActiveWorkspace()?.activeModelId) {
                     this.stateManager.setActiveModel(p.modelId);
+                    modelChanged = true;
                 }
             }
         });
-        this.refreshModePillsUI();
-        (window as any).transportController?.syncStateFromViewport?.();
-        (window as any).transportController?.requestTabRender?.();
+        if (!wasFocused || modelChanged) {
+            this.refreshModePillsUI();
+            (window as any).transportController?.syncStateFromViewport?.();
+            (window as any).transportController?.requestTabRender?.();
+        }
     }
 
     public getTargetPanes(): ViewportPane[] {

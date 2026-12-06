@@ -92,6 +92,7 @@ extern std::atomic<bool> sim_fem_3d_terminate;
 extern std::atomic<bool> sim_fsi_running;
 extern std::atomic<bool> sim_fsi_3d_running;
 extern std::atomic<bool> sim_fem_fsi_3d_running;
+extern std::atomic<bool> global_force_telemetry_refresh;
 
 // General Model and Hardware Identifiers
 extern size_t global_last_valid_nvml_vram;

@@ -54,16 +54,18 @@ Always start with `info` to check domain bounds, available field names, material
 ./build/blastpost info /path/to/vtk_output_mpm_0000000250.vtu
 ```
 
-### 3.2 Reconstruct Half-Model Per-Material Surfaces for Blender (in mm)
+### 3.2 Reconstruct Half-Model Surfaces for Blender & ParaView in One Pass
+All source VTU `PointData` fields are transferred automatically by default (`--fields all`). Using `--format ply,vtp` emits split per-material `.ply` files for Blender (`<base>_mat_<id>_<frame>.ply`) and a merged, ZLIB-compressed `.vtp` file for ParaView (`<stem>.vtp`):
+
 ```bash
 ./build/blastpost surface /path/to/vtk_output_mpm_0000000250.vtu \
   --out-dir ./meshes_25us \
+  --format ply,vtp \
   --voxel-size 0.0001375 \
   --quality high \
   --min-density 3 \
   --clip 0,0,0:0,0,1 \
-  --fields Pressure,Plastic_Strain,Damage,von_Mises_Stress \
-  --color-by Plastic_Strain --colormap turbo \
+  --color-by Plastic_Strain --colormap rainbow-blended-white \
   --decimate 0.35 \
   --scale 1000 \
   --verbose
@@ -83,7 +85,22 @@ Always start with `info` to check domain bounds, available field names, material
   --scale 1000
 ```
 
-### 3.4 Export a Filtered Point Cloud for Blender Geometry Nodes
+### 3.4 Super-Compact Rendering Sequence
+For lightweight rendering animations where you only need baked vertex colors (no raw float attributes) and aggressive triangle reduction:
+
+```bash
+./build/blastpost surface "/path/to/vtk_output_mpm_*.vtu" \
+  --out-dir ./render_meshes \
+  --format ply,vtp \
+  --quality medium \
+  --decimate 0.25 \
+  --min-component-tris 50 \
+  --fields none \
+  --color-by Plastic_Strain --colormap rainbow-blended-white --color-range 0,1.5 \
+  --scale 1000
+```
+
+### 3.5 Export a Filtered Point Cloud for Blender Geometry Nodes
 ```bash
 ./build/blastpost points /path/to/vtk_output_mpm_0000000250.vtu \
   --out-dir ./pts_25us \
@@ -158,11 +175,11 @@ All spatial filters and clip primitives operate in **native simulation coordinat
 |---|---|---|---|
 | `--group-by <field>` | `surface`, `points` | `Material_ID` | Partition particles by `Material_ID` (falls back to `ObjectID` if missing), `ObjectID`, or `none`. Separate reconstruction prevents blurring across material interfaces. |
 | `--materials <id,id,...>` | `surface`, `points` | All | Restrict processing to the specified comma-separated group IDs (e.g., `--materials 0,2`). |
-| `--split-objects` | `surface`, `points` | On *(default)* | Emit one file per group (`<base>_mat_<id>_<frame>.<ext>` or `<base>_obj_<id>_<frame>.<ext>`, keeping the trailing frame number at the end for Blender sequence import). |
-| `--merge` | `surface`, `points` | Off | Merge all processed groups into one output file. In `surface` mode, attaches `Material_ID` / `ObjectID` as a vertex attribute and re-bakes `--color-by` using the unified global range (unless `--color-range` is set). |
-| `--fields <name,name\|all>` | `surface`, `points` | None | Interpolate (for `surface`) or copy (for `points`) VTU `PointData` arrays onto output vertices. Use `all` (or `*`) for every array. In `.ply`, 3-component vectors are stored as `<name>_x`, `<name>_y`, `<name>_z`. |
+| `--split-objects` | `surface`, `points` | On for `ply`/`stl`/`obj` | Emit one file per group (`<base>_mat_<id>_<frame>.<ext>` or `<base>_obj_<id>_<frame>.<ext>`, keeping the trailing frame number at the end for Blender sequence import). Also splits `.vtp` when explicitly passed (by default `.vtp` merges all groups into one file per frame for ParaView). |
+| `--merge` | `surface`, `points` | On for `vtp`; Off otherwise | Merge all processed groups into one output file (preserving `Material_ID` / `ObjectID` as a vertex attribute and unifying `--color-by` auto-range). |
+| `--fields <name,name\|all\|none>` | `surface`, `points` | `all` | Interpolate (for `surface`) or copy (for `points`) VTU `PointData` arrays onto output vertices (`all` transfers every source field by default; pass `none` for geometry-only or a comma-separated list like `Pressure,Damage`). In `.ply`, 3-component vectors are stored as `<name>_x`, `<name>_y`, `<name>_z` alongside `<name>_mag`. |
 | `--color-by <field>` | `surface`, `points` | None | Bake 8-bit RGB vertex colors (`red`, `green`, `blue`) from a scalar field, or append `_mag` to a vector field (e.g., `Velocity_mag`). |
-| `--colormap <name>` | `surface`, `points` | `turbo` | Colormap for `--color-by`: `turbo`, `viridis`, `plasma`, or `rainbow`. |
+| `--colormap <name>` | `surface`, `points` | `turbo` | Colormap for `--color-by`: `turbo`, `viridis`, `plasma`, `rainbow`, or `rainbow-blended-white` (aliases: `rainbow-blender-white`, `rainbow-white`; ParaView White → Blue → Cyan → Green → Yellow → Red → Magenta ramp). |
 | `--color-range <min,max>` | `surface`, `points` | Auto min/max | Explicit clamp range for `--color-by` (essential for consistent color scales across animations). |
 
 ---
@@ -177,9 +194,9 @@ All spatial filters and clip primitives operate in **native simulation coordinat
 | `--stride <int>` | `points` | `1` | Keep every `N`-th filtered particle for lightweight point-cloud previews. |
 | `--scale <float>` | `surface`, `points` | `1.0` | Coordinate multiplier (e.g., `--scale 1000` converts meters to millimeters). |
 | `--up-axis <z\|y>` | `surface`, `points` | `z` | `z`: keep native `(x, y, z)`. `y`: apply right-handed `+90°` X-rotation `(x, y, z) -> (x, -z, y)` so Y-up simulations become Z-up in Blender. |
-| `-o, --output <path>` | `surface`, `points` | Auto from input | Output file path (single merged file) or stem prefix when splitting per material (`<stem>_mat_<id>.<ext>`). Inferred format applies if `--format` is omitted. |
+| `-o, --output <path>` | `surface`, `points` | Auto from input | Output file path (single merged file) or stem prefix when splitting per material (`<base>_mat_<id>_<frame>.<ext>`). Inferred format applies if `--format` is omitted. |
 | `--out-dir <dir>` | `surface`, `points` | Input directory | Destination directory (created automatically if it does not exist). |
-| `--format <fmt>` | `surface` | `ply` | Output mesh format: `ply` (default, binary little-endian, full attributes & colors), `vtp` (VTK XML PolyData for ParaView), `stl` (geometry only), or `obj` (geometry + normals). `points` always writes `.ply`. |
+| `--format <fmt[,fmt...]>` | `surface` | `ply` | Output mesh format(s) (comma-separated for multiple in a single pass, e.g. `--format ply,vtp`): `ply` (default, binary little-endian, split per material, full attributes & colors for Blender), `vtp` (ZLIB-compressed VTK XML PolyData, merged per frame for **ParaView**—use `vtp` when viewing fields in ParaView, since ParaView's PLY reader ignores custom float vertex properties), `stl` (geometry only), or `obj` (geometry + normals). `points` always writes `.ply`. |
 | `--ascii` | `surface`, `points` | Off (binary) | Write human-readable ASCII instead of compact binary little-endian. |
 | `--backend <mode>` | `surface` | `auto` | Compute backend: `auto` (CUDA if available, else OpenMP CPU), `cuda` (`gpu`), or `cpu`. |
 | `--threads <int>` | `surface`, `points` | All cores (`0`) | Limit OpenMP CPU thread count. |
@@ -188,13 +205,18 @@ All spatial filters and clip primitives operate in **native simulation coordinat
 
 ---
 
-## 8. Blender Import Guide
+## 8. Blender & ParaView Import Guide
 
+### Blender
 1. **Import PLY:** Use **File → Import → Stanford PLY (.ply)** (or in Python: `bpy.ops.wm.ply_import(filepath=path, import_attributes=True)`).
 2. **Preserve Simulation Fields:** Make sure **Import Attributes** is checked. Every `--fields` array appears under **Object Data Properties → Attributes** as `float` point attributes.
 3. **Display Baked Colors (`--color-by`):** In the Shader Editor, add an **Input → Attribute** node, set **Name** to `Col`, and connect **Color** to your shader's **Base Color**.
 4. **Drive Shaders Directly from Raw Physics Fields:** Add an **Input → Attribute** node with the field name (e.g., `Plastic_Strain`, `Damage`, `Pressure`), pass **Fac** through a **Map Range** + **Color Ramp** node, and plug into **Base Color**, **Roughness**, or **Emission**.
 5. **Scale & Viewport Clipping:** For millimeter- or centimeter-scale MPM simulations stored in meters, export with `--scale 1000` so meshes sit comfortably at Blender's default camera clip distances.
+
+### ParaView
+1. **Use `.vtp` (`--format vtp` or `--format ply,vtp`):** ParaView reads all interpolated `PointData` arrays (`Pressure`, `Plastic_Strain`, `Damage`, `von_Mises_Stress`, `Velocity`, `Velocity_mag`, `Material_ID`, `ObjectID`) directly from `.vtp` files.
+2. **Viewing `.ply` Baked Colors:** If opening a `.ply` with `--color-by` in ParaView, select `RGBA` in the **Coloring** dropdown and uncheck **Map Scalars** in the Properties panel.
 
 ---
 

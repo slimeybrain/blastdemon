@@ -73,6 +73,33 @@ int main(int argc, char** argv) {
         return (gimp_fail == 0) ? 0 : 1;
     }
 
+    if (argc > 1 && std::string(argv[1]) == "--mpm-compact") {
+        int cmp_fail = 0;
+        for (const auto& b : Blast::VV::run_mpm_compact_contact_benchmarks()) {
+            if (!b.pending && !b.passed) cmp_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (cmp_fail == 0) ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--l1") {
+        int l1_fail = 0;
+        for (const auto& b : Blast::VV::run_level_1_benchmarks()) {
+            if (!b.pending && !b.passed) l1_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (l1_fail == 0) ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--l3") {
+        int l3_fail = 0;
+        for (const auto& b : Blast::VV::run_level_3_benchmarks()) {
+            if (!b.pending && !b.passed) l3_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (l3_fail == 0) ? 0 : 1;
+    }
+
     if (argc > 1 && (std::string(argv[1]) == "--nested-submesh" || std::string(argv[1]) == "--filter")) {
         std::string filt = "";
         if (std::string(argv[1]) == "--filter" && argc > 2) {
