@@ -1196,8 +1196,8 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         key: 'smooth_plastic_strain',
         label: 'Plastic Strain Spatial Smoothing',
         category: 'MPM Particle Mechanics',
-        shortDesc: 'Filter plastic strain across background grid',
-        detailedDesc: 'Applies background grid smoothing to accumulated effective plastic strain to prevent unphysical localized shear band singularities.'
+        shortDesc: 'Per-material / domain integral-conserving nonlocal plastic strain smoothing',
+        detailedDesc: 'Applies mass-weighted spherical Gaussian smoothing (R = max(nonlocal_radius, 1.25 × dx)) to intact-particle equivalent plastic strain on the background grid, driving integral-conserving nonlocal damage increments to prevent 1-cell Cartesian grid locking. Already-failed particles (D >= 0.99) are excluded so loose debris never bleeds damage into intact fragment edges. On Material nodes, select Default to inherit the domain setting, Enabled for thick target plates, or Disabled for thin jackets requiring razor-sharp local fracture.'
     },
     'enable_sdf_barrier': {
         key: 'enable_sdf_barrier',

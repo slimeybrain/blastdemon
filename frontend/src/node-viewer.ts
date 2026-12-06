@@ -3371,6 +3371,7 @@ export class NodeViewer {
             'charge_shape': chargeShapeOptions,
             'material_type': ['Air', 'JWL Charge', 'Ideal Gas Charge'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
+            'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
             'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
             'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
@@ -4545,12 +4546,14 @@ export class NodeViewer {
             const presetData = MPM_MATERIAL_PRESETS[value];
             if (presetData) {
                 const currentTs = node.parameters['transfer_scheme'];
+                const currentSps = node.parameters['smooth_plastic_strain'];
                 Object.assign(updates, presetData);
                 if (currentTs !== undefined) {
                     updates['transfer_scheme'] = currentTs;
                 } else {
                     updates['transfer_scheme'] = 'Default';
                 }
+                updates['smooth_plastic_strain'] = (currentSps !== undefined) ? currentSps : 'Default';
                 if (presetData.category === 'Ideal Gas Presets') {
                     updates['material_type'] = 'Air';
                     updates['material_model'] = 'Ideal Gas';
@@ -4744,7 +4747,7 @@ export class NodeViewer {
                 updates['shape_type'] = value === 'Cylinder Generator' ? 'Cylinder' : (value === 'STL File' ? 'STL' : (value === 'Plate Generator' ? 'Plate' : (value === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')));
                 if (value === 'STL File' && isHexOrUnset) updates['element_topology'] = 'Tet4_ANP';
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (key === 'stl_file' || key === 'k_file' || key === 'output_dir' || key === 'vtk_dir' || key === 'external_file_path' || key === 'file_path') {

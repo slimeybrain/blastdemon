@@ -5100,7 +5100,7 @@ export class PropertyGrid {
             'particle_distribution': ['Cartesian', 'Hexagonal', 'Jittered', 'BlueNoise'],
             'boundary_filling': ['Stairstepped', 'Partial'],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
-            'smooth_plastic_strain': ['Enabled', 'Disabled'],
+            'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
             'enable_sdf_barrier': ['Enabled', 'Disabled'],
             'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
             'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
@@ -6422,7 +6422,7 @@ export class PropertyGrid {
                     if (node.parameters['detonation_energy'] === undefined) updates['detonation_energy'] = 4.29e6;
                 }
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (key === 'space_time_scheme') {
@@ -6900,7 +6900,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Johnson-Cook + Mie-Grüneisen' || matModelResolved === 'Johnson-Cook') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'failure_strain', 'tensile_failure_stress',
                     'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m',
@@ -6913,7 +6913,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Steinberg-Guinan') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
                     'T_melt', 'T_room', 'initial_temperature', 'Cp',
@@ -6925,7 +6925,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'RHT Concrete') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6938,7 +6938,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Karagozian & Case (K&C)' || matModelResolved === 'K&C Concrete') {
                 const keys = [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6954,7 +6954,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'CSCM Concrete') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6966,7 +6966,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Crushable Foam' || matModelResolved === 'Deshpande-Fleck Foam') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening',
                     'yield_stress', 'hardening_modulus',
@@ -6977,7 +6977,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Johnson-Holmquist JH-2') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max',
                     'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C',
@@ -6989,7 +6989,7 @@ export class PropertyGrid {
 
             if (['Drucker-Prager', 'DruckerPrager', 'Mohr-Coulomb', 'MohrCoulomb', 'Mohr-Coulomb Geotech'].includes(matModelResolved)) {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus',
                     'failure_strain', 'tensile_failure_stress',
@@ -6999,7 +6999,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Geological Cap (MAT_025)' || matModelResolved === 'Geological Cap') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff',
                     'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R',
@@ -7010,7 +7010,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Hoek-Brown Rock') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'dp_dilatancy_angle',
                     'failure_strain', 'tensile_failure_stress',
@@ -7020,7 +7020,7 @@ export class PropertyGrid {
 
             // Default Hypoelastic
             return [
-                'material_model', 'preset', 'transfer_scheme',
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain',
                 'density', 'youngs_modulus', 'poissons_ratio',
                 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P',
                 'failure_strain', 'tensile_failure_stress',
@@ -7607,7 +7607,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Johnson-Cook + Mie-Grüneisen' || matModel === 'Johnson-Cook') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_jc_plasticity', 'Johnson-Cook Viscoplasticity', ['jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'T_melt', 'T_room', 'initial_temperature', 'Cp']);
                 addGroup('mat_jc_damage', 'Failure & Spall Fracture', ['failure_strain', 'tensile_failure_stress', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5']);
@@ -7625,7 +7625,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Steinberg-Guinan') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_sg_plasticity', 'Steinberg-Guinan High-Rate Plasticity', ['sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT', 'T_melt', 'T_room', 'initial_temperature', 'Cp']);
                 addGroup('mat_shock_eos', 'Mie-Grüneisen Shock EOS', ['mg_gamma0', 'mg_c0', 'mg_s']);
@@ -7643,7 +7643,7 @@ export class PropertyGrid {
             }
 
             if (['RHT Concrete', 'Karagozian & Case (K&C)', 'K&C Concrete', 'CSCM Concrete'].includes(matModel)) {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_strength', 'Concrete Core Strength & Fracture', ['fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension']);
                 const concreteKeys = visibleKeys.filter(k => k.startsWith('rht_') || k.startsWith('kc_') || k.startsWith('cscm_'));
@@ -7664,7 +7664,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Crushable Foam' || matModel === 'Deshpande-Fleck Foam') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_foam', 'Crushable Foam Compaction (*MAT_063)', ['foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening', 'yield_stress', 'hardening_modulus']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
@@ -7675,7 +7675,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Johnson-Holmquist JH-2') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_jh2_strength', 'JH-2 Strength & HEL Envelope (*MAT_110)', ['jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C']);
                 addGroup('mat_jh2_eos', 'JH-2 Polynomial EOS & Damage', ['jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta']);
@@ -7693,7 +7693,7 @@ export class PropertyGrid {
             }
 
             if (['Drucker-Prager', 'DruckerPrager', 'Mohr-Coulomb', 'MohrCoulomb', 'Mohr-Coulomb Geotech'].includes(matModel)) {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_geotech', 'Geotechnical Friction & Cohesion (*MAT_173)', ['dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
@@ -7710,7 +7710,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Geological Cap (MAT_025)' || matModel === 'Geological Cap') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_geotech', 'Shear Failure Envelope', ['dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff']);
                 addGroup('mat_cap', 'Elliptic Volumetric Hardening Cap (*MAT_025)', ['cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R']);
@@ -7728,7 +7728,7 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Hoek-Brown Rock') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_hoekbrown', 'Hoek-Brown Generalized Rock Mass', ['hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'dp_dilatancy_angle']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
@@ -7745,7 +7745,7 @@ export class PropertyGrid {
             }
 
             // Default Hypoelastic / General Solid
-            addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+            addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain']);
             addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
             addGroup('mat_strength', 'Plastic Yield, Hardening & Cowper-Symonds Rate (*MAT_024)', ['yield_stress', 'hardening_modulus', 'cs_C', 'cs_P']);
             addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius']);

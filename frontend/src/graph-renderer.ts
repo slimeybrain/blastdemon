@@ -5150,7 +5150,7 @@ export class GraphRenderer {
                 'particle_distribution': ['Cartesian', 'Hexagonal', 'Jittered', 'BlueNoise'],
                 'boundary_filling': ['Stairstepped', 'Partial'],
                 'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
-                'smooth_plastic_strain': ['Enabled', 'Disabled'],
+                'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
                 'enable_sdf_barrier': ['Enabled', 'Disabled'],
                 'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
                 'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
@@ -5941,12 +5941,14 @@ export class GraphRenderer {
                             const presetData = MPM_MATERIAL_PRESETS[newVal];
                             if (presetData) {
                                 const currentTs = node.parameters['transfer_scheme'];
+                                const currentSps = node.parameters['smooth_plastic_strain'];
                                 Object.assign(updates, presetData);
                                 if (currentTs !== undefined) {
                                     updates['transfer_scheme'] = currentTs;
                                 } else {
                                     updates['transfer_scheme'] = 'Default';
                                 }
+                                updates['smooth_plastic_strain'] = (currentSps !== undefined) ? currentSps : 'Default';
                                 if (presetData.category === 'Ideal Gas Presets') {
                                     updates['material_type'] = 'Air';
                                     updates['material_model'] = 'Ideal Gas';
@@ -6088,7 +6090,7 @@ export class GraphRenderer {
                                     }
                                 }
                             }
-                        } else if (node.type === 'Material' && !['preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme'].includes(key)) {
+                        } else if (node.type === 'Material' && !['preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
                             updates['preset'] = 'Custom';
                             updates['provenance'] = 'user';
                         } else if (node.type === 'FEMObject3D' && (key === 'shape_type' || key === 'mesh_source')) {
@@ -6199,7 +6201,7 @@ export class GraphRenderer {
                         updates['ambient_rho'] = Number(newVal);
                         updates['preset'] = 'Custom';
                         updates['provenance'] = 'user';
-                    } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme'].includes(key)) {
+                    } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain'].includes(key)) {
                         updates['preset'] = 'Custom';
                         updates['provenance'] = 'user';
                     }

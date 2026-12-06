@@ -903,8 +903,11 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
 
     float p_m = soa.m[p_idx];
     float p_V = soa.V[p_idx];
-    float p_ep_bar = soa.ep_bar[p_idx];
     float p_damage = soa.damage[p_idx];
+    const bool p_failed_p2g = (soa.has_failed && soa.has_failed[p_idx] != 0) || (p_damage >= 0.99f);
+    // Exclude already-failed particles from grid plastic_strain accumulation so loose dust halos
+    // never bleed high ep_bar back into adjacent intact fragment edges.
+    float p_ep_bar = p_failed_p2g ? 0.0f : soa.ep_bar[p_idx];
     float p_temp = soa.temperature ? soa.temperature[p_idx] : mat.T_room;
     float t_star_p = (is_solid_mat && mat.T_melt > mat.T_room)
         ? fminf(fmaxf((p_temp - mat.T_room) / (mat.T_melt - mat.T_room), 0.0f), 1.5f)
@@ -5139,8 +5142,9 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
         }
 
         const float h_elem = (mat.cell_dx > 0.0f) ? mat.cell_dx : ((dx_elem > 0.0f) ? dx_elem : cbrtf(fmaxf(1.0e-18f, V0_p)));
+        const bool use_nl_mat = (mat.smooth_plastic_strain > 0) || (mat.nonlocal_radius > 0.0f);
         Blast::Materials::ConstitutiveDispatcher3D<float>::step(
-            mat, st, deps, W, L, dt, h_elem, w_factor, true, ep_smoothed
+            mat, st, deps, W, L, dt, h_elem, w_factor, true, use_nl_mat ? ep_smoothed : -1.0f
         );
 
         store_particle_stress_matrix(soa, p_idx, st.sigma);
@@ -6488,6 +6492,9 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
 void MPMSolver3DCUDA::uploadMaterialTableToDevice() {
     if (m_material_tables.empty()) return;
     for (auto& mat : m_material_tables) {
+        if (mat.smooth_plastic_strain < 0) {
+            mat.smooth_plastic_strain = m_smooth_plastic_strain ? 1 : 0;
+        }
         mat.synchronizePillars();
     }
     allocateDeviceMemory();
@@ -8114,10 +8121,14 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
     unsigned long long* d_gstep_ptr = diag_sample ? g_mpm_diag_buffers.d_step : nullptr;
 
     float max_nl_radius = 0.0f;
+    bool any_mat_smooth = false;
     for (const auto& mt : m_material_tables) {
         if (mt.nonlocal_radius > max_nl_radius) max_nl_radius = mt.nonlocal_radius;
+        if (mt.smooth_plastic_strain > 0 || (mt.smooth_plastic_strain < 0 && m_smooth_plastic_strain) || mt.nonlocal_radius > 0.0f) {
+            any_mat_smooth = true;
+        }
     }
-    const bool run_nonlocal_smooth = (m_smooth_plastic_strain || max_nl_radius > 0.0f);
+    const bool run_nonlocal_smooth = any_mat_smooth || (m_material_tables.empty() && m_smooth_plastic_strain);
     auto launchNonlocalSmooth = [&]() {
         if (!run_nonlocal_smooth || num_nodes == 0) return;
         if (m_allocated_ep_tmp < num_nodes || !d_plastic_strain_tmp) {

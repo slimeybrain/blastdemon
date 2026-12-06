@@ -2498,7 +2498,7 @@ void MPMSolver3D::particleToGrid() {
                         float p_press = -(p.sigma[0][0] + p.sigma[1][1] + p.sigma[2][2]) / 3.0f;
                         node.pressure += p.m * weight * p_press;
                         node.temperature += p.m * weight * p.temperature;
-                        if (is_solid_mat && p.ep_bar > 0.0f) {
+                        if (is_solid_mat && !p.has_failed && p.damage < 0.99f && p.ep_bar > 0.0f) {
                             node.plastic_strain += p.m * weight * p.ep_bar;
                         }
                         if (is_solid_mat && t_star_p > 0.0f) {
@@ -2624,7 +2624,7 @@ void MPMSolver3D::particleToGrid() {
                         float p_press = -(p.sigma[0][0] + p.sigma[1][1] + p.sigma[2][2]) / 3.0f;
                         node.pressure += p.m * weight * p_press;
                         node.temperature += p.m * weight * p.temperature;
-                        if (is_solid_mat && p.ep_bar > 0.0f) {
+                        if (is_solid_mat && !p.has_failed && p.damage < 0.99f && p.ep_bar > 0.0f) {
                             node.plastic_strain += p.m * weight * p.ep_bar;
                         }
                         if (is_solid_mat && t_star_p > 0.0f) {
@@ -2784,7 +2784,7 @@ void MPMSolver3D::particleToGrid() {
                         float p_press = -(p.sigma[0][0] + p.sigma[1][1] + p.sigma[2][2]) / 3.0f;
                         node.pressure += p.m * weight * p_press;
                         node.temperature += p.m * weight * p.temperature;
-                        if (is_solid_mat && p.ep_bar > 0.0f) {
+                        if (is_solid_mat && !p.has_failed && p.damage < 0.99f && p.ep_bar > 0.0f) {
                             node.plastic_strain += p.m * weight * p.ep_bar;
                         }
                         if (is_solid_mat && t_star_p > 0.0f) {
@@ -4992,7 +4992,10 @@ void MPMSolver3D::updateParticleStress(MPMParticle3D& p, float dt, const float L
 
             const float h_elem = (mat.cell_dx > 0.0f) ? mat.cell_dx : ((m_dx > 0.0f) ? m_dx : std::cbrt(std::max(1.0e-18f, p.V0)));
             st.ep_nl_prev = p.ep_nl_prev;
-            const float ep_nl_arg = (m_smooth_plastic_strain || mat.nonlocal_radius > 0.0f) ? ep_smoothed : -1.0f;
+            const bool use_nl_cpu = (mat.smooth_plastic_strain > 0) ||
+                                    (mat.smooth_plastic_strain < 0 && m_smooth_plastic_strain) ||
+                                    (mat.nonlocal_radius > 0.0f);
+            const float ep_nl_arg = use_nl_cpu ? ep_smoothed : -1.0f;
             Blast::Materials::ConstitutiveDispatcher3D<float>::step(
                 mat, st, deps, W, L, dt, h_elem, p.weibull_factor, true, ep_nl_arg
             );

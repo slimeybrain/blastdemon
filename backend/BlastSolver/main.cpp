@@ -604,6 +604,21 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     }
     mat.directional_crack_band = get_json_bool(obj, "directional_crack_band", is_concrete);
     mat.nonlocal_radius = static_cast<float>(get_json_double(obj, "nonlocal_radius", is_concrete ? 0.05 : 0.0));
+    mat.smooth_plastic_strain = -1; // Inherit domain default unless explicitly specified on material/object
+    if (obj.contains("smooth_plastic_strain")) {
+        const auto& sps = obj["smooth_plastic_strain"];
+        if (sps.is_boolean()) {
+            mat.smooth_plastic_strain = sps.get<bool>() ? 1 : 0;
+        } else if (sps.is_number_integer()) {
+            int v = sps.get<int>();
+            mat.smooth_plastic_strain = (v < 0) ? -1 : (v > 0 ? 1 : 0);
+        } else if (sps.is_string()) {
+            std::string s = sps.get<std::string>();
+            if (s == "Enabled" || s == "true" || s == "1") mat.smooth_plastic_strain = 1;
+            else if (s == "Disabled" || s == "false" || s == "0") mat.smooth_plastic_strain = 0;
+            else mat.smooth_plastic_strain = -1; // "Default"
+        }
+    }
 
     // Transfer scheme: the frontend resolves object > material > domain and sends an EXPLICIT scheme per object.
     // 'Default' / absent means "inherit the solver (domain) scheme" (-1). Any other unrecognised string is a hard

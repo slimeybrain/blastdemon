@@ -219,6 +219,7 @@ struct MaterialTable3D {
     // Directional Crack Band & Non-Local Damage Regularization
     bool directional_crack_band{true};   // Bažant crack band angle normalization against mesh bias
     float nonlocal_radius{0.05f};         // Non-local damage interaction radius (m) (0.05m for concrete, 0.0 for metals)
+    int smooth_plastic_strain{-1};        // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material nonlocal smoothing)
     bool enable_cohesive_splitting{false};// Topological cohesive facet node-splitting per material
     float cohesive_fracture_energy{1000.0f}; // Mode-I/II cohesive fracture energy G_c (J/m^2)
 

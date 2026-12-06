@@ -532,6 +532,17 @@ export function serializeMPMObjectsWithSleeve(
         );
         objParams['transfer_scheme'] = resolvedScheme.scheme;
         objParams['transfer_scheme_source'] = resolvedScheme.source;
+        const matSmooth = matNode?.parameters?.smooth_plastic_strain;
+        const domSmooth = mpmDomain?.parameters?.smooth_plastic_strain;
+        const resolveSmooth = (v: any): boolean | undefined => {
+            if (v === true || v === 'Enabled' || v === 'true' || v === 1) return true;
+            if (v === false || v === 'Disabled' || v === 'false' || v === 0) return false;
+            return undefined; // 'Default' or unset -> inherit
+        };
+        const resolvedSmooth = resolveSmooth(matSmooth) ?? resolveSmooth(domSmooth);
+        if (resolvedSmooth !== undefined) {
+            objParams['smooth_plastic_strain'] = resolvedSmooth;
+        }
         if (!objParams['particle_distribution'] && domainParticleDist) {
             objParams['particle_distribution'] = domainParticleDist;
         }
@@ -1959,8 +1970,11 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
             const num = Number(value);
             return isNaN(num) ? value : num;
         }
+        if (key === 'smooth_plastic_strain' && value === 'Default') {
+            return 'Default';
+        }
         if (booleanKeys.includes(key)) {
-            return value === true || value === 'true' || value === 'True' || value === 1 || value === '1';
+            return value === true || value === 'true' || value === 'True' || value === 'Enabled' || value === 1 || value === '1';
         }
         return value;
     };
