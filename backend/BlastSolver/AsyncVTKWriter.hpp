@@ -31,16 +31,33 @@ public:
         return m_max_queue_size;
     }
 
-    void enqueue(std::function<void()> task) {
+    void setMaxQueueBytes(size_t max_bytes) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_max_queue_bytes = std::max<size_t>(64ULL * 1024ULL * 1024ULL, max_bytes);
+    }
+
+    size_t getMaxQueueBytes() const {
+        return m_max_queue_bytes;
+    }
+
+    void enqueue(std::function<void()> task, size_t estimated_bytes = 0) {
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             ensureRunning();
-            // Bound queue depth to prevent unbounded memory growth during heavy I/O
-            m_cv_producer.wait(lock, [this]() {
-                return m_queue.size() < m_max_queue_size || m_stop.load();
+            // Bound queue by BOTH entry count and total in-flight byte budget so huge
+            // multi-million-particle snapshots backpressure cleanly instead of exhausting 32 GB RAM.
+            m_cv_producer.wait(lock, [this, estimated_bytes]() {
+                if (m_stop.load()) return true;
+                if (m_queue.size() >= m_max_queue_size) return false;
+                if (estimated_bytes == 0) return true;
+                // Always allow enqueueing when idle and queue is empty so a single snapshot larger
+                // than m_max_queue_bytes never deadlocks.
+                if (m_queue.empty() && !m_busy) return true;
+                return (m_queued_bytes + m_active_bytes + estimated_bytes) <= m_max_queue_bytes;
             });
             if (m_stop.load()) return;
-            m_queue.push(std::move(task));
+            m_queue.push(QueueEntry{std::move(task), estimated_bytes});
+            m_queued_bytes += estimated_bytes;
         }
         m_cv_worker.notify_one();
     }
@@ -73,7 +90,18 @@ public:
     AsyncVTKWriter& operator=(const AsyncVTKWriter&) = delete;
 
 private:
-    AsyncVTKWriter() : m_stop(false), m_busy(false), m_max_queue_size(4) {
+    struct QueueEntry {
+        std::function<void()> task;
+        size_t bytes{0};
+    };
+
+    AsyncVTKWriter()
+        : m_stop(false),
+          m_busy(false),
+          m_max_queue_size(4),
+          m_max_queue_bytes(2048ULL * 1024ULL * 1024ULL),
+          m_queued_bytes(0),
+          m_active_bytes(0) {
         ensureRunning();
     }
 
@@ -85,7 +113,7 @@ private:
 
     void workerLoop() {
         while (true) {
-            std::function<void()> task;
+            QueueEntry entry;
             {
                 std::unique_lock<std::mutex> lock(m_mutex);
                 m_cv_worker.wait(lock, [this]() {
@@ -97,31 +125,33 @@ private:
                 }
 
                 if (!m_queue.empty()) {
-                    task = std::move(m_queue.front());
+                    entry = std::move(m_queue.front());
                     m_queue.pop();
+                    m_queued_bytes = (m_queued_bytes >= entry.bytes) ? (m_queued_bytes - entry.bytes) : 0;
+                    m_active_bytes = entry.bytes;
                     m_busy = true;
                 }
             }
 
-            m_cv_producer.notify_one();
-
-            if (task) {
+            if (entry.task) {
                 try {
-                    task();
+                    entry.task();
                 } catch (const std::exception& e) {
                     std::cerr << "[ERROR] AsyncVTKWriter task error: " << e.what() << std::endl;
                 } catch (...) {
                     std::cerr << "[ERROR] AsyncVTKWriter task unknown error" << std::endl;
                 }
-                task = nullptr;
+                entry.task = nullptr;
             }
 
             bool queue_empty = false;
             {
                 std::unique_lock<std::mutex> lock(m_mutex);
                 m_busy = false;
+                m_active_bytes = 0;
                 queue_empty = m_queue.empty();
             }
+            m_cv_producer.notify_all();
             m_cv_flush.notify_all();
 #ifdef __linux__
             if (queue_empty) {
@@ -131,7 +161,7 @@ private:
         }
     }
 
-    std::queue<std::function<void()>> m_queue;
+    std::queue<QueueEntry> m_queue;
     std::mutex m_mutex;
     std::condition_variable m_cv_worker;
     std::condition_variable m_cv_producer;
@@ -140,6 +170,9 @@ private:
     std::atomic<bool> m_stop;
     bool m_busy;
     size_t m_max_queue_size;
+    size_t m_max_queue_bytes;
+    size_t m_queued_bytes;
+    size_t m_active_bytes;
 };
 
 } // namespace Blast

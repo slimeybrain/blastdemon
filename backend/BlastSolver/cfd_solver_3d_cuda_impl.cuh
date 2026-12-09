@@ -11326,9 +11326,11 @@ static __global__ void kernel_synchronize_fluid_sleeve_particles_gpu(
         float V_new = (1.0f - w_thermo) * V_old + w_thermo * V_cfd;
         soa.V[p_idx] = V_new;
         float lp_val = 0.5f * cbrtf(V_new);
-        soa.lp[0][p_idx] = lp_val;
-        soa.lp[1][p_idx] = lp_val;
-        soa.lp[2][p_idx] = lp_val;
+        if (soa.lp[0]) {
+            soa.lp[0][p_idx] = lp_val;
+            soa.lp[1][p_idx] = lp_val;
+            soa.lp[2][p_idx] = lp_val;
+        }
     }
 
     // Blend isotropic fluid stress tensor: sigma = -p_blend * I

@@ -18,6 +18,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#ifdef __linux__
+#include <malloc.h>
+#endif
 
 #ifndef CUDA_CHECK_ALLOC
 #define CUDA_CHECK_ALLOC(call, msg) do { \
@@ -1004,16 +1007,16 @@ __global__ void kernel_pack_aos_to_soa(const MPMParticle3D* aos, MPMParticle3DSo
 
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
-            soa.B[r][c][idx] = p.B[r][c];
+            if (soa.B[r][c]) soa.B[r][c][idx] = p.B[r][c];
             if (soa.L_grad[r][c] && soa.L_grad[r][c] != soa.B[r][c]) {
                 soa.L_grad[r][c][idx] = p.L_grad[r][c];
             }
         }
     }
 
-    soa.lp[0][idx] = p.lp[0];
-    soa.lp[1][idx] = p.lp[1];
-    soa.lp[2][idx] = p.lp[2];
+    if (soa.lp[0]) soa.lp[0][idx] = p.lp[0];
+    if (soa.lp[1]) soa.lp[1][idx] = p.lp[1];
+    if (soa.lp[2]) soa.lp[2][idx] = p.lp[2];
     soa.m[idx] = p.m;
     soa.V0[idx] = p.V0;
     soa.V[idx] = p.V;
@@ -1028,11 +1031,11 @@ __global__ void kernel_pack_aos_to_soa(const MPMParticle3D* aos, MPMParticle3DSo
     if (soa.s_shock) soa.s_shock[idx] = p.s_shock;
     if (soa.weibull_factor) soa.weibull_factor[idx] = p.weibull_factor;
     if (soa.contact_radius) soa.contact_radius[idx] = p.contact_radius;
-    soa.has_failed[idx] = p.has_failed ? 1 : 0;
-    soa.object_id[idx] = p.object_id;
-    if (soa.state) soa.state[idx] = static_cast<int>(p.state);
+    soa.has_failed[idx] = p.has_failed ? 1u : 0u;
+    soa.object_id[idx] = static_cast<uint8_t>(p.object_id);
+    if (soa.state) soa.state[idx] = static_cast<uint8_t>(p.state);
     if (soa.cluster_id) soa.cluster_id[idx] = p.cluster_id;
-    if (soa.material_id) soa.material_id[idx] = p.material_id;
+    if (soa.material_id) soa.material_id[idx] = static_cast<uint8_t>(p.material_id);
 
     int aux_i = (d_aux && p.aux_state_idx >= 0 && p.aux_state_idx < aux_count) ? p.aux_state_idx : -1;
     if (soa.F_total[0]) {
@@ -1086,12 +1089,16 @@ __global__ void kernel_unpack_soa_to_aos(MPMParticle3D* aos, MPMParticle3DSoA so
 
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
-            p.B[r][c] = soa.B[r][c][idx];
-            p.L_grad[r][c] = (soa.L_grad[r][c] && soa.L_grad[r][c] != soa.B[r][c]) ? soa.L_grad[r][c][idx] : soa.B[r][c][idx];
+            const float b_val = soa.B[r][c] ? soa.B[r][c][idx] : 0.0f;
+            p.B[r][c] = b_val;
+            p.L_grad[r][c] = (soa.L_grad[r][c] && soa.L_grad[r][c] != soa.B[r][c]) ? soa.L_grad[r][c][idx] : b_val;
         }
     }
 
-    p.lp[0] = soa.lp[0][idx]; p.lp[1] = soa.lp[1][idx]; p.lp[2] = soa.lp[2][idx];
+    const float lp_def = 0.5f * cbrtf(fmaxf(1.0e-18f, soa.V[idx]));
+    p.lp[0] = soa.lp[0] ? soa.lp[0][idx] : lp_def;
+    p.lp[1] = soa.lp[1] ? soa.lp[1][idx] : lp_def;
+    p.lp[2] = soa.lp[2] ? soa.lp[2][idx] : lp_def;
     p.m = soa.m[idx];
     p.V0 = soa.V0[idx];
     p.V = soa.V[idx];
@@ -1108,10 +1115,10 @@ __global__ void kernel_unpack_soa_to_aos(MPMParticle3D* aos, MPMParticle3DSoA so
     if (soa.weibull_factor) p.weibull_factor = soa.weibull_factor[idx];
     if (soa.contact_radius) p.contact_radius = soa.contact_radius[idx];
     p.has_failed = (soa.has_failed[idx] != 0);
-    p.object_id = soa.object_id[idx];
+    p.object_id = static_cast<int>(soa.object_id[idx]);
     if (soa.state) p.state = static_cast<uint8_t>(soa.state[idx]);
     if (soa.cluster_id) p.cluster_id = soa.cluster_id[idx];
-    if (soa.material_id) p.material_id = soa.material_id[idx];
+    if (soa.material_id) p.material_id = static_cast<int>(soa.material_id[idx]);
 
     if (d_aux && idx < aux_count && (soa.F_total[0] || soa.hill_axes[0])) {
         MPMParticleAux3D aux{};
@@ -1436,7 +1443,9 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
     float t_star_p = (is_solid_mat && mat.T_melt > mat.T_room)
         ? fminf(fmaxf((p_temp - mat.T_room) / (mat.T_melt - mat.T_room), 0.0f), 1.5f)
         : 0.0f;
-    float lp_x = soa.lp[0][p_idx], lp_y = soa.lp[1][p_idx], lp_z = soa.lp[2][p_idx];
+    float lp_x = soa.lp[0] ? soa.lp[0][p_idx] : (0.25f * dx);
+    float lp_y = soa.lp[1] ? soa.lp[1][p_idx] : (0.25f * dy);
+    float lp_z = soa.lp[2] ? soa.lp[2][p_idx] : (0.25f * dz);
     float v_x = soa.v[0][p_idx], v_y = soa.v[1][p_idx], v_z = soa.v[2][p_idx];
     float p_lambda = (soa.lambda ? soa.lambda[p_idx] : 0.0f);
     float p_V_eff = (p_V > 1.0e-30f) ? p_V : (p_m / fmaxf(mat.density, 1000.0f));
@@ -1445,9 +1454,10 @@ __global__ void kernel_p2g_3d(MPMParticle3DSoA soa, int num_particles,
     float s_xx = soa.sigma_voigt[0][p_idx]; float s_yy = soa.sigma_voigt[1][p_idx]; float s_zz = soa.sigma_voigt[2][p_idx];
     float s_xy = soa.sigma_voigt[3][p_idx]; float s_yz = soa.sigma_voigt[4][p_idx]; float s_zx = soa.sigma_voigt[5][p_idx];
 
-    float B_00 = soa.B[0][0][p_idx], B_01 = soa.B[0][1][p_idx], B_02 = soa.B[0][2][p_idx];
-    float B_10 = soa.B[1][0][p_idx], B_11 = soa.B[1][1][p_idx], B_12 = soa.B[1][2][p_idx];
-    float B_20 = soa.B[2][0][p_idx], B_21 = soa.B[2][1][p_idx], B_22 = soa.B[2][2][p_idx];
+    const bool has_B = (soa.B[0][0] != nullptr);
+    float B_00 = has_B ? soa.B[0][0][p_idx] : 0.0f, B_01 = has_B ? soa.B[0][1][p_idx] : 0.0f, B_02 = has_B ? soa.B[0][2][p_idx] : 0.0f;
+    float B_10 = has_B ? soa.B[1][0][p_idx] : 0.0f, B_11 = has_B ? soa.B[1][1][p_idx] : 0.0f, B_12 = has_B ? soa.B[1][2][p_idx] : 0.0f;
+    float B_20 = has_B ? soa.B[2][0][p_idx] : 0.0f, B_21 = has_B ? soa.B[2][1][p_idx] : 0.0f, B_22 = has_B ? soa.B[2][2][p_idx] : 0.0f;
 
     int base_i = static_cast<int>(floorf(px / dx));
     int base_j = static_cast<int>(floorf(py / dy));
@@ -2378,7 +2388,9 @@ __global__ void kernel_mpm_diag_kinematics_3d(
             int bk = static_cast<int>(floorf(pz / dz));
             double mxx = 0.0, myy = 0.0, mzz = 0.0;
             if (eff_scheme == 0 || eff_scheme == 1 || eff_scheme == 2) {
-                float lpx = soa.lp[0][p_idx], lpy = soa.lp[1][p_idx], lpz = soa.lp[2][p_idx];
+                float lpx = soa.lp[0] ? soa.lp[0][p_idx] : (0.25f * dx);
+                float lpy = soa.lp[1] ? soa.lp[1][p_idx] : (0.25f * dy);
+                float lpz = soa.lp[2] ? soa.lp[2][p_idx] : (0.25f * dz);
                 for (int off = -1; off <= 2; ++off) {
                     float nx_v = (static_cast<float>(bi + off) + 0.5f) * dx;
                     float ny_v = (static_cast<float>(bj + off) + 0.5f) * dy;
@@ -3839,9 +3851,11 @@ __device__ inline void integrate_particle_position_and_bc(
             if (soa.state) soa.state[p_idx] = 2; // STATE_TERMINATED / Clean absorption into Eulerian domain
             soa.m[p_idx] = 0.0f;
             soa.v[0][p_idx] = 0.0f; soa.v[1][p_idx] = 0.0f; soa.v[2][p_idx] = 0.0f;
-            for (int r_i = 0; r_i < 3; ++r_i) {
-                for (int c_i = 0; c_i < 3; ++c_i) {
-                    soa.B[r_i][c_i][p_idx] = 0.0f;
+            if (soa.B[0][0]) {
+                for (int r_i = 0; r_i < 3; ++r_i) {
+                    for (int c_i = 0; c_i < 3; ++c_i) {
+                        soa.B[r_i][c_i][p_idx] = 0.0f;
+                    }
                 }
             }
             for (int k_i = 0; k_i < 6; ++k_i) {
@@ -3881,9 +3895,11 @@ __device__ inline void integrate_particle_position_and_bc(
         if (soa.state) soa.state[p_idx] = 2; // STATE_TERMINATED / Passed out of domain
         soa.m[p_idx] = 0.0f;
         soa.v[0][p_idx] = 0.0f; soa.v[1][p_idx] = 0.0f; soa.v[2][p_idx] = 0.0f;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 3; ++c) {
-                soa.B[r][c][p_idx] = 0.0f;
+        if (soa.B[0][0]) {
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    soa.B[r][c][p_idx] = 0.0f;
+                }
             }
         }
         for (int k = 0; k < 6; ++k) {
@@ -4027,9 +4043,9 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     float py = soa.x[1][p_idx] - ymin;
     float pz = soa.x[2][p_idx] - zmin;
 
-    float lp_0 = soa.lp[0][p_idx];
-    float lp_1 = soa.lp[1][p_idx];
-    float lp_2 = soa.lp[2][p_idx];
+    float lp_0 = soa.lp[0] ? soa.lp[0][p_idx] : (0.25f * dx);
+    float lp_1 = soa.lp[1] ? soa.lp[1][p_idx] : (0.25f * dy);
+    float lp_2 = soa.lp[2] ? soa.lp[2][p_idx] : (0.25f * dz);
 
     int base_i = static_cast<int>(floorf(px / dx));
     int base_j = static_cast<int>(floorf(py / dy));
@@ -5316,15 +5332,18 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
             // Stencil overhangs an open (Transmitting / Lysmer / Terminate) boundary:
             // shift v_pic back from the active centroid to the P2G scatter center (x_p + geom_delta)
             // using the particle's affine gradient B_p, and preserve B_p with zero artificial boundary strain.
-            if (velocity_scheme == 0) {
+            const bool has_B_p = (soa.B[0][0] != nullptr);
+            if (velocity_scheme == 0 && has_B_p) {
                 v_pic_x -= soa.B[0][0][p_idx] * shift_x + soa.B[0][1][p_idx] * shift_y + soa.B[0][2][p_idx] * shift_z;
                 v_pic_y -= soa.B[1][0][p_idx] * shift_x + soa.B[1][1][p_idx] * shift_y + soa.B[1][2][p_idx] * shift_z;
                 v_pic_z -= soa.B[2][0][p_idx] * shift_x + soa.B[2][1][p_idx] * shift_y + soa.B[2][2][p_idx] * shift_z;
             }
             for (int r = 0; r < 3; ++r) {
                 for (int c = 0; c < 3; ++c) {
-                    B_new[r][c] = soa.B[r][c][p_idx];
-                    L_new[r][c] = 0.5f * (soa.B[r][c][p_idx] - soa.B[c][r][p_idx]);
+                    const float b_rc = has_B_p ? soa.B[r][c][p_idx] : 0.0f;
+                    const float b_cr = has_B_p ? soa.B[c][r][p_idx] : 0.0f;
+                    B_new[r][c] = b_rc;
+                    L_new[r][c] = 0.5f * (b_rc - b_cr);
                     L_work[r][c] = 0.0f;
                     L_bard[r][c] = 0.0f;
                 }
@@ -5424,10 +5443,13 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                         diag_mask |= (1u << 10);
                         if (!diag_is_failed) diag_mask |= (1u << 11);
                         if (diag_contact_any) diag_mask |= (1u << 12);
+                        const bool has_B_fb = (soa.B[0][0] != nullptr);
                         for (int r = 0; r < 3; ++r) {
                             for (int c = 0; c < 3; ++c) {
-                                B_new[r][c] = soa.B[r][c][p_idx];
-                                L_new[r][c] = 0.5f * (soa.B[r][c][p_idx] - soa.B[c][r][p_idx]);
+                                const float b_rc = has_B_fb ? soa.B[r][c][p_idx] : 0.0f;
+                                const float b_cr = has_B_fb ? soa.B[c][r][p_idx] : 0.0f;
+                                B_new[r][c] = b_rc;
+                                L_new[r][c] = 0.5f * (b_rc - b_cr);
                                 L_dv[r][c] = 0.0f;
                                 L_bard[r][c] = 0.0f;
                             }
@@ -5680,7 +5702,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
         for (int c = 0; c < 3; ++c) {
             if (fabsf(B_new[r][c]) > max_B || fabsf(L_new[r][c]) > max_B) diag_mask |= (1u << 17);
             float b_val = fminf(fmaxf(B_new[r][c], -max_B), max_B);
-            soa.B[r][c][p_idx] = (velocity_scheme == 0) ? b_val : 0.0f;
+            if (soa.B[r][c]) soa.B[r][c][p_idx] = (velocity_scheme == 0) ? b_val : 0.0f;
             float l_val = fminf(fmaxf(L_new[r][c], -max_B), max_B);
             if constexpr (!FUSE_STRESS) {
                 if (soa.L_grad[r][c] && soa.L_grad[r][c] != soa.B[r][c]) {
@@ -5697,7 +5719,7 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
     }
 
     double ke_aff_g2p_diag = 0.0;
-    if (d_diag_energy_cum != nullptr && velocity_scheme == 0 && weight_sum > 1.0e-7f) {
+    if (d_diag_energy_cum != nullptr && velocity_scheme == 0 && soa.B[0][0] != nullptr && weight_sum > 1.0e-7f) {
         double Dc00 = static_cast<double>(sum_wxx * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_x_diag);
         double Dc01 = static_cast<double>(sum_wxy * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_y_diag);
         double Dc02 = static_cast<double>(sum_wxz * inv_w_diag) - static_cast<double>(delta_x_diag) * static_cast<double>(delta_z_diag);
@@ -5799,9 +5821,11 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
                 if (soa.state) soa.state[p_idx] = 2;
                 soa.m[p_idx] = 0.0f;
                 soa.v[0][p_idx] = 0.0f; soa.v[1][p_idx] = 0.0f; soa.v[2][p_idx] = 0.0f;
-                for (int r = 0; r < 3; ++r) {
-                    for (int c = 0; c < 3; ++c) {
-                        soa.B[r][c][p_idx] = 0.0f;
+                if (soa.B[0][0]) {
+                    for (int r = 0; r < 3; ++r) {
+                        for (int c = 0; c < 3; ++c) {
+                            soa.B[r][c][p_idx] = 0.0f;
+                        }
                     }
                 }
                 store_particle_stress_isotropic(soa, p_idx, 0.0f);
@@ -5820,9 +5844,11 @@ __device__ inline void g2p_device_impl(MPMParticle3DSoA soa, int num_particles,
             if (soa.state) soa.state[p_idx] = 2;
             soa.m[p_idx] = 0.0f;
             soa.v[0][p_idx] = 0.0f; soa.v[1][p_idx] = 0.0f; soa.v[2][p_idx] = 0.0f;
-            for (int r = 0; r < 3; ++r) {
-                for (int c = 0; c < 3; ++c) {
-                    soa.B[r][c][p_idx] = 0.0f;
+            if (soa.B[0][0]) {
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 3; ++c) {
+                        soa.B[r][c][p_idx] = 0.0f;
+                    }
                 }
             }
             store_particle_stress_isotropic(soa, p_idx, 0.0f);
@@ -6008,7 +6034,7 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
     const float V_lp_prev = fminf(V_prev_step, V_lp_cap_pre);
     const float V_lp_cur_pre = fminf(V_p, V_lp_cap_pre);
 
-    if (is_gimp && fabsf(tr_deps) > 1.0e-12f && V_lp_cur_pre != V_lp_prev) {
+    if (is_gimp && soa.lp[0] && fabsf(tr_deps) > 1.0e-12f && V_lp_cur_pre != V_lp_prev) {
         if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_prev > 1.0e-30f) {
             float lp_scale = cbrtf(V_lp_cur_pre / V_lp_prev);
             soa.lp[0][p_idx] *= lp_scale; soa.lp[1][p_idx] *= lp_scale; soa.lp[2][p_idx] *= lp_scale;
@@ -6137,7 +6163,7 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
             float V_hyper = fminf(fmaxf(st.J * V0_p, V_min_limit), V_max_limit);
             soa.V[p_idx] = V_hyper;
             float V_lp_hyper = fminf(V_hyper, V_lp_cap_now);
-            if (is_gimp && V_lp_hyper != V_lp_cur_pre) {
+            if (is_gimp && soa.lp[0] && V_lp_hyper != V_lp_cur_pre) {
                 if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
                     float lp_scale = cbrtf(V_lp_hyper / V_lp_cur_pre);
                     soa.lp[0][p_idx] *= lp_scale; soa.lp[1][p_idx] *= lp_scale; soa.lp[2][p_idx] *= lp_scale;
@@ -6149,7 +6175,7 @@ __device__ inline void update_particle_stress_constitutive(int p_idx, float dt, 
                 soa.lp[1][p_idx] = fminf(fmaxf(soa.lp[1][p_idx], 1.0e-4f * hy_lp), 0.5f * hy_lp);
                 soa.lp[2][p_idx] = fminf(fmaxf(soa.lp[2][p_idx], 1.0e-4f * hz_lp), 0.5f * hz_lp);
             }
-        } else if (is_gimp) {
+        } else if (is_gimp && soa.lp[0]) {
             const float V_lp_final = fminf(V_p, V_lp_cap_now);
             if (V_lp_final != V_lp_cur_pre) {
                 if (soa.lp[0][p_idx] > 0.0f && soa.lp[1][p_idx] > 0.0f && soa.lp[2][p_idx] > 0.0f && V_lp_cur_pre > 1.0e-30f) {
@@ -6991,9 +7017,12 @@ __global__ void kernel_tl_extract_spatial_contact_3d(
         const int min_off = (eff_scheme == 1 || eff_scheme == 4) ? -2 : -1;
         const int max_off = (eff_scheme == 1 || eff_scheme == 4) ? 2 : 1;
         float Sx[5], dSx[5], Sy[5], dSy[5], Sz[5], dSz[5];
-        tlmpm_eval_1d_stencil(eff_scheme, px, base_i, dx, soa.lp[0][p_idx], min_off, max_off, Sx, dSx);
-        tlmpm_eval_1d_stencil(eff_scheme, py, base_j, dy, soa.lp[1][p_idx], min_off, max_off, Sy, dSy);
-        tlmpm_eval_1d_stencil(eff_scheme, pz, base_k, dz, soa.lp[2][p_idx], min_off, max_off, Sz, dSz);
+        const float lpx_tl = soa.lp[0] ? soa.lp[0][p_idx] : (0.25f * dx);
+        const float lpy_tl = soa.lp[1] ? soa.lp[1][p_idx] : (0.25f * dy);
+        const float lpz_tl = soa.lp[2] ? soa.lp[2][p_idx] : (0.25f * dz);
+        tlmpm_eval_1d_stencil(eff_scheme, px, base_i, dx, lpx_tl, min_off, max_off, Sx, dSx);
+        tlmpm_eval_1d_stencil(eff_scheme, py, base_j, dy, lpy_tl, min_off, max_off, Sy, dSy);
+        tlmpm_eval_1d_stencil(eff_scheme, pz, base_k, dz, lpz_tl, min_off, max_off, Sz, dSz);
         for (int oi = min_off; oi <= max_off; ++oi) {
             int i = base_i + oi; if (i < 0 || i >= nx) continue;
             float sx = Sx[oi - min_off]; if (sx <= 1.0e-7f) continue;
@@ -7482,8 +7511,8 @@ __global__ void kernel_tl_g2p_stress_3d(
     };
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
-            soa.B[r][c][p_idx] = (velocity_scheme == 0) ? L_mat[r][c] : 0.0f;
-            if (soa.L_grad[r][c]) soa.L_grad[r][c][p_idx] = L_mat[r][c];
+            if (soa.B[r][c]) soa.B[r][c][p_idx] = (velocity_scheme == 0) ? L_mat[r][c] : 0.0f;
+            if (soa.L_grad[r][c] && soa.L_grad[r][c] != soa.B[r][c]) soa.L_grad[r][c][p_idx] = L_mat[r][c];
         }
     }
 
@@ -7533,7 +7562,7 @@ __global__ void kernel_stress_update_3d(MPMParticle3DSoA soa, int num_particles,
     float L[3][3];
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
-            L[r][c] = soa.L_grad[r][c][p_idx];
+            L[r][c] = soa.L_grad[r][c] ? soa.L_grad[r][c][p_idx] : 0.0f;
         }
     }
 
@@ -7636,6 +7665,9 @@ __device__ inline void copy_particle_soa(MPMParticle3DSoA soa, int dst, int src)
             }
         }
     }
+    if (soa.lp[0]) soa.lp[0][dst] = soa.lp[0][src];
+    if (soa.lp[1]) soa.lp[1][dst] = soa.lp[1][src];
+    if (soa.lp[2]) soa.lp[2][dst] = soa.lp[2][src];
     if (soa.m) soa.m[dst] = soa.m[src];
     if (soa.V0) soa.V0[dst] = soa.V0[src];
     if (soa.V) soa.V[dst] = soa.V[src];
@@ -8069,18 +8101,39 @@ void MPMSolver3DCUDA::setSparseGridMode(bool sparse) {
 }
 
 void MPMSolver3DCUDA::allocateSoABuffer(size_t count) {
-    m_soa_has_F_total = hasHyperelasticMaterial();
-    m_soa_has_hill_axes = hasHill48Material();
-    const size_t extra_floats = (m_soa_has_F_total ? 9ULL : 0ULL) + (m_soa_has_hill_axes ? 6ULL : 0ULL);
-    // 3(x) + 3(v) + 6(sigma_voigt) + 9(B) + 3(lp) + 14(m..contact_radius, ep_nl_prev) = 38 base floats (+ optional F_total/hill_axes)
-    // + 5 ints = 172 base bytes per particle
-    size_t required_bytes = count * ((38ULL + extra_floats) * sizeof(float) + 5ULL * sizeof(int));
+    const uint32_t mask = computeSoAChannelMask();
+    m_soa_channel_mask = mask;
+    m_soa_has_F_total = ((mask & SOA_CH_F_TOTAL) != 0u);
+    m_soa_has_hill_axes = ((mask & SOA_CH_HILL_AXES) != 0u);
+
+    // Core float channels: 3(x) + 3(v) + 6(sigma_voigt) + 7(m, V0, V, e_int, temperature, ep_bar, damage) = 19 floats (76 B)
+    // Optional float channels allocated ONLY when required by active scheme/materials:
+    size_t num_floats = 19ULL;
+    if (mask & SOA_CH_B)              num_floats += 9ULL;
+    if (mask & SOA_CH_LP)             num_floats += 3ULL;
+    if (mask & SOA_CH_EP_NL_PREV)     num_floats += 1ULL;
+    if (mask & SOA_CH_WEIBULL)        num_floats += 1ULL;
+    if (mask & SOA_CH_CONTACT_RADIUS) num_floats += 1ULL;
+    if (mask & SOA_CH_T_ARRIVAL)      num_floats += 1ULL;
+    if (mask & SOA_CH_S_SHOCK)        num_floats += 1ULL;
+    if (mask & SOA_CH_V_MIN)          num_floats += 1ULL;
+    if (mask & SOA_CH_LAMBDA)         num_floats += 1ULL;
+    if (mask & SOA_CH_F_TOTAL)        num_floats += 9ULL;
+    if (mask & SOA_CH_HILL_AXES)      num_floats += 6ULL;
+
+    // 4 compact uint8_t metadata channels at end: has_failed, object_id, state, material_id (4 B/particle)
+    size_t required_bytes = count * (num_floats * sizeof(float) + 4ULL * sizeof(uint8_t));
     if (required_bytes > m_allocated_soa_bytes) {
-        if (d_soa_buffer) cudaFree(d_soa_buffer);
+        if (d_soa_buffer) {
+            cudaFree(d_soa_buffer);
+            d_soa_buffer = nullptr;
+            m_allocated_soa_bytes = 0;
+        }
         CUDA_CHECK_ALLOC(cudaMalloc(&d_soa_buffer, required_bytes), "Allocating d_soa_buffer (" + std::to_string(required_bytes) + " bytes)");
         m_allocated_soa_bytes = required_bytes;
     }
 
+    d_soa = MPMParticle3DSoA{};
     float* fptr = static_cast<float*>(d_soa_buffer);
     d_soa.x[0] = fptr; fptr += count;
     d_soa.x[1] = fptr; fptr += count;
@@ -8106,55 +8159,48 @@ void MPMSolver3DCUDA::allocateSoABuffer(size_t count) {
     d_soa.sigma[1][2] = d_soa.sigma[2][1] = d_soa.sigma_voigt[4];
     d_soa.sigma[2][0] = d_soa.sigma[0][2] = d_soa.sigma_voigt[5];
 
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c) {
-            d_soa.B[r][c] = fptr; fptr += count;
-            d_soa.L_grad[r][c] = d_soa.B[r][c]; // Alias L_grad to B to eliminate 9 redundant float arrays
-        }
-    }
-
-    // Per-axis particle half-extents lp[0..2] (supports anisotropic boxes and aspect ratios)
-    d_soa.lp[0] = fptr; fptr += count;
-    d_soa.lp[1] = fptr; fptr += count;
-    d_soa.lp[2] = fptr; fptr += count;
-
     d_soa.m = fptr; fptr += count;
     d_soa.V0 = fptr; fptr += count;
     d_soa.V = fptr; fptr += count;
     d_soa.e_int = fptr; fptr += count;
     d_soa.temperature = fptr; fptr += count;
     d_soa.ep_bar = fptr; fptr += count;
-    d_soa.ep_nl_prev = fptr; fptr += count;
     d_soa.damage = fptr; fptr += count;
-    d_soa.lambda = fptr; fptr += count;
-    d_soa.t_arrival = fptr; fptr += count;
-    d_soa.v_min = fptr; fptr += count;
-    d_soa.s_shock = fptr; fptr += count;
-    d_soa.weibull_factor = fptr; fptr += count;
-    d_soa.contact_radius = fptr; fptr += count;
 
-    int* iptr = reinterpret_cast<int*>(fptr);
-    d_soa.has_failed = iptr; iptr += count;
-    d_soa.object_id = iptr; iptr += count;
-    d_soa.state = iptr; iptr += count;
-    d_soa.cluster_id = iptr; iptr += count;
-    d_soa.material_id = iptr; iptr += count;
-
-    for (int k = 0; k < 9; ++k) d_soa.F_total[k] = nullptr;
-    for (int k = 0; k < 6; ++k) d_soa.hill_axes[k] = nullptr;
-    float* aux_fptr = reinterpret_cast<float*>(iptr);
-    if (m_soa_has_F_total) {
-        for (int k = 0; k < 9; ++k) {
-            d_soa.F_total[k] = aux_fptr;
-            aux_fptr += count;
+    if (mask & SOA_CH_B) {
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                d_soa.B[r][c] = fptr; fptr += count;
+                d_soa.L_grad[r][c] = d_soa.B[r][c];
+            }
         }
     }
-    if (m_soa_has_hill_axes) {
-        for (int k = 0; k < 6; ++k) {
-            d_soa.hill_axes[k] = aux_fptr;
-            aux_fptr += count;
-        }
+    if (mask & SOA_CH_LP) {
+        d_soa.lp[0] = fptr; fptr += count;
+        d_soa.lp[1] = fptr; fptr += count;
+        d_soa.lp[2] = fptr; fptr += count;
     }
+    if (mask & SOA_CH_EP_NL_PREV)     { d_soa.ep_nl_prev = fptr; fptr += count; }
+    if (mask & SOA_CH_WEIBULL)        { d_soa.weibull_factor = fptr; fptr += count; }
+    if (mask & SOA_CH_CONTACT_RADIUS) { d_soa.contact_radius = fptr; fptr += count; }
+    if (mask & SOA_CH_T_ARRIVAL)      { d_soa.t_arrival = fptr; fptr += count; }
+    if (mask & SOA_CH_S_SHOCK)        { d_soa.s_shock = fptr; fptr += count; }
+    if (mask & SOA_CH_V_MIN)          { d_soa.v_min = fptr; fptr += count; }
+    if (mask & SOA_CH_LAMBDA)         { d_soa.lambda = fptr; fptr += count; }
+    if (mask & SOA_CH_F_TOTAL) {
+        for (int k = 0; k < 9; ++k) { d_soa.F_total[k] = fptr; fptr += count; }
+    }
+    if (mask & SOA_CH_HILL_AXES) {
+        for (int k = 0; k < 6; ++k) { d_soa.hill_axes[k] = fptr; fptr += count; }
+    }
+
+    // Compact 1-byte metadata arrays placed after all float arrays (preserves 4-byte alignment of all floats)
+    uint8_t* u8ptr = reinterpret_cast<uint8_t*>(fptr);
+    d_soa.has_failed  = u8ptr; u8ptr += count;
+    d_soa.object_id   = u8ptr; u8ptr += count;
+    d_soa.state       = u8ptr; u8ptr += count;
+    d_soa.material_id = u8ptr; u8ptr += count;
+    d_soa.cluster_id  = nullptr;
 }
 
 void MPMSolver3DCUDA::freeSoABuffer() {
@@ -8164,6 +8210,7 @@ void MPMSolver3DCUDA::freeSoABuffer() {
     }
     d_soa = MPMParticle3DSoA{};
     m_allocated_soa_bytes = 0;
+    m_soa_channel_mask = 0;
     m_soa_has_F_total = false;
     m_soa_has_hill_axes = false;
 }
@@ -8231,6 +8278,19 @@ void MPMSolver3DCUDA::uploadAoS2SoA() {
         m_allocated_temp_aos_particles = chunk_capacity;
     }
 
+    // Cache representative particle masses before host mirror can be released
+    {
+        float min_m = 1.0e30f;
+        const size_t scan_n = std::min(count, static_cast<size_t>(10000));
+        for (size_t pi = 0; pi < scan_n; ++pi) {
+            if (m_host_particles[pi].m > 0.0f && m_host_particles[pi].m < min_m) {
+                min_m = m_host_particles[pi].m;
+            }
+        }
+        m_cached_min_particle_mass = (min_m < 1.0e29f) ? min_m : 0.001f;
+        m_cached_first_particle_mass = (m_host_particles[0].m > 0.0f) ? m_host_particles[0].m : m_cached_min_particle_mass;
+    }
+
     int threads = 256;
     for (size_t offset = 0; offset < count; offset += chunk_capacity) {
         size_t cur_chunk = std::min(chunk_capacity, count - offset);
@@ -8240,6 +8300,11 @@ void MPMSolver3DCUDA::uploadAoS2SoA() {
     }
     cudaDeviceSynchronize();
     if (d_aux_staging) cudaFree(d_aux_staging);
+    if (d_temp_aos_particles) {
+        cudaFree(d_temp_aos_particles);
+        d_temp_aos_particles = nullptr;
+        m_allocated_temp_aos_particles = 0;
+    }
     m_num_active_particles = count;
 }
 
@@ -8273,9 +8338,13 @@ int MPMSolver3DCUDA::compactTerminatedParticlesDevice() {
         return 0;
     }
 
+    int* d_comp_tmp = nullptr;
+    CUDA_CHECK_ALLOC(cudaMalloc(&d_comp_tmp, current_count * 2ULL * sizeof(int)),
+                     "Allocating transient d_compaction_indices");
+
     cudaMemsetAsync(d_compaction_counters, 0, 2 * sizeof(int));
-    int* d_holes = d_compaction_indices;
-    int* d_sources = d_compaction_indices + current_count;
+    int* d_holes = d_comp_tmp;
+    int* d_sources = d_comp_tmp + current_count;
 
     kernel_gather_holes_and_sources<<<blocks, threads>>>(
         d_soa, static_cast<int>(current_count), active_target,
@@ -8290,6 +8359,7 @@ int MPMSolver3DCUDA::compactTerminatedParticlesDevice() {
         kernel_compact_particles<<<move_blocks, threads>>>(d_soa, d_holes, d_sources, num_moves);
         cudaDeviceSynchronize();
     }
+    cudaFree(d_comp_tmp);
 
     m_num_active_particles = active_target;
     return active_target;
@@ -8300,8 +8370,10 @@ void MPMSolver3DCUDA::downloadSoA2AoS() {
     size_t count = (m_num_active_particles > 0) ? m_num_active_particles : m_host_particles.size();
     if (count == 0 || !d_soa_buffer) return;
 
-    compactTerminatedParticlesDevice();
-    count = m_num_active_particles;
+    if (!d_tl_particles) {
+        compactTerminatedParticlesDevice();
+    }
+    count = (m_num_active_particles > 0) ? m_num_active_particles : m_host_particles.size();
     if (count == 0) {
         m_host_particles.clear();
         m_host_aux_states.clear();
@@ -8318,6 +8390,9 @@ void MPMSolver3DCUDA::downloadSoA2AoS() {
     } else {
         m_host_aux_states.clear();
     }
+
+    // Resize host buffer BEFORE chunked download so released host mirrors materialize cleanly
+    m_host_particles.resize(count);
 
     // Bound staging buffer to 65536 particles (~14 MB max) to prevent unbounded GPU memory allocations
     constexpr size_t MAX_AOS_CHUNK_SIZE = 65536;
@@ -8341,11 +8416,27 @@ void MPMSolver3DCUDA::downloadSoA2AoS() {
         cudaMemcpy(m_host_aux_states.data(), d_aux_staging, count * sizeof(MPMParticleAux3D), cudaMemcpyDeviceToHost);
         cudaFree(d_aux_staging);
     }
-    m_host_particles.resize(count);
+    if (d_temp_aos_particles) {
+        cudaFree(d_temp_aos_particles);
+        d_temp_aos_particles = nullptr;
+        m_allocated_temp_aos_particles = 0;
+    }
+}
+
+void MPMSolver3DCUDA::releaseHostParticleMirror() {
+    if (m_host_particles.capacity() > 0) {
+        std::vector<MPMParticle3D>().swap(m_host_particles);
+    }
+    if (m_host_aux_states.capacity() > 0) {
+        std::vector<MPMParticleAux3D>().swap(m_host_aux_states);
+    }
+#ifdef __linux__
+    malloc_trim(0);
+#endif
 }
 
 void MPMSolver3DCUDA::allocateDeviceMemory() {
-    size_t num_particles = m_host_particles.size();
+    size_t num_particles = std::max(m_host_particles.size(), m_num_active_particles);
     size_t num_materials = m_material_tables.size();
 
     size_t num_grid_nodes = 0;
@@ -8414,10 +8505,9 @@ void MPMSolver3DCUDA::allocateDeviceMemory() {
     if (num_grid_nodes > m_allocated_grid_nodes) {
         // Free-Before-Reallocate to avoid double-allocation VRAM spike
         if (d_grid) { cudaFree(d_grid); d_grid = nullptr; }
-        if (d_grid_n) { cudaFree(d_grid_n); d_grid_n = nullptr; }
         m_allocated_grid_nodes = 0;
 
-        size_t req_bytes = num_grid_nodes * (sizeof(MPMGridNode3D) + sizeof(float));
+        size_t req_bytes = num_grid_nodes * sizeof(MPMGridNode3D);
         size_t free_vram = 0, total_vram = 0;
         if (cudaMemGetInfo(&free_vram, &total_vram) == cudaSuccess) {
             constexpr size_t kHeadroomBytes = 512ULL * 1024ULL * 1024ULL;
@@ -8431,25 +8521,18 @@ void MPMSolver3DCUDA::allocateDeviceMemory() {
             }
         }
         CUDA_CHECK_ALLOC(cudaMalloc(&d_grid, num_grid_nodes * sizeof(MPMGridNode3D)), "Allocating d_grid (" + std::to_string(num_grid_nodes) + " nodes)");
-        CUDA_CHECK_ALLOC(cudaMalloc(&d_grid_n, num_grid_nodes * sizeof(float)), "Allocating d_grid_n (" + std::to_string(num_grid_nodes) + " floats)");
         cudaMemset(d_grid, 0, num_grid_nodes * sizeof(MPMGridNode3D));
         m_allocated_grid_nodes = num_grid_nodes;
     }
 
-    const bool need_F_total = hasHyperelasticMaterial();
-    const bool need_hill_axes = hasHill48Material();
+    const uint32_t want_soa_mask = computeSoAChannelMask();
     if (num_particles > m_allocated_particles ||
-        (num_particles > 0 && (need_F_total != m_soa_has_F_total || need_hill_axes != m_soa_has_hill_axes))) {
+        (num_particles > 0 && want_soa_mask != m_soa_channel_mask)) {
         const size_t target_cap = std::max(num_particles, m_allocated_particles);
         allocateSoABuffer(target_cap);
         m_allocated_particles = target_cap;
     }
 
-    if (num_particles * 2 > m_allocated_compaction_indices) {
-        if (d_compaction_indices) cudaFree(d_compaction_indices);
-        CUDA_CHECK_ALLOC(cudaMalloc(&d_compaction_indices, num_particles * 2 * sizeof(int)), "Allocating d_compaction_indices");
-        m_allocated_compaction_indices = num_particles * 2;
-    }
     if (!d_compaction_counters) {
         CUDA_CHECK_ALLOC(cudaMalloc(&d_compaction_counters, 2 * sizeof(int)), "Allocating d_compaction_counters");
     }
@@ -8557,13 +8640,13 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
 
         // Grow sparse tile pool (and hash directory if needed) using Free-Before-Reallocate + live cudaMemGetInfo
         size_t needed_sz = static_cast<size_t>(needed_tiles);
-        size_t new_cap = std::max(needed_sz + needed_sz / 2, m_tile_capacity + m_tile_capacity / 2);
+        size_t new_cap = std::max(needed_sz + std::max<size_t>(64, needed_sz / 5), m_tile_capacity + std::max<size_t>(64, m_tile_capacity / 5));
         new_cap = std::max(std::min(new_cap, total_tiles), needed_sz);
 
         if (d_grid) { cudaFree(d_grid); d_grid = nullptr; }
-        if (d_grid_n) { cudaFree(d_grid_n); d_grid_n = nullptr; }
         if (d_active_nodes) { cudaFree(d_active_nodes); d_active_nodes = nullptr; m_allocated_active_nodes = 0; }
         if (d_active_tiles) { cudaFree(d_active_tiles); d_active_tiles = nullptr; m_allocated_active_tiles = 0; }
+        if (d_plastic_strain_tmp) { cudaFree(d_plastic_strain_tmp); d_plastic_strain_tmp = nullptr; m_allocated_ep_tmp = 0; }
         if (d_f_ext_fsi) { cudaFree(d_f_ext_fsi); d_f_ext_fsi = nullptr; m_allocated_f_ext_fsi = 0; m_fsi_forces_active = false; }
         if (m_contact_method == MPMContactMethod::MultiVelocityBardenhagen) {
             if (d_mat_tag) { cudaFree(d_mat_tag); d_mat_tag = nullptr; m_allocated_mat_tag_bytes = 0; }
@@ -8574,7 +8657,14 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
             }
         }
 
-        const size_t bytes_per_node = sizeof(MPMGridNode3D) + sizeof(float) + sizeof(uint64_t) +
+        bool needs_ep_tmp = m_smooth_plastic_strain;
+        if (!needs_ep_tmp) {
+            for (const auto& mt : m_material_tables) {
+                if (mt.smooth_plastic_strain > 0) { needs_ep_tmp = true; break; }
+            }
+        }
+        const size_t bytes_per_node = sizeof(MPMGridNode3D) + sizeof(uint64_t) +
+            (needs_ep_tmp ? sizeof(float) : 0) +
             ((m_contact_method == MPMContactMethod::MultiVelocityBardenhagen) ? sizeof(int) : 0);
         const size_t bytes_per_tile = 512ULL * bytes_per_node + sizeof(int);
         size_t free_vram = 0, total_vram = 0;
@@ -8612,7 +8702,6 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
         m_tile_capacity = new_cap;
         m_allocated_grid_nodes = new_nodes;
         CUDA_CHECK_ALLOC(cudaMalloc(&d_grid, new_nodes * sizeof(MPMGridNode3D)), "Reallocating sparse d_grid");
-        CUDA_CHECK_ALLOC(cudaMalloc(&d_grid_n, new_nodes * sizeof(float)), "Reallocating sparse d_grid_n");
         CUDA_CHECK_ALLOC(cudaMalloc(&d_active_tiles, new_cap * sizeof(int)), "Reallocating d_active_tiles");
         m_allocated_active_tiles = new_cap;
         cudaMemset(d_grid, 0, new_nodes * sizeof(MPMGridNode3D));
@@ -8658,12 +8747,13 @@ void MPMSolver3DCUDA::uploadMaterialTableToDevice() {
 size_t MPMSolver3DCUDA::getAllocatedVRAM() const {
     size_t total = 0;
     total += m_allocated_grid_nodes * sizeof(MPMGridNode3D); // d_grid
-    total += m_allocated_grid_nodes * sizeof(float);          // d_grid_n (helper)
     total += m_allocated_soa_bytes;                            // d_soa_buffer (SoA)
     total += m_allocated_material_tables * sizeof(MaterialTable3D); // d_material_tables
     total += m_allocated_active_nodes * sizeof(uint64_t);      // d_active_nodes
     total += m_allocated_compaction_indices * sizeof(int);     // d_compaction_indices
     total += m_allocated_f_ext_fsi * sizeof(float);             // d_f_ext_fsi
+    total += m_allocated_zonal_ghost_p * sizeof(float);         // d_zonal_ghost_p
+    total += m_allocated_ep_tmp * sizeof(float);                // d_plastic_strain_tmp
     total += m_allocated_temp_aos_particles * sizeof(MPMParticle3D); // d_temp_aos_particles
     total += m_allocated_slice_buf;                             // d_telemetry_slice_buf
     total += m_allocated_telemetry_particle_bytes;              // d_telemetry_particle_buf
@@ -8673,6 +8763,14 @@ size_t MPMSolver3DCUDA::getAllocatedVRAM() const {
     total += m_allocated_tile_hash_cap * (sizeof(uint64_t) + sizeof(int)); // d_tile_hash_keys/vals (sparse hash mode)
     total += m_allocated_active_tiles * sizeof(int);            // d_active_tiles (sparse mode)
     total += m_allocated_dfgs_nodes * sizeof(DFGSNode3D);       // d_dfgs_grid
+    total += m_allocated_tl_bodies * sizeof(TLMPMBodyInfo3D);   // d_tl_bodies
+    total += m_allocated_tl_ref_nodes * sizeof(TLMPMRefNode3D); // d_tl_ref_grid
+    if (d_tl_dfgs) total += m_allocated_tl_ref_nodes * sizeof(TLMPMDFGSNode3D);
+    total += m_allocated_tl_particles * sizeof(TLMPMParticleState3D); // d_tl_particles
+    total += m_allocated_tl_spatial_nodes * 8ULL * sizeof(float); // d_tl_spatial_mp
+    total += m_allocated_mat_tl_entries * 8ULL * sizeof(float); // d_mat_tl_mp
+    if (d_dem_cell_head) total += DEM_HASH_TABLE_SIZE * sizeof(int);
+    total += m_allocated_dem_particles * sizeof(int);           // d_dem_particle_next
     if (d_dfgs_any_split) total += 14 * sizeof(int);
     if (d_telemetry_particle_count) total += sizeof(int);
     if (d_num_active_tiles) total += sizeof(int);
@@ -8958,7 +9056,6 @@ void MPMSolver3DCUDA::tlStepSingleOrDualDevice(int num_particles, float dt, floa
 
 void MPMSolver3DCUDA::freeDeviceMemory() {
     if (d_grid) { cudaFree(d_grid); d_grid = nullptr; }
-    if (d_grid_n) { cudaFree(d_grid_n); d_grid_n = nullptr; }
     if (d_tile_table) { cudaFree(d_tile_table); d_tile_table = nullptr; }
     if (d_tile_hash_keys) { cudaFree(d_tile_hash_keys); d_tile_hash_keys = nullptr; }
     if (d_tile_hash_vals) { cudaFree(d_tile_hash_vals); d_tile_hash_vals = nullptr; }
@@ -9187,6 +9284,9 @@ void MPMSolver3DCUDA::setContactMethod(MPMContactMethod method) {
 void MPMSolver3DCUDA::setObjectMaterialMapping(const std::vector<int>& obj_to_mat, int num_materials) {
     m_object_to_mat = obj_to_mat;
     m_num_materials = std::max(1, num_materials);
+    if (m_host_particles.empty() && m_num_active_particles > 0 && d_soa_buffer && !m_device_dirty) {
+        downloadSoA2AoS();
+    }
     for (auto& p : m_host_particles) {
         if (p.object_id >= 0 && p.object_id < static_cast<int>(m_object_to_mat.size())) {
             p.material_id = m_object_to_mat[p.object_id];
@@ -9261,16 +9361,17 @@ void MPMSolver3DCUDA::addBoxObject(int obj_id, float pos_x, float pos_y, float p
                                     MPMParticleDistribution particle_dist, MPMBoundaryFilling boundary_fill,
                                     float rot_x, float rot_y, float rot_z,
                                     float clip_z_min, float clip_z_max) {
-    if (d_soa_buffer && !m_host_particles.empty() && !m_device_dirty && m_step_count > 0) {
+    if (d_soa_buffer && (m_num_active_particles > 0 || !m_host_particles.empty()) && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         downloadSoA2AoS();
     }
     MPMSolver3D cpu_solver;
     cpu_solver.setDomainGeometry(m_dx, m_dy, m_dz, m_xmin, m_ymin, m_zmin, m_nx, m_ny, m_nz);
+    cpu_solver.getParticles().swap(m_host_particles);
     cpu_solver.addBoxObject(obj_id, pos_x, pos_y, pos_z, size_x, size_y, size_z,
                             vel_x, vel_y, vel_z, angular_vel_x, angular_vel_y, angular_vel_z,
                             density, E, nu, yield_stress, hardening, failure_strain, tensile_failure_stress, ppc, particle_dist, boundary_fill,
                             rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
-    m_host_particles.insert(m_host_particles.end(), cpu_solver.getParticles().begin(), cpu_solver.getParticles().end());
+    cpu_solver.getParticles().swap(m_host_particles);
     if (obj_id >= static_cast<int>(m_material_tables.size())) {
         m_material_tables.resize(obj_id + 1);
     }
@@ -9287,16 +9388,17 @@ void MPMSolver3DCUDA::addSphereObject(int obj_id, float pos_x, float pos_y, floa
                                        MPMParticleDistribution particle_dist, MPMBoundaryFilling boundary_fill,
                                        float rot_x, float rot_y, float rot_z,
                                        float clip_z_min, float clip_z_max) {
-    if (d_soa_buffer && !m_host_particles.empty() && !m_device_dirty && m_step_count > 0) {
+    if (d_soa_buffer && (m_num_active_particles > 0 || !m_host_particles.empty()) && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         downloadSoA2AoS();
     }
     MPMSolver3D cpu_solver;
     cpu_solver.setDomainGeometry(m_dx, m_dy, m_dz, m_xmin, m_ymin, m_zmin, m_nx, m_ny, m_nz);
+    cpu_solver.getParticles().swap(m_host_particles);
     cpu_solver.addSphereObject(obj_id, pos_x, pos_y, pos_z, radius, inner_radius,
                                vel_x, vel_y, vel_z, angular_vel_x, angular_vel_y, angular_vel_z,
                                density, E, nu, yield_stress, hardening, failure_strain, tensile_failure_stress, ppc, particle_dist, boundary_fill,
                                rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
-    m_host_particles.insert(m_host_particles.end(), cpu_solver.getParticles().begin(), cpu_solver.getParticles().end());
+    cpu_solver.getParticles().swap(m_host_particles);
     if (obj_id >= static_cast<int>(m_material_tables.size())) {
         m_material_tables.resize(obj_id + 1);
     }
@@ -9314,16 +9416,17 @@ void MPMSolver3DCUDA::addCylinderObject(int obj_id, float pos_x, float pos_y, fl
                                           MPMParticleDistribution particle_dist, MPMBoundaryFilling boundary_fill,
                                           float rot_x, float rot_y, float rot_z,
                                           float clip_z_min, float clip_z_max) {
-    if (d_soa_buffer && !m_host_particles.empty() && !m_device_dirty && m_step_count > 0) {
+    if (d_soa_buffer && (m_num_active_particles > 0 || !m_host_particles.empty()) && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         downloadSoA2AoS();
     }
     MPMSolver3D cpu_solver;
     cpu_solver.setDomainGeometry(m_dx, m_dy, m_dz, m_xmin, m_ymin, m_zmin, m_nx, m_ny, m_nz);
+    cpu_solver.getParticles().swap(m_host_particles);
     cpu_solver.addCylinderObject(obj_id, pos_x, pos_y, pos_z, radius, inner_radius, height,
                                 vel_x, vel_y, vel_z, angular_vel_x, angular_vel_y, angular_vel_z,
                                 density, E, nu, yield_stress, hardening, failure_strain, tensile_failure_stress, ppc, particle_dist, boundary_fill,
                                 rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
-    m_host_particles.insert(m_host_particles.end(), cpu_solver.getParticles().begin(), cpu_solver.getParticles().end());
+    cpu_solver.getParticles().swap(m_host_particles);
     if (obj_id >= static_cast<int>(m_material_tables.size())) {
         m_material_tables.resize(obj_id + 1);
     }
@@ -9343,16 +9446,17 @@ void MPMSolver3DCUDA::addSTLObject(int obj_id, const std::string& stl_filepath,
                                     const std::string& voxelization_method,
                                     float rot_x, float rot_y, float rot_z,
                                     const std::string& origin_mode) {
-    if (d_soa_buffer && !m_host_particles.empty() && !m_device_dirty && m_step_count > 0) {
+    if (d_soa_buffer && (m_num_active_particles > 0 || !m_host_particles.empty()) && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         downloadSoA2AoS();
     }
     MPMSolver3D cpu_solver;
     cpu_solver.setDomainGeometry(m_dx, m_dy, m_dz, m_xmin, m_ymin, m_zmin, m_nx, m_ny, m_nz);
+    cpu_solver.getParticles().swap(m_host_particles);
     cpu_solver.addSTLObject(obj_id, stl_filepath, pos_x, pos_y, pos_z, scale_x, scale_y, scale_z,
                             vel_x, vel_y, vel_z, angular_vel_x, angular_vel_y, angular_vel_z,
                             density, E, nu, yield_stress, hardening, failure_strain, tensile_failure_stress, ppc, particle_dist, boundary_fill, voxelization_method,
                             rot_x, rot_y, rot_z, origin_mode);
-    m_host_particles.insert(m_host_particles.end(), cpu_solver.getParticles().begin(), cpu_solver.getParticles().end());
+    cpu_solver.getParticles().swap(m_host_particles);
     if (obj_id >= static_cast<int>(m_material_tables.size())) {
         m_material_tables.resize(obj_id + 1);
     }
@@ -9373,17 +9477,20 @@ void MPMSolver3DCUDA::syncToDevice() {
         cudaMemset(d_grid, 0, m_allocated_grid_nodes * sizeof(MPMGridNode3D));
     }
     m_device_dirty = false;
+    if (!m_retain_host_mirror && d_soa_buffer && m_num_active_particles > 0) {
+        releaseHostParticleMirror();
+    }
 }
 
 void MPMSolver3DCUDA::syncToHost() {
-    if (!m_host_particles.empty()) {
+    if (m_num_active_particles > 0 || !m_host_particles.empty()) {
         downloadSoA2AoS();
     }
     syncGridToHost();
 }
 
 void MPMSolver3DCUDA::syncParticlesToHost() {
-    if (!m_host_particles.empty()) {
+    if (m_num_active_particles > 0 || !m_host_particles.empty()) {
         downloadSoA2AoS();
     }
 }
@@ -9782,7 +9889,9 @@ void MPMSolver3DCUDA::launchParticleToGrid(int num_particles, bool use_bardenhag
         ensureTLMPMInitializedDevice();
         if (d_tl_particles && d_tl_ref_grid && d_tl_bodies && m_allocated_tl_ref_nodes > 0) {
             const int blocks_ref = (static_cast<int>(m_allocated_tl_ref_nodes) + threads_per_block - 1) / threads_per_block;
-            const float avg_m_tl = (m_host_particles.empty() ? 1.0f : std::max(1.0e-12f, m_host_particles[0].m));
+            const float avg_m_tl = (m_host_particles.empty()
+                ? std::max(1.0e-12f, m_cached_first_particle_mass)
+                : std::max(1.0e-12f, m_host_particles[0].m));
             cudaMemsetAsync(d_tl_ref_grid, 0, m_allocated_tl_ref_nodes * sizeof(TLMPMRefNode3D));
             TLMPMDFGSNode3D* tl_dfgs_ptr = nullptr;
             if (dfgs_any) {
@@ -9965,7 +10074,7 @@ void MPMSolver3DCUDA::launchParticleToGrid(int num_particles, bool use_bardenhag
 }
 
 void MPMSolver3DCUDA::particleToGridOnly() {
-    if (m_host_particles.empty()) return;
+    if (m_host_particles.empty() && m_num_active_particles == 0) return;
     if (m_device_dirty) syncToDevice();
 
     size_t num_particles = (m_num_active_particles > 0) ? m_num_active_particles : m_host_particles.size();
@@ -9987,7 +10096,7 @@ void MPMSolver3DCUDA::particleToGridOnly() {
 }
 
 void MPMSolver3DCUDA::particleToGridDeviceOnly() {
-    if (m_host_particles.empty()) return;
+    if (m_host_particles.empty() && m_num_active_particles == 0) return;
     if (m_device_dirty) syncToDevice();
 
     size_t num_particles = (m_num_active_particles > 0) ? m_num_active_particles : m_host_particles.size();
@@ -10230,7 +10339,9 @@ __global__ void kernel_scatter_particle_forces_to_grid_3d(
             }
         }
     } else {
-        float lp_x = soa.lp[0][p_idx], lp_y = soa.lp[1][p_idx], lp_z = soa.lp[2][p_idx];
+        float lp_x = soa.lp[0] ? soa.lp[0][p_idx] : (0.25f * dx);
+        float lp_y = soa.lp[1] ? soa.lp[1][p_idx] : (0.25f * dy);
+        float lp_z = soa.lp[2] ? soa.lp[2][p_idx] : (0.25f * dz);
         float Sx_arr[4], Sy_arr[4], Sz_arr[4];
         #pragma unroll
         for (int o = -1; o <= 2; ++o) {
@@ -10279,7 +10390,7 @@ __global__ void kernel_scatter_particle_forces_to_grid_3d(
 
 void MPMSolver3DCUDA::scatterParticleForcesToGridGPU(const float* d_part_forces_xyz, size_t num_particles) {
     if (!d_grid || !d_part_forces_xyz || num_particles == 0) return;
-    int np = static_cast<int>(std::min(num_particles, m_host_particles.size()));
+    int np = static_cast<int>(std::min(num_particles, getParticleCount()));
     if (np <= 0) return;
     int threads = 256;
     int blocks = (np + threads - 1) / threads;
@@ -10592,7 +10703,7 @@ void MPMSolver3DCUDA::applyZonalGhostPressureTraction() {
 }
 
 void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
-    if (m_host_particles.empty()) return;
+    if (m_host_particles.empty() && m_num_active_particles == 0) return;
     if (m_device_dirty) syncToDevice();
 
     m_last_dt = dt;
@@ -10611,7 +10722,7 @@ void MPMSolver3DCUDA::stepWithDt(float dt, bool run_p2g) {
     int blocks_active = (m_num_active_nodes > 0 && d_active_nodes)
                       ? (m_num_active_nodes + threads_per_block - 1) / threads_per_block
                       : blocks_nodes;
-    float avg_p_mass = 0.001f;
+    float avg_p_mass = m_cached_min_particle_mass;
     if (!m_host_particles.empty()) {
         float min_m = 1.0e30f;
         for (size_t pi = 0; pi < std::min(m_host_particles.size(), (size_t)10000); ++pi) {
@@ -11401,7 +11512,7 @@ void MPMSolver3DCUDA::extractSliceToHost(std::vector<float>& out_slice, const st
 }
 
 void MPMSolver3DCUDA::initMaterialHeterogeneity(int obj_id) {
-    if (!m_host_particles.empty() && d_soa_buffer && !m_device_dirty && m_step_count > 0) {
+    if ((m_num_active_particles > 0 || !m_host_particles.empty()) && d_soa_buffer && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         syncParticlesToHost();
     }
     if (obj_id >= 0 && obj_id < static_cast<int>(m_material_tables.size())) {
@@ -11423,7 +11534,7 @@ void MPMSolver3DCUDA::initMaterialHeterogeneity(int obj_id) {
 }
 
 void MPMSolver3DCUDA::seedMottGradyFragments(int obj_id) {
-    if (!m_host_particles.empty() && d_soa_buffer && !m_device_dirty && m_step_count > 0) {
+    if ((m_num_active_particles > 0 || !m_host_particles.empty()) && d_soa_buffer && !m_device_dirty && (m_step_count > 0 || m_host_particles.empty())) {
         syncParticlesToHost();
     }
     Blast::MPMSolver3D cpu_temp;
@@ -11438,7 +11549,7 @@ void MPMSolver3DCUDA::seedMottGradyFragments(int obj_id) {
 }
 
 void MPMSolver3DCUDA::step(float cfl) {
-    if (m_host_particles.empty()) return;
+    if (m_host_particles.empty() && m_num_active_particles == 0) return;
     float dt = computeStepSize(cfl);
     if (m_step_count == 0) {
         dt = 0.5f * dt;
@@ -11450,6 +11561,9 @@ void MPMSolver3DCUDA::step(float cfl) {
 }
 
 void MPMSolver3DCUDA::applyStratifiedInitialCondition(const Blast::Stratified3DParams& strat) {
+    if (m_host_particles.empty() && m_num_active_particles > 0 && d_soa_buffer && !m_device_dirty) {
+        downloadSoA2AoS();
+    }
     if (strat.gravity_z != 0.0) {
         setGravity(0.0f, 0.0f, static_cast<float>(strat.gravity_z));
     }

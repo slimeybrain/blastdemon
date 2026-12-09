@@ -708,6 +708,12 @@ void write_vtk_outputs(int step, double time) {
                 std::string step_xdmf_filename = out_dir + "/" + global_vtk_config.custom_filename + "_mpm_" + tag + ".xdmf";
                 std::string master_xdmf_filename = out_dir + "/" + global_vtk_config.custom_filename + "_mpm.xdmf";
 
+                const size_t snap_bytes =
+                    (snap.points.size() + snap.vel.size() + snap.von_mises.size() + snap.pressure.size() +
+                     snap.ep_bar.size() + snap.damage.size() + snap.temp.size() + snap.jacobian.size()) * sizeof(float) +
+                    (snap.obj_id.size() + snap.material_id.size() + snap.particle_density.size() +
+                     snap.failed_flag.size() + snap.melted_flag.size());
+
                 Blast::AsyncVTKWriter::getInstance().enqueue([h5_filename, step_xdmf_filename, master_xdmf_filename, rel_h5_filename, snap = std::move(snap), export_pvd, step, time]() mutable {
                     apply_mpm_bit_grooming(snap);
                     if (HDF5Writer::writeMPMSnapshot3D(h5_filename, snap)) {
@@ -716,11 +722,16 @@ void write_vtk_outputs(int step, double time) {
                             XDMFWriter::appendMPMTimestep3D(master_xdmf_filename, rel_h5_filename, step, time, snap, step == 0);
                         }
                     }
-                });
+                }, snap_bytes);
             } else {
                 std::string rel_filename = global_vtk_config.custom_filename + "_mpm_" + tag + ".vtu";
                 std::string filename = out_dir + "/" + rel_filename;
                 std::string pvd_filename = out_dir + "/" + global_vtk_config.custom_filename + "_mpm.pvd";
+                const size_t snap_bytes =
+                    (snap.points.size() + snap.vel.size() + snap.von_mises.size() + snap.pressure.size() +
+                     snap.ep_bar.size() + snap.damage.size() + snap.temp.size() + snap.jacobian.size()) * sizeof(float) +
+                    (snap.obj_id.size() + snap.material_id.size() + snap.particle_density.size() +
+                     snap.failed_flag.size() + snap.melted_flag.size());
 
                 Blast::AsyncVTKWriter::getInstance().enqueue([filename, snap = std::move(snap), format, export_pvd, pvd_filename, time, rel_filename]() mutable {
                     if (format != "ASCII") {
@@ -730,7 +741,7 @@ void write_vtk_outputs(int step, double time) {
                     if (export_pvd) {
                         append_pvd_timestep(pvd_filename, time, rel_filename);
                     }
-                });
+                }, snap_bytes);
             }
         };
 

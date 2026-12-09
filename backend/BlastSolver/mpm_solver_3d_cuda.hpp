@@ -29,11 +29,11 @@ struct MPMParticle3DSoA {
     float* s_shock{nullptr};
     float* weibull_factor{nullptr};
     float* contact_radius{nullptr};
-    int* has_failed{nullptr};
-    int* object_id{nullptr};
-    int* state{nullptr};
-    int* cluster_id{nullptr};
-    int* material_id{nullptr};
+    uint8_t* has_failed{nullptr};
+    uint8_t* object_id{nullptr};
+    uint8_t* state{nullptr};
+    int* cluster_id{nullptr};      // Unused on GPU (0 bytes allocated)
+    uint8_t* material_id{nullptr};
     float* F_total[9]{};     // Lazy finite-strain deformation gradient (36B/particle only when hyperelastic material exists)
     float* hill_axes[6]{};   // Lazy orthonormal corotational axes a1[3], a2[3] (24B/particle only when Hill48 exists)
 };
@@ -242,7 +242,7 @@ public:
 
     void addParticlesDirect(const std::vector<MPMParticle3D>& particles) {
         if (particles.empty()) return;
-        if (!m_host_particles.empty() && d_soa_buffer && !m_device_dirty) {
+        if ((m_num_active_particles > 0 || !m_host_particles.empty()) && d_soa_buffer && !m_device_dirty) {
             syncParticlesToHost();
         }
         m_host_particles.insert(m_host_particles.end(), particles.begin(), particles.end());
@@ -259,6 +259,12 @@ public:
     void syncParticlesToHost();
     void syncGridToHost();
     void syncToDevice();
+    // Release host-side particle mirror (m_host_particles / m_host_aux_states) after GPU upload
+    // to eliminate multi-GB duplicate Host RAM on 32 GB workstations. Transparently re-populated
+    // on demand if syncParticlesToHost() / downloadSoA2AoS() is later called.
+    void releaseHostParticleMirror();
+    void setRetainHostMirror(bool retain) { m_retain_host_mirror = retain; }
+    bool getRetainHostMirror() const { return m_retain_host_mirror; }
     MPMVTKSnapshot3D extractVTKSnapshot(bool has_vel = true, bool has_stress = true, bool has_strain = true, bool has_damage = true, bool has_temp = true, bool has_pressure = true, bool has_material_id = true, bool has_object_id = true, bool has_particle_density = true, const MPMVTKDiagFlags& diag = MPMVTKDiagFlags{});
     void uploadGridToDevice();
     void uploadMaterialTableToDevice();
@@ -468,13 +474,65 @@ private:
         }
         return false;
     }
+    enum SoAChannelBits : uint32_t {
+        SOA_CH_B              = 1u << 0,
+        SOA_CH_LP             = 1u << 1,
+        SOA_CH_EP_NL_PREV     = 1u << 2,
+        SOA_CH_WEIBULL        = 1u << 3,
+        SOA_CH_CONTACT_RADIUS = 1u << 4,
+        SOA_CH_T_ARRIVAL      = 1u << 5,
+        SOA_CH_S_SHOCK        = 1u << 6,
+        SOA_CH_V_MIN          = 1u << 7,
+        SOA_CH_LAMBDA         = 1u << 8,
+        SOA_CH_F_TOTAL        = 1u << 9,
+        SOA_CH_HILL_AXES      = 1u << 10
+    };
+    uint32_t computeSoAChannelMask() const {
+        uint32_t mask = 0u;
+        if (m_velocity_scheme == MPMVelocityScheme::APIC ||
+            m_time_scheme == MPMTimeIntegrationScheme::USF ||
+            m_time_scheme == MPMTimeIntegrationScheme::USL) {
+            mask |= SOA_CH_B;
+        }
+        if (m_transfer_scheme == MPMTransferScheme::GIMP) {
+            mask |= SOA_CH_LP;
+        }
+        if (m_smooth_plastic_strain) {
+            mask |= SOA_CH_EP_NL_PREV;
+        }
+        if (m_enable_dem_contact) {
+            mask |= SOA_CH_CONTACT_RADIUS;
+        }
+        for (const auto& mat : m_material_tables) {
+            if (mat.transfer_scheme == static_cast<int>(MPMTransferScheme::GIMP)) mask |= SOA_CH_LP;
+            if (mat.smooth_plastic_strain == 1) mask |= SOA_CH_EP_NL_PREV;
+            if (mat.enable_heterogeneity) mask |= SOA_CH_WEIBULL;
+            if (mat.material_model == MPMMaterialModel::JWLProgrammedBurn) {
+                mask |= SOA_CH_T_ARRIVAL | SOA_CH_LAMBDA | SOA_CH_V_MIN;
+            }
+            if (mat.material_model == MPMMaterialModel::CRESTReactiveBurn) {
+                mask |= SOA_CH_S_SHOCK | SOA_CH_LAMBDA | SOA_CH_V_MIN;
+            }
+            if (mat.material_model == MPMMaterialModel::LeeTarverIgnitionGrowth) {
+                mask |= SOA_CH_LAMBDA | SOA_CH_V_MIN;
+            }
+            if (isConcreteModel(mat.material_model) ||
+                mat.material_model == MPMMaterialModel::DruckerPragerSoil ||
+                mat.material_model == MPMMaterialModel::CrushableFoam) {
+                mask |= SOA_CH_LAMBDA | SOA_CH_V_MIN;
+            }
+            if (isHyperelasticModel(mat.material_model)) mask |= SOA_CH_F_TOTAL;
+            if (mat.material_model == MPMMaterialModel::Hill48Orthotropic) mask |= SOA_CH_HILL_AXES;
+        }
+        return mask;
+    }
 
     MPMGridNode3D* d_grid{nullptr};
-    float* d_grid_n{nullptr};
     MPMParticle3D* d_particles{nullptr};
     MPMParticle3DSoA d_soa{};
     void* d_soa_buffer{nullptr};
     size_t m_allocated_soa_bytes{0};
+    uint32_t m_soa_channel_mask{0};
     bool m_soa_has_F_total{false};
     bool m_soa_has_hill_axes{false};
     MaterialTable3D* d_material_tables{nullptr};
@@ -560,6 +618,9 @@ private:
     int m_step_count{0};
     bool m_terminated{false};
     bool m_device_dirty{true};
+    bool m_retain_host_mirror{true};
+    float m_cached_min_particle_mass{1.0f};
+    float m_cached_first_particle_mass{1.0f};
     float m_xmin{0.0f};
     float m_ymin{0.0f};
     float m_zmin{0.0f};

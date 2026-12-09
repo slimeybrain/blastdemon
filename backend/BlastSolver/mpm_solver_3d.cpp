@@ -1005,6 +1005,12 @@ void MPMSolver3D::addBoxObject(int obj_id, float pos_x, float pos_y, float pos_z
     int nx_p = std::max(1, static_cast<int>(std::round((max_x - min_x) / p_dx)));
     int ny_p = std::max(1, static_cast<int>(std::round((max_y - min_y) / p_dy)));
     int nz_p = std::max(1, static_cast<int>(std::round((max_z - min_z) / p_dz)));
+    {
+        const size_t est_box_p = static_cast<size_t>(nx_p) * static_cast<size_t>(ny_p) * static_cast<size_t>(nz_p);
+        if (est_box_p > 0 && est_box_p < 500000000ULL) {
+            m_particles.reserve(m_particles.size() + est_box_p);
+        }
+    }
     float step_x = (max_x - min_x) / static_cast<float>(nx_p);
     float step_y = (max_y - min_y) / static_cast<float>(ny_p);
     float step_z = (max_z - min_z) / static_cast<float>(nz_p);
@@ -2074,12 +2080,12 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
     float p_dy = m_dy / static_cast<float>(particles_per_dim);
     float p_dz = m_dz / static_cast<float>(particles_per_dim);
 
-    // Guard against excessive particle counts (> 20M particles per object) to prevent system OOM
+    // Guard against runaway sampling grids (> 250M points) while allowing large 100M+ particle models
     const double est_nx = std::ceil((max_x - min_x) / std::max(p_dx, 1.0e-9f));
     const double est_ny = std::ceil((max_y - min_y) / std::max(p_dy, 1.0e-9f));
     const double est_nz = std::ceil((max_z - min_z) / std::max(p_dz, 1.0e-9f));
-    if (est_nx * est_ny * est_nz > 5.0e7) {
-        throw std::runtime_error("MPMSolver3D::addSTLObject: Estimated sampling grid exceeds 50M points. Check cell_size and STL scale.");
+    if (est_nx * est_ny * est_nz > 2.5e8) {
+        throw std::runtime_error("MPMSolver3D::addSTLObject: Estimated sampling grid exceeds 250M points. Check cell_size and STL scale.");
     }
 
     float p_vol = p_dx * p_dy * p_dz;

@@ -1560,40 +1560,67 @@ void export_vtu_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
     std::string vel_raw, vm_raw, p_raw, ep_raw, dmg_raw, temp_raw, obj_raw, mat_raw, pd_raw, failed_raw, melted_raw, jac_raw;
 
     if (format != "ASCII") {
-        #pragma omp parallel sections
-        {
-            #pragma omp section
-            { points_raw = zlib_encode_raw_float_block(snap.points, points_bits, field_comp_level); }
-            #pragma omp section
-            { conn_raw = zlib_encode_raw_block(connectivity, 1); }
-            #pragma omp section
-            { off_raw = zlib_encode_raw_block(offsets, 1); }
-            #pragma omp section
-            { types_raw = zlib_encode_raw_block(types, 1); }
-            #pragma omp section
-            { if (snap.has_vel && !snap.vel.empty()) vel_raw = zlib_encode_raw_float_block(snap.vel, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_stress && !snap.von_mises.empty()) vm_raw = zlib_encode_raw_float_block(snap.von_mises, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_pressure && !snap.pressure.empty()) p_raw = zlib_encode_raw_float_block(snap.pressure, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_strain && !snap.ep_bar.empty()) ep_raw = zlib_encode_raw_float_block(snap.ep_bar, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_damage && !snap.damage.empty()) dmg_raw = zlib_encode_raw_float_block(snap.damage, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_temp && !snap.temp.empty()) temp_raw = zlib_encode_raw_float_block(snap.temp, field_bits, field_comp_level); }
-            #pragma omp section
-            { if (snap.has_object_id && !snap.obj_id.empty()) obj_raw = zlib_encode_raw_block(snap.obj_id, 1); }
-            #pragma omp section
-            { if (snap.has_material_id && !snap.material_id.empty()) mat_raw = zlib_encode_raw_block(snap.material_id, 1); }
-            #pragma omp section
-            { if (snap.has_particle_density && !snap.particle_density.empty()) pd_raw = zlib_encode_raw_block(snap.particle_density, 1); }
-            #pragma omp section
-            { if (snap.has_failed && !snap.failed_flag.empty()) failed_raw = zlib_encode_raw_block(snap.failed_flag, 1); }
-            #pragma omp section
-            { if (snap.has_melted && !snap.melted_flag.empty()) melted_raw = zlib_encode_raw_block(snap.melted_flag, 1); }
-            #pragma omp section
-            { if (snap.has_jacobian && !snap.jacobian.empty()) jac_raw = zlib_encode_raw_float_block(snap.jacobian, field_bits, field_comp_level); }
+        if (num_points > 5000000) {
+            // Sequential compression for very large particle clouds (>5M) prevents 16 simultaneous
+            // compressBound + bit-grooming scratch buffers from spiking Host RAM by +3..5 GB.
+            points_raw = zlib_encode_raw_float_block(snap.points, points_bits, field_comp_level);
+            conn_raw = zlib_encode_raw_block(connectivity, 1);
+            std::vector<int32_t>().swap(connectivity);
+            off_raw = zlib_encode_raw_block(offsets, 1);
+            std::vector<int32_t>().swap(offsets);
+            types_raw = zlib_encode_raw_block(types, 1);
+            std::vector<uint8_t>().swap(types);
+            if (snap.has_vel && !snap.vel.empty()) vel_raw = zlib_encode_raw_float_block(snap.vel, field_bits, field_comp_level);
+            if (snap.has_stress && !snap.von_mises.empty()) vm_raw = zlib_encode_raw_float_block(snap.von_mises, field_bits, field_comp_level);
+            if (snap.has_pressure && !snap.pressure.empty()) p_raw = zlib_encode_raw_float_block(snap.pressure, field_bits, field_comp_level);
+            if (snap.has_strain && !snap.ep_bar.empty()) ep_raw = zlib_encode_raw_float_block(snap.ep_bar, field_bits, field_comp_level);
+            if (snap.has_damage && !snap.damage.empty()) dmg_raw = zlib_encode_raw_float_block(snap.damage, field_bits, field_comp_level);
+            if (snap.has_temp && !snap.temp.empty()) temp_raw = zlib_encode_raw_float_block(snap.temp, field_bits, field_comp_level);
+            if (snap.has_object_id && !snap.obj_id.empty()) obj_raw = zlib_encode_raw_block(snap.obj_id, 1);
+            if (snap.has_material_id && !snap.material_id.empty()) mat_raw = zlib_encode_raw_block(snap.material_id, 1);
+            if (snap.has_particle_density && !snap.particle_density.empty()) pd_raw = zlib_encode_raw_block(snap.particle_density, 1);
+            if (snap.has_failed && !snap.failed_flag.empty()) failed_raw = zlib_encode_raw_block(snap.failed_flag, 1);
+            if (snap.has_melted && !snap.melted_flag.empty()) melted_raw = zlib_encode_raw_block(snap.melted_flag, 1);
+            if (snap.has_jacobian && !snap.jacobian.empty()) jac_raw = zlib_encode_raw_float_block(snap.jacobian, field_bits, field_comp_level);
+        } else {
+            #pragma omp parallel sections
+            {
+                #pragma omp section
+                { points_raw = zlib_encode_raw_float_block(snap.points, points_bits, field_comp_level); }
+                #pragma omp section
+                { conn_raw = zlib_encode_raw_block(connectivity, 1); }
+                #pragma omp section
+                { off_raw = zlib_encode_raw_block(offsets, 1); }
+                #pragma omp section
+                { types_raw = zlib_encode_raw_block(types, 1); }
+                #pragma omp section
+                { if (snap.has_vel && !snap.vel.empty()) vel_raw = zlib_encode_raw_float_block(snap.vel, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_stress && !snap.von_mises.empty()) vm_raw = zlib_encode_raw_float_block(snap.von_mises, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_pressure && !snap.pressure.empty()) p_raw = zlib_encode_raw_float_block(snap.pressure, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_strain && !snap.ep_bar.empty()) ep_raw = zlib_encode_raw_float_block(snap.ep_bar, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_damage && !snap.damage.empty()) dmg_raw = zlib_encode_raw_float_block(snap.damage, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_temp && !snap.temp.empty()) temp_raw = zlib_encode_raw_float_block(snap.temp, field_bits, field_comp_level); }
+                #pragma omp section
+                { if (snap.has_object_id && !snap.obj_id.empty()) obj_raw = zlib_encode_raw_block(snap.obj_id, 1); }
+                #pragma omp section
+                { if (snap.has_material_id && !snap.material_id.empty()) mat_raw = zlib_encode_raw_block(snap.material_id, 1); }
+                #pragma omp section
+                { if (snap.has_particle_density && !snap.particle_density.empty()) pd_raw = zlib_encode_raw_block(snap.particle_density, 1); }
+                #pragma omp section
+                { if (snap.has_failed && !snap.failed_flag.empty()) failed_raw = zlib_encode_raw_block(snap.failed_flag, 1); }
+                #pragma omp section
+                { if (snap.has_melted && !snap.melted_flag.empty()) melted_raw = zlib_encode_raw_block(snap.melted_flag, 1); }
+                #pragma omp section
+                { if (snap.has_jacobian && !snap.jacobian.empty()) jac_raw = zlib_encode_raw_float_block(snap.jacobian, field_bits, field_comp_level); }
+            }
+            std::vector<int32_t>().swap(connectivity);
+            std::vector<int32_t>().swap(offsets);
+            std::vector<uint8_t>().swap(types);
         }
     }
 

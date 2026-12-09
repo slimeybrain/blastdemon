@@ -168,24 +168,25 @@ MemoryEstimate estimateMPM3DMemory(int nx, int ny, int nz, size_t particle_count
     }
     
     if (is_cuda) {
-        // CUDA MPM Solver accurate VRAM breakdown:
-        //   d_grid           = sizeof(MPMGridNode3D) = alignas(32) struct: 44B padded to 64B
-        //   d_grid_n         = sizeof(float)          = 4B
-        //   d_active_nodes   = sizeof(int)            = 4B
-        //   d_mat_tag        = sizeof(int)            = 4B
-        //                    Total per grid node      = 76B
-        //   d_soa_buffer     = 34 floats + 4 ints     = 152B  }
-        //   d_compaction_indices = 2 ints              = 8B    } per particle = 160B
+        // CUDA MPM Solver accurate VRAM breakdown (post-optimization):
+        //   d_grid           = sizeof(MPMGridNode3D)  = 64B (core) + optional lazy side-planes (~4-8B typical)
+        //   d_active_nodes   = sizeof(uint32_t)       = 4B
+        //   d_mat_tag        = sizeof(int)            = 4B (when Bardenhagen active)
+        //                    Total per grid node      ~ 76B
+        //   d_soa_buffer     = ~124B (BSpline+APIC) / ~88B (PIC/FLIP) / ~140B (GIMP+APIC)
+        //   d_compaction_indices = 0B steady-state (transient on-demand)
         //   Base buffers & scratch overhead = 64 MB
-        size_t gpu_bytes = directory_bytes + (grid_nodes * 76ULL) + (particle_count * 160ULL) + (64ULL * 1024ULL * 1024ULL);
-        // Host RAM: Particle staging buffer during init + solver base overhead (~64 MB)
-        // Note: m_host_grid is lazy and not allocated during simulation execution.
-        size_t host_bytes = directory_bytes + (particle_count * 256ULL) + (64ULL * 1024ULL * 1024ULL);
+        size_t gpu_bytes = directory_bytes + (grid_nodes * 76ULL) + (particle_count * 136ULL) + (64ULL * 1024ULL * 1024ULL);
+        // Host RAM: temporary 1x seeding vector during init (released right after syncToDevice),
+        // bounded at 220B/p peak during seeding, ~64 MB steady-state during GPU stepping.
+        // We estimate seeding peak conservatively using actual sizeof(MPMParticle3D) (~220B)
+        // without the old 2x duplicate copy or permanent mirror overhead.
+        size_t host_bytes = directory_bytes + (particle_count * 220ULL) + (64ULL * 1024ULL * 1024ULL);
         return {host_bytes, gpu_bytes};
     } else {
         // CPU MPM Solver:
-        // Host RAM: grid nodes (128B) + particle list with dynamic growth headroom (256B * 2)
-        size_t host_bytes = directory_bytes + (grid_nodes * 128ULL) + (particle_count * 256ULL * 2);
+        // Host RAM: grid nodes (64-96B) + particle list (220B) with modest reserve headroom
+        size_t host_bytes = directory_bytes + (grid_nodes * 96ULL) + (particle_count * 240ULL);
         return {host_bytes, 0};
     }
 }

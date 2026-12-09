@@ -3123,7 +3123,7 @@ __global__ void fem_contact_mpm_debris_kernel_3d_device(
     float pm = soa.m[p_idx];
     if (pm <= 0.0f) return;
 
-    float r_debris = soa.lp[0][p_idx] > 0.0f ? soa.lp[0][p_idx] : 0.002f;
+    float r_debris = (soa.lp[0] && soa.lp[0][p_idx] > 0.0f) ? soa.lp[0][p_idx] : (0.5f * cbrtf(fmaxf(soa.V[p_idx], 1.0e-18f)));
     T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
     T v_pad = (fabs(pvx) + fabs(pvy) + fabs(pvz)) * dt_safe;
     T cell_ref = (base_cell_size > static_cast<T>(0.0f)) ? base_cell_size : static_cast<T>(0.02f);

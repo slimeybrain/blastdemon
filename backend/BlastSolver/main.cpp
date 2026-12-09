@@ -2748,20 +2748,6 @@ void worker_thread_func() {
     emit_telemetry(*global_solver, global_t, term, global_step_1d.load());
     flush_async_telemetry();
     
-    // Emit final 100% progress packet to transition frontend state to paused/complete
-    nlohmann::json progress_msg;
-    progress_msg["type"] = "progress";
-    progress_msg["sim_time"] = global_t;
-    progress_msg["step"] = global_step_1d.load();
-    progress_msg["scope"] = "1d";
-    progress_msg["percent"] = 100;
-    progress_msg["is_terminated"] = term;
-    progress_msg["mode"] = global_exec_until_end.load() ? "EXEC_ALL" : "STEP";
-    {
-        std::lock_guard<std::mutex> lock(cout_mutex);
-        std::cout << progress_msg.dump() << std::endl;
-    }
-    
     step_progress = 100;
     if (reached_end) {
         emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", global_t, "1d", global_step_1d.load());
@@ -2773,11 +2759,27 @@ void worker_thread_func() {
         write_vtk_outputs(global_step_1d.load(), global_t);
         update_last_vtk_time(global_last_vtk_time_1d, global_t);
     }
+
+    const std::string final_mode = global_exec_until_end.load() ? "EXEC_ALL" : "STEP";
     sim_running = false;
-        sim_paused = false;
-        sim_terminate = false;
-        global_target_steps = 0;
-        global_exec_until_end = false;
+    sim_paused = false;
+    sim_terminate = false;
+    global_target_steps = 0;
+    global_exec_until_end = false;
+
+    // Emit final 100% progress packet to transition frontend state to paused/complete
+    nlohmann::json progress_msg;
+    progress_msg["type"] = "progress";
+    progress_msg["sim_time"] = global_t;
+    progress_msg["step"] = global_step_1d.load();
+    progress_msg["scope"] = "1d";
+    progress_msg["percent"] = 100;
+    progress_msg["is_terminated"] = term;
+    progress_msg["mode"] = final_mode;
+    {
+        std::lock_guard<std::mutex> lock(cout_mutex);
+        std::cout << progress_msg.dump() << std::endl;
+    }
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("1D worker thread error: ") + e.what(), global_t, "1d");
         sim_running = false;
@@ -3946,19 +3948,6 @@ void worker_3d_thread_func() {
     emit_telemetry_3d(global_t3d, term_3d, global_step_3d.load());
     flush_async_telemetry();
 
-    nlohmann::json progress_msg;
-    progress_msg["type"] = "progress";
-    progress_msg["sim_time"] = global_t3d;
-    progress_msg["step"] = global_step_3d.load();
-    progress_msg["scope"] = "3d";
-    progress_msg["percent"] = 100;
-    progress_msg["is_terminated"] = term_3d;
-    progress_msg["mode"] = global_exec_until_end_3d.load() ? "EXEC_ALL_3D" : "STEP_3D";
-    {
-        std::lock_guard<std::mutex> lock(cout_mutex);
-        std::cout << progress_msg.dump() << std::endl;
-    }
-
     step_progress_3d = 100;
     if (term_3d) {
         emit_kernel_log("SYSTEM", "3D simulation terminated at Terminate boundary.", global_t3d, "3d", global_step_3d.load());
@@ -3974,11 +3963,25 @@ void worker_3d_thread_func() {
         update_last_vtk_time(global_last_vtk_time_3d, global_t3d);
     }
 
-        sim3d_running = false;
-        sim3d_paused = false;
-        sim3d_terminate = false;
-        global_target_steps_3d = 0;
-        global_exec_until_end_3d = false;
+    const std::string final_mode = global_exec_until_end_3d.load() ? "EXEC_ALL_3D" : "STEP_3D";
+    sim3d_running = false;
+    sim3d_paused = false;
+    sim3d_terminate = false;
+    global_target_steps_3d = 0;
+    global_exec_until_end_3d = false;
+
+    nlohmann::json progress_msg;
+    progress_msg["type"] = "progress";
+    progress_msg["sim_time"] = global_t3d;
+    progress_msg["step"] = global_step_3d.load();
+    progress_msg["scope"] = "3d";
+    progress_msg["percent"] = 100;
+    progress_msg["is_terminated"] = term_3d;
+    progress_msg["mode"] = final_mode;
+    {
+        std::lock_guard<std::mutex> lock(cout_mutex);
+        std::cout << progress_msg.dump() << std::endl;
+    }
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("3D worker thread error: ") + e.what(), global_t3d, "3d", global_step_3d.load());
         sim3d_running = false;
@@ -4170,20 +4173,6 @@ void worker_2d_thread_func() {
     emit_telemetry_2d(global_t2d, term_2d, global_step_2d.load());
     flush_async_telemetry();
     
-    // Emit final 100% progress packet to transition frontend state to paused/complete/terminated
-    nlohmann::json progress_msg;
-    progress_msg["type"] = "progress";
-    progress_msg["sim_time"] = global_t2d;
-    progress_msg["step"] = global_step_2d.load();
-    progress_msg["scope"] = "2d";
-    progress_msg["percent"] = 100;
-    progress_msg["is_terminated"] = term_2d;
-    progress_msg["mode"] = global_exec_until_end_2d.load() ? "EXEC_ALL_2D" : "STEP_2D";
-    {
-        std::lock_guard<std::mutex> lock(cout_mutex);
-        std::cout << progress_msg.dump() << std::endl;
-    }
-    
     step_progress_2d = 100;
     if (term_2d) {
         emit_kernel_log("SYSTEM", "2D simulation terminated at Terminate boundary.", global_t2d, "2d", global_step_2d.load());
@@ -4197,11 +4186,27 @@ void worker_2d_thread_func() {
         write_vtk_outputs(global_step_2d.load(), global_t2d);
         update_last_vtk_time(global_last_vtk_time_2d, global_t2d);
     }
-        sim2d_running = false;
-        sim2d_paused = false;
-        sim2d_terminate = false;
-        global_target_steps_2d = 0;
-        global_exec_until_end_2d = false;
+
+    const std::string final_mode = global_exec_until_end_2d.load() ? "EXEC_ALL_2D" : "STEP_2D";
+    sim2d_running = false;
+    sim2d_paused = false;
+    sim2d_terminate = false;
+    global_target_steps_2d = 0;
+    global_exec_until_end_2d = false;
+
+    // Emit final 100% progress packet to transition frontend state to paused/complete/terminated
+    nlohmann::json progress_msg;
+    progress_msg["type"] = "progress";
+    progress_msg["sim_time"] = global_t2d;
+    progress_msg["step"] = global_step_2d.load();
+    progress_msg["scope"] = "2d";
+    progress_msg["percent"] = 100;
+    progress_msg["is_terminated"] = term_2d;
+    progress_msg["mode"] = final_mode;
+    {
+        std::lock_guard<std::mutex> lock(cout_mutex);
+        std::cout << progress_msg.dump() << std::endl;
+    }
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("2D worker thread error: ") + e.what(), global_t2d, "2d");
         sim2d_running = false;
@@ -4351,6 +4356,19 @@ void worker_mpm_2d_thread_func() {
     emit_telemetry_mpm_2d(final_sim_time, term_mpm_2d, final_step);
     flush_async_telemetry();
 
+    if (term_mpm_2d) {
+        emit_kernel_log("SYSTEM", "MPM particle reached Terminate boundary. Terminating simulation.", final_sim_time, "mpm_2d", final_step);
+    } else if (reached_end) {
+        emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", final_sim_time, "mpm_2d", final_step);
+    }
+
+    const std::string final_mode = global_exec_until_end_mpm.load() ? "EXEC_ALL_MPM" : "STEP_MPM";
+    sim_mpm_running = false;
+    sim_mpm_paused = false;
+    sim_mpm_terminate = false;
+    global_target_steps_mpm = 0;
+    global_exec_until_end_mpm = false;
+
     nlohmann::json progress_msg;
     progress_msg["type"] = "progress";
     progress_msg["sim_time"] = final_sim_time;
@@ -4358,23 +4376,11 @@ void worker_mpm_2d_thread_func() {
     progress_msg["scope"] = "mpm_2d";
     progress_msg["percent"] = 100;
     progress_msg["is_terminated"] = term_mpm_2d;
-    progress_msg["mode"] = global_exec_until_end_mpm.load() ? "EXEC_ALL_MPM" : "STEP_MPM";
+    progress_msg["mode"] = final_mode;
     {
         std::lock_guard<std::mutex> lock(cout_mutex);
         std::cout << progress_msg.dump() << std::endl;
     }
-
-    if (term_mpm_2d) {
-        emit_kernel_log("SYSTEM", "MPM particle reached Terminate boundary. Terminating simulation.", final_sim_time, "mpm_2d", final_step);
-    } else if (reached_end) {
-        emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", final_sim_time, "mpm_2d", final_step);
-    }
-
-        sim_mpm_running = false;
-        sim_mpm_paused = false;
-        sim_mpm_terminate = false;
-        global_target_steps_mpm = 0;
-        global_exec_until_end_mpm = false;
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("2D MPM worker thread error: ") + e.what(), 0.0, "mpm_2d");
         sim_mpm_running = false;
@@ -4657,22 +4663,6 @@ void worker_mpm_3d_thread_func() {
     emit_telemetry_mpm_3d(final_sim_time, term_mpm_3d, final_step);
     flush_async_telemetry();
 
-    nlohmann::json progress_msg;
-    progress_msg["type"] = "progress";
-    progress_msg["sim_time"] = final_sim_time;
-    progress_msg["step"] = final_step;
-    progress_msg["scope"] = "mpm_3d";
-    progress_msg["percent"] = 100;
-    progress_msg["is_terminated"] = term_mpm_3d;
-    progress_msg["mode"] = global_exec_until_end_mpm_3d.load() ? "EXEC_ALL_MPM_3D" : "STEP_MPM_3D";
-    if (!global_model_id.empty()) {
-        progress_msg["modelId"] = global_model_id;
-    }
-    {
-        std::lock_guard<std::mutex> lock(cout_mutex);
-        std::cout << progress_msg.dump() << std::endl;
-    }
-
     double final_end_time = global_endtime_mpm_3d.load();
     if (term_mpm_3d) {
         emit_kernel_log("SYSTEM", "MPM particle reached Terminate boundary. Terminating simulation.", final_sim_time, "mpm_3d", final_step);
@@ -4680,11 +4670,28 @@ void worker_mpm_3d_thread_func() {
         emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", final_sim_time, "mpm_3d", final_step);
     }
 
-        sim_mpm_3d_running = false;
-        sim_mpm_3d_paused = false;
-        sim_mpm_3d_terminate = false;
-        global_target_steps_mpm_3d = 0;
-        global_exec_until_end_mpm_3d = false;
+    const std::string final_mode = global_exec_until_end_mpm_3d.load() ? "EXEC_ALL_MPM_3D" : "STEP_MPM_3D";
+    sim_mpm_3d_running = false;
+    sim_mpm_3d_paused = false;
+    sim_mpm_3d_terminate = false;
+    global_target_steps_mpm_3d = 0;
+    global_exec_until_end_mpm_3d = false;
+
+    nlohmann::json progress_msg;
+    progress_msg["type"] = "progress";
+    progress_msg["sim_time"] = final_sim_time;
+    progress_msg["step"] = final_step;
+    progress_msg["scope"] = "mpm_3d";
+    progress_msg["percent"] = 100;
+    progress_msg["is_terminated"] = term_mpm_3d;
+    progress_msg["mode"] = final_mode;
+    if (!global_model_id.empty()) {
+        progress_msg["modelId"] = global_model_id;
+    }
+    {
+        std::lock_guard<std::mutex> lock(cout_mutex);
+        std::cout << progress_msg.dump() << std::endl;
+    }
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("3D MPM worker thread error: ") + e.what(), 0.0, "mpm_3d");
         sim_mpm_3d_running = false;
@@ -5093,24 +5100,26 @@ void worker_fem_3d_thread_func() {
             emit_kernel_log("INFO", "3D FEM worker thread execution cycle ended.", final_sim_time, "fem_3d", final_step);
         }
 
+        const std::string final_mode = global_exec_until_end_fem_3d.load() ? "EXEC_ALL_FEM_3D" : "STEP_FEM_3D";
+        const bool final_term = sim_fem_3d_terminate.load();
+        sim_fem_3d_running = false;
+        sim_fem_3d_paused = false;
+        sim_fem_3d_terminate = false;
+        global_target_steps_fem_3d = 0;
+        global_exec_until_end_fem_3d = false;
+
         nlohmann::json progress_msg;
         progress_msg["type"] = "progress";
         progress_msg["sim_time"] = final_sim_time;
         progress_msg["step"] = final_step;
         progress_msg["scope"] = "fem_3d";
         progress_msg["percent"] = 100;
-        progress_msg["is_terminated"] = sim_fem_3d_terminate.load();
-        progress_msg["mode"] = global_exec_until_end_fem_3d.load() ? "EXEC_ALL_FEM_3D" : "STEP_FEM_3D";
+        progress_msg["is_terminated"] = final_term;
+        progress_msg["mode"] = final_mode;
         {
             std::lock_guard<std::mutex> lock(cout_mutex);
             std::cout << progress_msg.dump() << std::endl;
         }
-
-        sim_fem_3d_running = false;
-        sim_fem_3d_paused = false;
-        sim_fem_3d_terminate = false;
-        global_target_steps_fem_3d = 0;
-        global_exec_until_end_fem_3d = false;
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("3D FEM worker thread error: ") + e.what(), 0.0, "fem_3d");
         nlohmann::json status_msg;
@@ -5479,6 +5488,13 @@ void worker_fsi_2d_thread_func() {
         emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", final_sim_time, "2d", global_step_fsi_2d.load());
     }
 
+    const std::string final_mode = global_exec_until_end_fsi.load() ? "EXEC_ALL_FSI_2D" : "STEP_FSI_2D";
+    sim_fsi_running = false;
+    sim_fsi_paused = false;
+    sim_fsi_terminate = false;
+    global_target_steps_fsi = 0;
+    global_exec_until_end_fsi = false;
+
     nlohmann::json progress_msg;
     progress_msg["type"] = "progress";
     progress_msg["sim_time"] = final_sim_time;
@@ -5486,17 +5502,11 @@ void worker_fsi_2d_thread_func() {
     progress_msg["scope"] = "2d";
     progress_msg["percent"] = 100;
     progress_msg["is_terminated"] = term_fsi_2d;
-    progress_msg["mode"] = global_exec_until_end_fsi.load() ? "EXEC_ALL_FSI_2D" : "STEP_FSI_2D";
+    progress_msg["mode"] = final_mode;
     {
         std::lock_guard<std::mutex> lock(cout_mutex);
         std::cout << progress_msg.dump() << std::endl;
     }
-
-        sim_fsi_running = false;
-        sim_fsi_paused = false;
-        sim_fsi_terminate = false;
-        global_target_steps_fsi = 0;
-        global_exec_until_end_fsi = false;
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("2D FSI worker thread error: ") + e.what(), 0.0, "2d");
         sim_fsi_running = false;
@@ -6242,6 +6252,13 @@ void worker_fsi_3d_thread_func() {
         emit_kernel_log("INFO", "Reached simulation end time (" + std::to_string(final_end_time) + " s). Simulation paused.", final_sim_time, "3d", global_step_fsi_3d.load());
     }
 
+    const std::string final_mode = global_exec_until_end_fsi_3d.load() ? "EXEC_ALL_FSI_3D" : "STEP_FSI_3D";
+    sim_fsi_3d_running = false;
+    sim_fsi_3d_paused = false;
+    sim_fsi_3d_terminate = false;
+    global_target_steps_fsi_3d = 0;
+    global_exec_until_end_fsi_3d = false;
+
     nlohmann::json progress_msg;
     progress_msg["type"] = "progress";
     progress_msg["sim_time"] = final_sim_time;
@@ -6249,17 +6266,11 @@ void worker_fsi_3d_thread_func() {
     progress_msg["scope"] = "3d";
     progress_msg["percent"] = 100;
     progress_msg["is_terminated"] = term_fsi_3d;
-    progress_msg["mode"] = global_exec_until_end_fsi_3d.load() ? "EXEC_ALL_FSI_3D" : "STEP_FSI_3D";
+    progress_msg["mode"] = final_mode;
     {
         std::lock_guard<std::mutex> lock(cout_mutex);
         std::cout << progress_msg.dump() << std::endl;
     }
-
-        sim_fsi_3d_running = false;
-        sim_fsi_3d_paused = false;
-        sim_fsi_3d_terminate = false;
-        global_target_steps_fsi_3d = 0;
-        global_exec_until_end_fsi_3d = false;
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("3D FSI worker thread error: ") + e.what(), 0.0, "3d");
         sim_fsi_3d_running = false;
@@ -6546,6 +6557,13 @@ void worker_fem_fsi_3d_thread_func() {
         }
 
 
+        const std::string final_mode = global_exec_until_end_fem_fsi_3d.load() ? "EXEC_ALL_FEM_FSI_3D" : "STEP_FEM_FSI_3D";
+        sim_fem_fsi_3d_running = false;
+        sim_fem_fsi_3d_paused = false;
+        sim_fem_fsi_3d_terminate = false;
+        global_target_steps_fem_fsi_3d = 0;
+        global_exec_until_end_fem_fsi_3d = false;
+
         nlohmann::json progress_msg;
         progress_msg["type"] = "progress";
         progress_msg["sim_time"] = final_sim_time;
@@ -6553,17 +6571,11 @@ void worker_fem_fsi_3d_thread_func() {
         progress_msg["scope"] = "3d";
         progress_msg["percent"] = 100;
         progress_msg["is_terminated"] = term_fem_fsi_3d;
-        progress_msg["mode"] = global_exec_until_end_fem_fsi_3d.load() ? "EXEC_ALL_FEM_FSI_3D" : "STEP_FEM_FSI_3D";
+        progress_msg["mode"] = final_mode;
         {
             std::lock_guard<std::mutex> lock(cout_mutex);
             std::cout << progress_msg.dump() << std::endl;
         }
-
-        sim_fem_fsi_3d_running = false;
-        sim_fem_fsi_3d_paused = false;
-        sim_fem_fsi_3d_terminate = false;
-        global_target_steps_fem_fsi_3d = 0;
-        global_exec_until_end_fem_fsi_3d = false;
     } catch (const std::exception& e) {
         emit_kernel_log("ERROR", std::string("3D FEM FSI worker thread error: ") + e.what(), 0.0, "3d");
         sim_fem_fsi_3d_running = false;
@@ -6955,7 +6967,7 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
         global_solver_mpm_3d->particleToGrid();
     }
 
-    size_t n_p = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticles().size() : (global_solver_mpm_3d ? global_solver_mpm_3d->getParticles().size() : 0);
+    size_t n_p = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticleCount() : (global_solver_mpm_3d ? global_solver_mpm_3d->getParticles().size() : 0);
     emit_kernel_log("SYSTEM", "Initialized " + std::to_string(n_p) + " MPM particles (" + std::to_string(obj_idx) + " objects) for coupled 3-way multi-physics.", 0.0, scope_tag, 0);
 }
 
@@ -7005,7 +7017,7 @@ static Blast::MPMBoundaryCondition3D parse_bc_mpm3d(const std::string& str) {
     if (str == "Sticky" || str == "STICKY") return Blast::MPMBoundaryCondition3D::Sticky;
     if (str == "FreeSlip" || str == "Free-Slip" || str == "Slip" || str == "SLIP") return Blast::MPMBoundaryCondition3D::FreeSlip;
     if (str == "Reflecting" || str == "REFLECTING" || str == "Reflective" || str == "REFLECTIVE" || str == "Wall" || str == "WALL") return Blast::MPMBoundaryCondition3D::Reflecting;
-    if (str == "Transmitting" || str == "TRANSMISSIVE" || str == "Outflow" || str == "OUTFLOW" || str == "Riemann" || str == "RIEMANN" || str == "OUTFLOW_RIEMANN" || str == "Neumann") return Blast::MPMBoundaryCondition3D::Transmitting;
+    if (str == "Transmitting" || str == "TRANSMISSIVE" || str == "Outflow" || str == "OUTFLOW" || str == "Riemann" || str == "RIEMANN" || str == "OUTFLOW_RIEMANN" || str == "Neumann" || str == "Infinite" || str == "INFINITE") return Blast::MPMBoundaryCondition3D::Transmitting;
     if (str == "Lysmer" || str == "LysmerDashpot" || str == "Absorbing" || str == "NonReflecting" || str == "Viscous") return Blast::MPMBoundaryCondition3D::LysmerDashpot;
     if (str == "Terminate" || str == "TERMINATE") return Blast::MPMBoundaryCondition3D::Terminate;
     return Blast::MPMBoundaryCondition3D::FreeSlip;
@@ -7015,7 +7027,7 @@ static Blast::MPMBoundaryCondition2D parse_bc_mpm2d(const std::string& str) {
     if (str == "Sticky" || str == "STICKY") return Blast::MPMBoundaryCondition2D::Sticky;
     if (str == "FreeSlip" || str == "Free-Slip" || str == "Slip" || str == "SLIP") return Blast::MPMBoundaryCondition2D::FreeSlip;
     if (str == "Reflecting" || str == "REFLECTING" || str == "Reflective" || str == "REFLECTIVE" || str == "Wall" || str == "WALL") return Blast::MPMBoundaryCondition2D::Reflecting;
-    if (str == "Transmitting" || str == "TRANSMISSIVE" || str == "Outflow" || str == "OUTFLOW" || str == "Riemann" || str == "RIEMANN" || str == "OUTFLOW_RIEMANN" || str == "Neumann") return Blast::MPMBoundaryCondition2D::Transmitting;
+    if (str == "Transmitting" || str == "TRANSMISSIVE" || str == "Outflow" || str == "OUTFLOW" || str == "Riemann" || str == "RIEMANN" || str == "OUTFLOW_RIEMANN" || str == "Neumann" || str == "Infinite" || str == "INFINITE") return Blast::MPMBoundaryCondition2D::Transmitting;
     if (str == "Lysmer" || str == "LysmerDashpot" || str == "Absorbing" || str == "NonReflecting" || str == "Viscous") return Blast::MPMBoundaryCondition2D::LysmerDashpot;
     if (str == "Terminate" || str == "TERMINATE") return Blast::MPMBoundaryCondition2D::Terminate;
     return Blast::MPMBoundaryCondition2D::FreeSlip;
@@ -7640,9 +7652,11 @@ int main() {
                     std::string bc_z_max_str = msg.value("bc_z_max", "Terminate");
 
                     auto map_bc_2d = [](const std::string& str) {
-                        if (str == "Transmitting" || str == "transmitting" || str == "TRANSMISSIVE" || str == "transmissive") {
+                        if (str == "Terminate" || str == "terminate" || str == "TERMINATE") {
+                            return CFDSolver2D::TERMINATE;
+                        } else if (str == "Transmitting" || str == "transmitting" || str == "TRANSMISSIVE" || str == "transmissive") {
                             return CFDSolver2D::TRANSMISSIVE;
-                        } else if (str == "Riemann" || str == "riemann" || str == "Terminate" || str == "terminate" || str == "OUTFLOW_RIEMANN" || str == "outflow_riemann") {
+                        } else if (str == "Riemann" || str == "riemann" || str == "OUTFLOW_RIEMANN" || str == "outflow_riemann") {
                             return CFDSolver2D::OUTFLOW_RIEMANN;
                         } else {
                             return CFDSolver2D::REFLECTIVE;
@@ -8111,6 +8125,12 @@ int main() {
 
                     bool is_cuda_mpm = is_cuda_device(device);
                     bool is_sparse_mpm = get_json_bool(msg, "mpm_sparse_grid", get_json_bool(msg, "sparse_grid", false));
+                    if (!is_sparse_mpm && is_cuda_mpm && !msg.contains("mpm_sparse_grid") && !msg.contains("sparse_grid")) {
+                        size_t total_mpm_nodes = static_cast<size_t>(nx) * static_cast<size_t>(ny) * static_cast<size_t>(nz);
+                        if (total_mpm_nodes >= 262144ULL) {
+                            is_sparse_mpm = true;
+                        }
+                    }
                     size_t est_particles = estimateMPMTotalParticles(msg, dx, dy, dz);
                     auto est_mpm = Blast::estimateMPM3DMemory(nx, ny, nz, est_particles, is_cuda_mpm, is_sparse_mpm);
                     Blast::validateMemoryBudget(est_mpm.ram_bytes, est_mpm.vram_bytes, is_cuda_mpm, "3D MPM Solver");
@@ -8673,6 +8693,7 @@ int main() {
 
                     // Phase 5: Single synchronized upload of material tables and all particles to GPU
                     if (global_solver_mpm_3d_cuda) {
+                        global_solver_mpm_3d_cuda->setRetainHostMirror(false);
                         global_solver_mpm_3d_cuda->uploadMaterialTableToDevice();
                         global_solver_mpm_3d_cuda->syncToDevice();
                     } else {
@@ -8682,7 +8703,7 @@ int main() {
                     parse_vtk_config(msg);
                     init_gauges(msg);
                     emit_telemetry_mpm_3d(0.0, false);
-                    size_t n_p = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticles().size() : global_solver_mpm_3d->getParticles().size();
+                    size_t n_p = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticleCount() : global_solver_mpm_3d->getParticles().size();
                     std::string cm_name = (contact_method == Blast::MPMContactMethod::MultiVelocityBardenhagen) ? ("Multi-Velocity (Bardenhagen, " + std::to_string(num_unique_materials) + " mats)") : ((contact_method == Blast::MPMContactMethod::SubGridDEM) ? "Discrete Element (DEM)" : "Single-Velocity");
                     std::string init_log = "3D MPM Solver Initialized (" + std::to_string(n_p) + " particles, PPC=" + std::to_string(domain_ppc) + ", Contact=" + cm_name + ", Device=" + (is_cuda_device(device) ? "CUDA GPU" : "CPU") + ")";
                     emit_kernel_log("SYSTEM", init_log, 0.0, "mpm_3d");
@@ -8717,6 +8738,20 @@ int main() {
                             << " dem=" << (enable_dem_contact ? "ON" : "OFF");
                     std::cout << eff_cfg.str() << std::endl;
                     emit_kernel_log("SYSTEM", eff_cfg.str(), 0.0, "mpm_3d");
+                    {
+                        nlohmann::json prog_report;
+                        prog_report["type"] = "progress";
+                        prog_report["percent"] = 100;
+                        prog_report["scope"] = "mpm_3d";
+                        prog_report["mode"] = "INIT_MPM_3D";
+                        prog_report["sim_time"] = 0.0;
+                        prog_report["step"] = 0;
+                        if (!global_model_id.empty()) {
+                            prog_report["modelId"] = global_model_id;
+                        }
+                        std::lock_guard<std::mutex> lock(cout_mutex);
+                        std::cout << prog_report.dump() << std::endl;
+                    }
                 } catch (const std::exception& e) {
                     std::cerr << "[ERROR] Exception in INIT_MPM_3D: " << e.what() << std::endl;
                     emit_kernel_log("ERROR", std::string("3D MPM initialization failed: ") + e.what(), 0.0, "mpm_3d");
@@ -8813,9 +8848,11 @@ int main() {
                     std::string bc_z_max_str = msg.value("bc_z_max", "Terminate");
 
                     auto map_bc_2d = [](const std::string& str) -> CFDSolver2D::BCType {
-                        if (str == "Transmitting" || str == "transmitting" || str == "TRANSMISSIVE" || str == "transmissive") {
+                        if (str == "Terminate" || str == "terminate" || str == "TERMINATE") {
+                            return CFDSolver2D::TERMINATE;
+                        } else if (str == "Transmitting" || str == "transmitting" || str == "TRANSMISSIVE" || str == "transmissive") {
                             return CFDSolver2D::TRANSMISSIVE;
-                        } else if (str == "Riemann" || str == "riemann" || str == "Terminate" || str == "terminate" || str == "OUTFLOW_RIEMANN" || str == "outflow_riemann") {
+                        } else if (str == "Riemann" || str == "riemann" || str == "OUTFLOW_RIEMANN" || str == "outflow_riemann") {
                             return CFDSolver2D::OUTFLOW_RIEMANN;
                         } else {
                             return CFDSolver2D::REFLECTIVE;
@@ -9828,6 +9865,7 @@ int main() {
 
                     // Phase 5: Single synchronized upload of material tables and all particles to GPU
                     if (global_solver_mpm_3d_cuda) {
+                        global_solver_mpm_3d_cuda->setRetainHostMirror(false);
                         global_solver_mpm_3d_cuda->uploadMaterialTableToDevice();
                         global_solver_mpm_3d_cuda->syncToDevice();
                         global_solver_mpm_3d_cuda->particleToGridDeviceOnly();
