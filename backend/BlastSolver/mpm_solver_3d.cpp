@@ -3690,7 +3690,7 @@ void MPMSolver3D::applyGridThermalConduction([[maybe_unused]] float dt) {
                     for (int lz = 0; lz < MPMGridView3D::TILE_DIM; ++lz) {
                         const int k = base_k + lz;
                         if (k >= m_nz) continue;
-                        const size_t idx = (t_slot << 9) | (static_cast<size_t>(lx) << 6) | (static_cast<size_t>(ly) << 3) | static_cast<size_t>(lz);
+                        const size_t idx = static_cast<size_t>(MPMGridView3D::packTileSlot(static_cast<int>(t_slot), lx, ly, lz));
                         processNode(i, j, k, idx);
                     }
                 }
@@ -3787,7 +3787,7 @@ void MPMSolver3D::updateGridKinematics(float dt) {
                     for (int lz = 0; lz < MPMGridView3D::TILE_DIM; ++lz) {
                         const int k = base_k + lz;
                         if (k >= m_nz) continue;
-                        const size_t node_idx = (t_slot << 9) | (static_cast<size_t>(lx) << 6) | (static_cast<size_t>(ly) << 3) | static_cast<size_t>(lz);
+                        const size_t node_idx = static_cast<size_t>(MPMGridView3D::packTileSlot(static_cast<int>(t_slot), lx, ly, lz));
                         processNode(i, j, k, node_idx);
                     }
                 }
@@ -4503,7 +4503,7 @@ void MPMSolver3D::updateGridKinematicsBardenhagen(float dt) {
                     for (int lz = 0; lz < MPMGridView3D::TILE_DIM; ++lz) {
                         const int k = base_k + lz;
                         if (k >= m_nz) continue;
-                        const size_t node_idx = (t_slot << 9) | (static_cast<size_t>(lx) << 6) | (static_cast<size_t>(ly) << 3) | static_cast<size_t>(lz);
+                        const size_t node_idx = static_cast<size_t>(MPMGridView3D::packTileSlot(static_cast<int>(t_slot), lx, ly, lz));
                         processNode(i, j, k, node_idx);
                     }
                 }

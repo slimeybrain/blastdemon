@@ -8554,16 +8554,16 @@ export function getMeshDisplayHTML(node: Node, state?: SimulationState): string 
         const isFEMVoxel = Boolean(femDomain && !state?.nodes.some(n => n.type === 'CFDSolver3D') && !mpmDomain);
         const title = isFEMVoxel
             ? '🧱 3D FEM Voxel Lattice Specification'
-            : (isSparse ? '🟣 3D Sparse Tile (8×8×8) MPM Grid Specification' : (isMPM ? '📐 MPM Background Grid Specification' : '📐 3D Cartesian Grid Specification'));
+            : (isSparse ? '🟣 3D Sparse Tile (4×4×4) MPM Grid Specification' : (isMPM ? '📐 MPM Background Grid Specification' : '📐 3D Cartesian Grid Specification'));
         const accentColor = isFEMVoxel ? '#4ade80' : (isSparse ? '#c084fc' : '#38bdf8');
-        const ntx = Math.floor((nx + 7) / 8);
-        const nty = Math.floor((ny + 7) / 8);
-        const ntz = Math.floor((nz + 7) / 8);
+        const ntx = Math.floor((nx + 3) / 4);
+        const nty = Math.floor((ny + 3) / 4);
+        const ntz = Math.floor((nz + 3) / 4);
         const totalTiles = ntx * nty * ntz;
         let dirMB = (totalTiles * 4) / (1024 * 1024);
         if (totalTiles > 4194304) {
             const estP = mpmDomain ? (resolveMPMCounts(mpmDomain, state).connectedParticles ?? 0) : 0;
-            const estActiveTiles = Math.min(totalTiles, Math.max(512, Math.ceil((estP + 255) / 256) * 3 + 256));
+            const estActiveTiles = Math.min(totalTiles, Math.max(512, Math.ceil((estP + 63) / 64) * 2 + 256));
             let hashCap = 1024;
             while (hashCap < estActiveTiles * 4) hashCap *= 2;
             dirMB = (hashCap * 12) / (1024 * 1024);
@@ -8585,7 +8585,7 @@ export function getMeshDisplayHTML(node: Node, state?: SimulationState): string 
                 pLine = ` · <b style="color: #fff;">${displayPts.toLocaleString()} particles</b>${liveBadge}`;
             }
             const dirLabel = totalTiles > 4194304 ? 'Hash Dir' : 'Dir';
-            memLine = `<div>Sparse 8×8×8 Tile Directory: <b style="color: #c084fc;">${ntx}×${nty}×${ntz} tiles</b> (${dirLabel}: <b>${dirMB.toFixed(2)} MB</b> vs Dense MPM: <b>${((total * 104) / (1024 * 1024)).toFixed(1)} MB</b>)${pLine}</div>`;
+            memLine = `<div>Sparse 4×4×4 Tile Directory: <b style="color: #c084fc;">${ntx}×${nty}×${ntz} tiles</b> (${dirLabel}: <b>${dirMB.toFixed(2)} MB</b> vs Dense MPM: <b>${((total * 104) / (1024 * 1024)).toFixed(1)} MB</b>)${pLine}</div>`;
         } else if (!isMPM) {
             memLine = `<div>Est. CFD State ${mem.isCpu ? 'RAM (CPU)' : 'VRAM'}: <b style="color: #4ec9b0;">${mem.formattedMemory}</b> <span style="font-size: 10px; color: #94a3b8;">(${mem.schemeShort} · ${mem.matShort} · ${mem.precShort} · ${mem.fluxShort})</span></div>`;
         }
@@ -9564,13 +9564,13 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
                 (totalGridNodes >= 262144);
             const bytesPerNode = 96 + 8 + (hasAnyNonlocal ? 4 : 0); // MPMGridNode3D(96) + uint64 active(8) + ep_tmp(4)
             if (isSparse) {
-                const totalTiles = Math.max(1, Math.ceil(nx / 8) * Math.ceil(ny / 8) * Math.ceil(nz / 8));
-                const estActiveTiles = Math.min(totalTiles, Math.max(64, Math.ceil((connectedParticles / (512 * Math.max(1, ppc))) * 2.5) + 64));
+                const totalTiles = Math.max(1, Math.ceil(nx / 4) * Math.ceil(ny / 4) * Math.ceil(nz / 4));
+                const estActiveTiles = Math.min(totalTiles, Math.max(64, Math.ceil((connectedParticles / (64 * Math.max(1, ppc))) * 1.8) + 64));
                 const tileDirBytes = totalTiles <= 4194304 ? (totalTiles * 4) : (estActiveTiles * 4 * 12);
-                estGridVramMB = (tileDirBytes + estActiveTiles * 512 * bytesPerNode) / (1024 * 1024);
+                estGridVramMB = (tileDirBytes + estActiveTiles * 64 * bytesPerNode) / (1024 * 1024);
                 if (hasAnyDfgs) {
-                    const estDfgsTiles = Math.min(estActiveTiles, Math.max(32, Math.ceil((dfgsParticles / (512 * Math.max(1, ppc))) * 2.5) + 32));
-                    estDfgsVramMB = (estDfgsTiles * 512 * 160) / (1024 * 1024);
+                    const estDfgsTiles = Math.min(estActiveTiles, Math.max(32, Math.ceil((dfgsParticles / (64 * Math.max(1, ppc))) * 0.5) + 32));
+                    estDfgsVramMB = (estDfgsTiles * 64 * 160) / (1024 * 1024);
                 }
             } else {
                 estGridVramMB = (totalGridNodes * bytesPerNode) / (1024 * 1024);

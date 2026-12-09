@@ -302,12 +302,12 @@ __global__ void kernel_activate_sparse_tiles_3d(
     int base_j = static_cast<int>(floorf(py / dy));
     int base_k = static_cast<int>(floorf(pz / dz));
 
-    int tx0 = max(0, (base_i - stencil_pad) >> 3);
-    int tx1 = min(ntx - 1, (base_i + stencil_pad) >> 3);
-    int ty0 = max(0, (base_j - stencil_pad) >> 3);
-    int ty1 = min(nty - 1, (base_j + stencil_pad) >> 3);
-    int tz0 = max(0, (base_k - stencil_pad) >> 3);
-    int tz1 = min(ntz - 1, (base_k + stencil_pad) >> 3);
+    int tx0 = max(0, (base_i - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tx1 = min(ntx - 1, (base_i + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty0 = max(0, (base_j - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty1 = min(nty - 1, (base_j + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz0 = max(0, (base_k - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz1 = min(ntz - 1, (base_k + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
 
     for (int tx = tx0; tx <= tx1; ++tx) {
         for (int ty = ty0; ty <= ty1; ++ty) {
@@ -347,12 +347,12 @@ __global__ void kernel_activate_sparse_tiles_hash_mark_3d(
     int base_j = static_cast<int>(floorf(py / dy));
     int base_k = static_cast<int>(floorf(pz / dz));
 
-    int tx0 = max(0, (base_i - stencil_pad) >> 3);
-    int tx1 = min(ntx - 1, (base_i + stencil_pad) >> 3);
-    int ty0 = max(0, (base_j - stencil_pad) >> 3);
-    int ty1 = min(nty - 1, (base_j + stencil_pad) >> 3);
-    int tz0 = max(0, (base_k - stencil_pad) >> 3);
-    int tz1 = min(ntz - 1, (base_k + stencil_pad) >> 3);
+    int tx0 = max(0, (base_i - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tx1 = min(ntx - 1, (base_i + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty0 = max(0, (base_j - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty1 = min(nty - 1, (base_j + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz0 = max(0, (base_k - stencil_pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz1 = min(ntz - 1, (base_k + stencil_pad) >> MPMGridView3D::TILE_SHIFT);
 
     for (int tx = tx0; tx <= tx1; ++tx) {
         for (int ty = ty0; ty <= ty1; ++ty) {
@@ -8453,16 +8453,16 @@ void MPMSolver3DCUDA::allocateDeviceMemory() {
 
     size_t num_grid_nodes = 0;
     if (m_sparse_grid_mode && m_nx > 0 && m_ny > 0 && m_nz > 0) {
-        m_ntx = (m_nx + 7) >> 3;
-        m_nty = (m_ny + 7) >> 3;
-        m_ntz = (m_nz + 7) >> 3;
+        m_ntx = (m_nx + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
+        m_nty = (m_ny + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
+        m_ntz = (m_nz + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
         size_t total_tiles = static_cast<size_t>(m_ntx) * m_nty * m_ntz;
         if (!d_num_active_tiles) {
             CUDA_CHECK_ALLOC(cudaMalloc(&d_num_active_tiles, sizeof(int)), "Allocating d_num_active_tiles");
             cudaMemset(d_num_active_tiles, 0, sizeof(int));
         }
         if (m_tile_capacity == 0 || m_num_active_tiles == 0) {
-            size_t est_tiles = std::max<size_t>(64, (num_particles / 2048) + 64);
+            size_t est_tiles = std::max<size_t>(64, (num_particles / (static_cast<size_t>(MPMGridView3D::TILE_NODES) * 4ULL)) + 64);
             m_tile_capacity = std::max(m_tile_capacity, std::min(total_tiles, est_tiles));
         }
         if (total_tiles <= MPMGridView3D::DIRECT_TILE_LIMIT) {
@@ -8509,7 +8509,7 @@ void MPMSolver3DCUDA::allocateDeviceMemory() {
                              "Allocating d_active_tiles (" + std::to_string(m_tile_capacity) + " ints)");
             m_allocated_active_tiles = m_tile_capacity;
         }
-        num_grid_nodes = m_tile_capacity * 512;
+        num_grid_nodes = m_tile_capacity * static_cast<size_t>(MPMGridView3D::TILE_NODES);
     } else {
         num_grid_nodes = static_cast<size_t>(m_nx) * m_ny * m_nz;
     }
@@ -8655,6 +8655,11 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
         size_t new_cap = std::max(needed_sz + std::max<size_t>(64, needed_sz / 5), m_tile_capacity + std::max<size_t>(64, m_tile_capacity / 5));
         new_cap = std::max(std::min(new_cap, total_tiles), needed_sz);
 
+        const size_t prev_dfgs_bytes = hasAnyCrackSplittingEnabled()
+            ? (m_allocated_dfgs_nodes * sizeof(DFGSNode3D) + m_allocated_dfgs_tile_map * sizeof(int))
+            : 0ULL;
+        const size_t reserved_dfgs_bytes = prev_dfgs_bytes + (prev_dfgs_bytes / 10ULL);
+
         if (d_grid) { cudaFree(d_grid); d_grid = nullptr; }
         if (d_active_nodes) { cudaFree(d_active_nodes); d_active_nodes = nullptr; m_allocated_active_nodes = 0; }
         if (d_active_tiles) { cudaFree(d_active_tiles); d_active_tiles = nullptr; m_allocated_active_tiles = 0; }
@@ -8680,16 +8685,17 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
         const size_t bytes_per_node = sizeof(MPMGridNode3D) + sizeof(uint64_t) +
             (needs_ep_tmp ? sizeof(float) : 0) +
             ((m_contact_method == MPMContactMethod::MultiVelocityBardenhagen) ? sizeof(int) : 0);
-        const size_t bytes_per_tile = 512ULL * bytes_per_node + sizeof(int);
+        const size_t bytes_per_tile = static_cast<size_t>(MPMGridView3D::TILE_NODES) * bytes_per_node + sizeof(int);
         size_t free_vram = 0, total_vram = 0;
         if (cudaMemGetInfo(&free_vram, &total_vram) == cudaSuccess) {
             constexpr size_t kPreferredHeadroomBytes = 256ULL * 1024ULL * 1024ULL;
             constexpr size_t kMinHeadroomBytes = 96ULL * 1024ULL * 1024ULL;
+            const size_t avail_after_dfgs = (free_vram > reserved_dfgs_bytes) ? (free_vram - reserved_dfgs_bytes) : 0ULL;
             size_t req_bytes = new_cap * bytes_per_tile;
-            if (req_bytes + kPreferredHeadroomBytes > free_vram) {
-                size_t usable_vram = (free_vram > kPreferredHeadroomBytes)
-                    ? (free_vram - kPreferredHeadroomBytes)
-                    : ((free_vram > kMinHeadroomBytes) ? (free_vram - kMinHeadroomBytes) : 0);
+            if (req_bytes + kPreferredHeadroomBytes > avail_after_dfgs) {
+                size_t usable_vram = (avail_after_dfgs > kPreferredHeadroomBytes)
+                    ? (avail_after_dfgs - kPreferredHeadroomBytes)
+                    : ((avail_after_dfgs > kMinHeadroomBytes) ? (avail_after_dfgs - kMinHeadroomBytes) : 0);
                 size_t max_affordable_tiles = usable_vram / bytes_per_tile;
                 size_t min_viable_tiles = std::min(total_tiles, needed_sz + std::max<size_t>(256, needed_sz / 20));
                 if (max_affordable_tiles >= needed_sz) {
@@ -8697,17 +8703,18 @@ void MPMSolver3DCUDA::activateSparseTilesDevice(int num_particles, bool preserve
                     new_cap = std::min(new_cap, max_affordable_tiles);
                 } else {
                     throw std::runtime_error(
-                        "[MPMSolver3DCUDA] VRAM budget guard: growing sparse tile pool to " +
+                        "[MPMSolver3DCUDA] VRAM budget guard: growing sparse 4x4x4 tile pool to " +
                         std::to_string(needed_sz) + " required tiles (" +
                         std::to_string((needed_sz * bytes_per_tile) / (1024 * 1024)) +
-                        " MiB) exceeds available VRAM (" + std::to_string(free_vram / (1024 * 1024)) +
+                        " MiB, reserving " + std::to_string(reserved_dfgs_bytes / (1024 * 1024)) +
+                        " MiB DFGS) exceeds available VRAM (" + std::to_string(free_vram / (1024 * 1024)) +
                         " MiB free of " + std::to_string(total_vram / (1024 * 1024)) + " MiB total).");
                 }
             }
         }
 
-        size_t new_nodes = new_cap * 512;
-        std::cerr << "[MPM3D-CUDA] Growing sparse 8x8x8 tile pool: "
+        size_t new_nodes = new_cap * static_cast<size_t>(MPMGridView3D::TILE_NODES);
+        std::cerr << "[MPM3D-CUDA] Growing sparse 4x4x4 tile pool: "
                   << m_tile_capacity << " -> " << new_cap << " tiles ("
                   << needed_tiles << " active tiles, "
                   << (new_nodes * sizeof(MPMGridNode3D)) / (1024.0 * 1024.0)
@@ -8810,7 +8817,7 @@ size_t MPMSolver3DCUDA::getAllocatedVRAM() const {
 void MPMSolver3DCUDA::allocateActiveNodeBuffers() {
     size_t num_grid_nodes = (m_allocated_grid_nodes > 0)
         ? m_allocated_grid_nodes
-        : (m_sparse_grid_mode ? std::max<size_t>(64, m_tile_capacity) * 512 : static_cast<size_t>(m_nx) * m_ny * m_nz);
+        : (m_sparse_grid_mode ? std::max<size_t>(64, m_tile_capacity) * static_cast<size_t>(MPMGridView3D::TILE_NODES) : static_cast<size_t>(m_nx) * m_ny * m_nz);
 
     if (num_grid_nodes > m_allocated_active_nodes) {
         if (d_active_nodes) cudaFree(d_active_nodes);
@@ -8854,6 +8861,11 @@ __global__ void kernel_mark_dfgs_tiles_3d(
     int p_idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (p_idx >= num_particles || (soa.state && soa.state[p_idx] == 2) || soa.m[p_idx] <= 0.0f) return;
 
+    // Exact match to dfgs_scatter_damage(): particles with damage <= 0.05 never scatter damage
+    // and cannot trigger or influence crack-plane splitting. Skipping undamaged tiles saves
+    // 100% of DFGS VRAM prior to fracture and keeps expanded fragment DFGS strictly localized.
+    if (!soa.damage || soa.damage[p_idx] <= 0.05f) return;
+
     int obj_id = soa.object_id[p_idx];
     const MaterialTable3D& mat = d_mat_tables[obj_id];
     const bool is_fluid_water = (mat.material_model == MPMMaterialModel::TaitWater);
@@ -8875,19 +8887,21 @@ __global__ void kernel_mark_dfgs_tiles_3d(
     // Include +1 cell halo around the P2G stencil so the 26-neighbor Sobel damage gradient
     // and 3x3 structure tensor have full 1-ring neighbor coverage across tile boundaries.
     const int pad = stencil_pad + 1;
-    int tx0 = max(0, (base_i - pad) >> 3);
-    int tx1 = min(ntx - 1, (base_i + pad) >> 3);
-    int ty0 = max(0, (base_j - pad) >> 3);
-    int ty1 = min(nty - 1, (base_j + pad) >> 3);
-    int tz0 = max(0, (base_k - pad) >> 3);
-    int tz1 = min(ntz - 1, (base_k + pad) >> 3);
+    int tx0 = max(0, (base_i - pad) >> MPMGridView3D::TILE_SHIFT);
+    int tx1 = min(ntx - 1, (base_i + pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty0 = max(0, (base_j - pad) >> MPMGridView3D::TILE_SHIFT);
+    int ty1 = min(nty - 1, (base_j + pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz0 = max(0, (base_k - pad) >> MPMGridView3D::TILE_SHIFT);
+    int tz1 = min(ntz - 1, (base_k + pad) >> MPMGridView3D::TILE_SHIFT);
 
     for (int tx = tx0; tx <= tx1; ++tx) {
         for (int ty = ty0; ty <= ty1; ++ty) {
             for (int tz = tz0; tz <= tz1; ++tz) {
-                long long gslot = gv.slotIndex(tx << 3, ty << 3, tz << 3);
+                long long gslot = gv.slotIndex(tx << MPMGridView3D::TILE_SHIFT,
+                                               ty << MPMGridView3D::TILE_SHIFT,
+                                               tz << MPMGridView3D::TILE_SHIFT);
                 if (gslot < 0) continue;
-                int tile_id = static_cast<int>(gslot >> 9);
+                int tile_id = static_cast<int>(gslot >> MPMGridView3D::TILE_NODE_SHIFT);
                 if (tile_id < 0 || tile_id >= num_active_tiles) continue;
                 if (d_dfgs_tile_map[tile_id] == -1) {
                     if (atomicCAS(&d_dfgs_tile_map[tile_id], -1, -2) == -1) {
@@ -8953,10 +8967,11 @@ void MPMSolver3DCUDA::activateDFGSTilesDevice(int num_particles) {
     if (needed_dfgs_tiles == 0) return;
 
     const size_t needed_sz = static_cast<size_t>(needed_dfgs_tiles);
+    const size_t tile_nodes = static_cast<size_t>(MPMGridView3D::TILE_NODES);
     if (needed_sz > m_dfgs_tile_capacity || !d_dfgs_grid) {
         size_t new_cap = std::max(
-            needed_sz + std::max<size_t>(32, needed_sz / 5),
-            m_dfgs_tile_capacity + std::max<size_t>(32, m_dfgs_tile_capacity / 5));
+            needed_sz + std::max<size_t>(64, needed_sz / 5),
+            m_dfgs_tile_capacity + std::max<size_t>(64, m_dfgs_tile_capacity / 5));
         new_cap = std::max(std::min(new_cap, m_tile_capacity), needed_sz);
         if (d_dfgs_grid) {
             cudaFree(d_dfgs_grid);
@@ -8964,13 +8979,32 @@ void MPMSolver3DCUDA::activateDFGSTilesDevice(int num_particles) {
             m_allocated_dfgs_nodes = 0;
             m_dfgs_tile_capacity = 0;
         }
-        const size_t new_nodes = new_cap * 512ULL;
+        const size_t bytes_per_dfgs_tile = tile_nodes * sizeof(DFGSNode3D);
+        size_t free_vram = 0, total_vram = 0;
+        if (cudaMemGetInfo(&free_vram, &total_vram) == cudaSuccess) {
+            constexpr size_t kPreferredHeadroom = 256ULL * 1024ULL * 1024ULL;
+            constexpr size_t kMinHeadroom = 96ULL * 1024ULL * 1024ULL;
+            size_t usable = (free_vram > kPreferredHeadroom)
+                ? (free_vram - kPreferredHeadroom)
+                : ((free_vram > kMinHeadroom) ? (free_vram - kMinHeadroom) : 0ULL);
+            size_t max_affordable = usable / bytes_per_dfgs_tile;
+            if (max_affordable < needed_sz) {
+                throw std::runtime_error(
+                    "[MPMSolver3DCUDA] VRAM budget guard: compact DFGS pool requires " +
+                    std::to_string(needed_sz) + " 4x4x4 tiles (" +
+                    std::to_string((needed_sz * bytes_per_dfgs_tile) / (1024 * 1024)) +
+                    " MiB), exceeding available VRAM (" + std::to_string(free_vram / (1024 * 1024)) +
+                    " MiB free of " + std::to_string(total_vram / (1024 * 1024)) + " MiB total).");
+            }
+            new_cap = std::min(new_cap, max_affordable);
+        }
+        const size_t new_nodes = new_cap * tile_nodes;
         CUDA_CHECK_ALLOC(cudaMalloc(&d_dfgs_grid, new_nodes * sizeof(DFGSNode3D)), "Allocating compact sparse d_dfgs_grid");
         m_dfgs_tile_capacity = new_cap;
         m_allocated_dfgs_nodes = new_nodes;
     }
 
-    cudaMemsetAsync(d_dfgs_grid, 0, needed_sz * 512ULL * sizeof(DFGSNode3D));
+    cudaMemsetAsync(d_dfgs_grid, 0, needed_sz * tile_nodes * sizeof(DFGSNode3D));
 }
 
 void MPMSolver3DCUDA::ensureDFGSAllocated(size_t num_nodes) {
@@ -9270,9 +9304,9 @@ void MPMSolver3DCUDA::initializeGrid(int nx, int ny, int nz, float dx, float dy,
     m_nx = nx; m_ny = ny; m_nz = nz;
     m_dx = dx; m_dy = dy; m_dz = dz;
     m_xmin = xmin; m_ymin = ymin; m_zmin = zmin;
-    m_ntx = (nx + 7) >> 3;
-    m_nty = (ny + 7) >> 3;
-    m_ntz = (nz + 7) >> 3;
+    m_ntx = (nx + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
+    m_nty = (ny + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
+    m_ntz = (nz + MPMGridView3D::TILE_DIM - 1) >> MPMGridView3D::TILE_SHIFT;
 
     m_host_grid.clear(); // Lazy host grid allocation: only allocate when syncGridToHost or CPU FSI is called
     m_host_particles.clear();

@@ -265,13 +265,19 @@ int main() {
         solver.setRetainHostMirror(false);
 
         // Object 1: Localized DFGS-enabled steel solid (0.16 x 0.16 x 0.16 m at center)
+        // Seed a localized pre-damaged crack band (D = 0.80) across the center plane so DFGS activates only there.
         solver.addBoxObject(
             1, 1.28f, 1.28f, 1.28f, 0.16f, 0.16f, 0.16f,
             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             7850.0f, 200.0e9f, 0.30f, 400.0e6f, 0.0f, 1.0f, 1.0e9f, 8);
+        for (auto& p : solver.getParticles()) {
+            if (std::fabs(p.x[0] - 1.28f) < 0.01f) {
+                p.damage = 0.80f;
+            }
+        }
 
         // Object 2: Wide non-DFGS fluid/gas cloud (TaitWater) spanning 1.60 x 1.60 x 1.60 m
-        // Spread particles across many 8x8x8 tiles (every 4th cell = 40^3 = 64,000 particles across ~8,000 tiles)
+        // Spread particles across many 4x4x4 tiles (every 4th cell = 40^3 = 64,000 particles)
         MaterialTable3D gas_mat{};
         gas_mat.material_model = MPMMaterialModel::TaitWater;
         gas_mat.enable_crack_splitting = 0;
@@ -308,7 +314,7 @@ int main() {
         cudaDeviceSynchronize();
 
         const auto br = solver.getVRAMBreakdown();
-        const size_t full_sparse_dfgs_bytes = br.active_tiles * 512ULL * sizeof(DFGSNode3D);
+        const size_t full_sparse_dfgs_bytes = br.active_tiles * static_cast<size_t>(MPMGridView3D::TILE_NODES) * sizeof(DFGSNode3D);
         const double dfgs_mib = static_cast<double>(br.dfgs_bytes) / (1024.0 * 1024.0);
         const double full_dfgs_mib = static_cast<double>(full_sparse_dfgs_bytes) / (1024.0 * 1024.0);
         const double savings_pct = (full_sparse_dfgs_bytes > 0)
@@ -321,9 +327,9 @@ int main() {
             if (!std::isfinite(p.x[0]) || !std::isfinite(p.v[0])) nan_count++;
         }
 
-        std::printf("  Discretisation  : grid %dx%dx%d (sparse), Np=%zu, 5 Leapfrog steps, dt=%.1e s\n",
+        std::printf("  Discretisation  : grid %dx%dx%d (sparse 4x4x4), Np=%zu, 5 Leapfrog steps, dt=%.1e s\n",
                     nx, ny, nz, solver.getParticleCount(), dt);
-        std::printf("  Sparse Tiles    : active_tiles=%zu | dfgs_tiles=%zu (%.1f%% of active)\n",
+        std::printf("  Sparse Tiles    : active_tiles=%zu | dfgs_tiles=%zu (%.2f%% of active)\n",
                     br.active_tiles, br.dfgs_tiles,
                     br.active_tiles > 0 ? 100.0 * static_cast<double>(br.dfgs_tiles) / static_cast<double>(br.active_tiles) : 0.0);
         std::printf("  DFGS VRAM       : compact=%.2f MiB vs full-sparse=%.2f MiB (saved %.1f%%)\n",

@@ -672,26 +672,35 @@ struct MPMGridView3D {
     uint32_t tile_hash_mask{0};
     const int* dfgs_tile_map{nullptr}; // Maps sparse tile_id -> compact DFGS tile_id (-1 = non-DFGS tile)
 
+    static constexpr int TILE_SHIFT      = 2;  // 2^2 = 4
+    static constexpr int TILE_DIM        = 4;  // 4x4x4 = 64 nodes per tile
+    static constexpr int TILE_MASK       = 3;
+    static constexpr int TILE_NODES      = 64;
+    static constexpr int TILE_NODE_SHIFT = 6;  // 3 * TILE_SHIFT = 6 (2^6 = 64)
+    static constexpr int TILE_NODE_MASK  = 63; // TILE_NODES - 1
+    static constexpr size_t DIRECT_TILE_LIMIT = 4194304ULL; // 16 MB max direct tile directory; larger domains use hash table
+    static constexpr uint64_t EMPTY_TILE_KEY = 0xFFFFFFFFFFFFFFFFULL;
+
+    HD_MPM_FUNC static inline long long packTileSlot(int t_slot, int lx, int ly, int lz) {
+        return (static_cast<long long>(t_slot) << TILE_NODE_SHIFT) |
+               (static_cast<long long>(lx) << (2 * TILE_SHIFT)) |
+               (static_cast<long long>(ly) << TILE_SHIFT) |
+               static_cast<long long>(lz);
+    }
+
     HD_MPM_FUNC inline long long dfgsSlotFromGridSlot(long long grid_slot) const {
         if (grid_slot < 0) return -1;
         if (!dfgs_tile_map) return grid_slot;
-        const int tile_id = static_cast<int>(grid_slot >> 9);
+        const int tile_id = static_cast<int>(grid_slot >> TILE_NODE_SHIFT);
         const int dfgs_tile = dfgs_tile_map[tile_id];
         if (dfgs_tile < 0) return -1;
-        return (static_cast<long long>(dfgs_tile) << 9) | (grid_slot & 511LL);
+        return (static_cast<long long>(dfgs_tile) << TILE_NODE_SHIFT) | (grid_slot & static_cast<long long>(TILE_NODE_MASK));
     }
-
-    static constexpr int TILE_SHIFT = 3; // 2^3 = 8
-    static constexpr int TILE_DIM   = 8; // 8x8x8 = 512 nodes per tile
-    static constexpr int TILE_MASK  = 7;
-    static constexpr int TILE_NODES = 512;
-    static constexpr size_t DIRECT_TILE_LIMIT = 4194304ULL; // 16 MB max direct tile directory; larger domains use hash table
-    static constexpr uint64_t EMPTY_TILE_KEY = 0xFFFFFFFFFFFFFFFFULL;
 
     HD_MPM_FUNC static inline uint64_t packTileKey(int tx, int ty, int tz) {
         return (static_cast<uint64_t>(static_cast<uint32_t>(tx) & 0x1FFFFFu) << 42) |
                (static_cast<uint64_t>(static_cast<uint32_t>(ty) & 0x1FFFFFu) << 21) |
-               static_cast<uint64_t>(static_cast<uint32_t>(tz) & 0x1FFFFFu);
+               (static_cast<uint64_t>(static_cast<uint32_t>(tz) & 0x1FFFFFu));
     }
 
     HD_MPM_FUNC static inline uint32_t hashTileKey(uint64_t k) {
@@ -723,10 +732,7 @@ struct MPMGridView3D {
                 h = (h + 1u) & tile_hash_mask;
             }
             if (t_slot < 0) return -1;
-            const int lx = i & TILE_MASK;
-            const int ly = j & TILE_MASK;
-            const int lz = k & TILE_MASK;
-            return (static_cast<long long>(t_slot) << 9) | (lx << 6) | (ly << 3) | lz;
+            return packTileSlot(t_slot, i & TILE_MASK, j & TILE_MASK, k & TILE_MASK);
         }
         if (tile_table == nullptr) {
             return (static_cast<long long>(i) * ny + j) * nz + k;
@@ -736,10 +742,7 @@ struct MPMGridView3D {
         const int tz = k >> TILE_SHIFT;
         const int t_slot = tile_table[(static_cast<size_t>(tx) * static_cast<size_t>(nty) + static_cast<size_t>(ty)) * static_cast<size_t>(ntz) + static_cast<size_t>(tz)];
         if (t_slot < 0) return -1;
-        const int lx = i & TILE_MASK;
-        const int ly = j & TILE_MASK;
-        const int lz = k & TILE_MASK;
-        return (static_cast<long long>(t_slot) << 9) | (lx << 6) | (ly << 3) | lz;
+        return packTileSlot(t_slot, i & TILE_MASK, j & TILE_MASK, k & TILE_MASK);
     }
 
     HD_MPM_FUNC inline long long slotIndexFromLogical(size_t logical_idx) const {
