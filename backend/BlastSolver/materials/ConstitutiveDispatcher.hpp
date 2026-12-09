@@ -288,6 +288,25 @@ struct ConstitutiveDispatcher3D {
             const bool melted = usesMieGruneisenEOS(model) && (mat.T_melt > mat.T_room) &&
                                 (state.temperature >= static_cast<T>(mat.T_melt));
             q_max = fractured_metal_residual_strength<T>(p_comp, sig_y, melted);
+
+            // Crack-band residual cohesion of failed Johnson-Cook debris (opt-in, JC only).
+            // Linear softening in the volume ratio: s(J) = s0 * (J_b - J) / (J_b - 1) for 1 <= J < J_b.
+            // Dissipated energy per unit volume = s0 * (J_b - 1) / 2; across a band of one cell (h) this
+            // equals G_c when s0 = 2 * G_c / (h * (J_b - 1)), so the fracture energy per crack area is
+            // independent of mesh size. s0 is capped at the intact yield A. Cohesion vanishes at J >= J_b
+            // (bulked fragments are physically disconnected) and for molten material.
+            if (model == MPMMaterialModel::JohnsonCookMieGruneisen && mat.enable_failed_cohesion && !melted &&
+                mat.cell_dx > 0.0f && mat.cohesive_fracture_energy > 0.0f) {
+                const T J_b = std::max(static_cast<T>(1.01), static_cast<T>(mat.failed_bulking_limit));
+                if (J_eff >= static_cast<T>(1.0) && J_eff < J_b) {
+                    const T s0 = std::min(std::max(sig_y, static_cast<T>(0.0)),
+                        static_cast<T>(2.0) * static_cast<T>(mat.cohesive_fracture_energy) /
+                        (static_cast<T>(mat.cell_dx) * (J_b - static_cast<T>(1.0))));
+                    const T s_coh = s0 * (J_b - J_eff) / (J_b - static_cast<T>(1.0));
+                    p_comp = -s_coh;                 // tensile cohesion (negative pressure)
+                    q_max = std::max(q_max, s_coh);  // shear cohesion
+                }
+            }
         }
     }
 
@@ -343,7 +362,7 @@ struct ConstitutiveDispatcher3D {
 
         const T E_mod = mat.youngs_modulus > 0.0f ? static_cast<T>(mat.youngs_modulus) : static_cast<T>(30.0e9);
         const T nu = std::max(static_cast<T>(0.01), std::min(static_cast<T>(0.49), static_cast<T>(mat.poissons_ratio)));
-        const T mu_parent = E_mod / (static_cast<T>(2.0) * (static_cast<T>(1.0) + nu));
+        const T mu_parent = static_cast<T>(0.05) * (E_mod / (static_cast<T>(2.0) * (static_cast<T>(1.0) + nu)));
         const T tr_deps = deps[0][0] + deps[1][1] + deps[2][2];
 
         T R[3][3], sig_rot[3][3];
@@ -383,7 +402,8 @@ struct ConstitutiveDispatcher3D {
         T G_shear,
         T tensile_fail_base,
         bool enable_stress_erosion,
-        T scatter_aniso
+        T scatter_aniso,
+        T aniso_only = static_cast<T>(1.0)
     ) {
         if (enable_stress_erosion && tensile_fail_base > static_cast<T>(0.0)) {
             return tensile_fail_base;
@@ -398,7 +418,7 @@ struct ConstitutiveDispatcher3D {
         const T Y_pos = std::max(static_cast<T>(1.0e5), Y0_unscaled);
         const T ratio = std::max(static_cast<T>(1.0), (static_cast<T>(2.0) * G_shear) / Y_pos);
         const T p_cav_hill = (static_cast<T>(2.0) / static_cast<T>(3.0)) * Y_pos *
-            (static_cast<T>(1.0) + std::log(ratio)) * scatter_aniso;
+            (static_cast<T>(1.0) + std::log(ratio)) * aniso_only;
         return std::max(tensile_fail_base, p_cav_hill);
     }
 
@@ -564,13 +584,12 @@ struct ConstitutiveDispatcher3D {
             deps_dev[0][0] * deps_dev[0][0] + deps_dev[1][1] * deps_dev[1][1] + deps_dev[2][2] * deps_dev[2][2] +
             static_cast<T>(2.0) * (deps_dev[0][1] * deps_dev[0][1] + deps_dev[0][2] * deps_dev[0][2] + deps_dev[1][2] * deps_dev[1][2])
         ))) / dt_safe;
+        // Microstructural Weibull flaw multiplier w_factor:
+        //   - Ductile & shock metals: scales fracture loci (eps_f, eps_asb, erosion strain, cleavage spall) ONLY;
+        //     bulk lattice dislocation flow stress remains exact (zero artificial yield cliffs or triaxiality bias).
+        //   - Brittle ceramics, concrete, rock, geomaterials & cellular foams: scales flaw-governed strength envelopes
+        //     and concrete fracture energy G_f proportionally (preserving cohesive opening displacement delta_u = 2*G_f/f_t).
         const T w_factor = (mat.enable_heterogeneity && weibull_factor > static_cast<T>(1.0e-3)) ? weibull_factor : static_cast<T>(1.0);
-        // Mild bounded yield-stress heterogeneity (35% of fracture-toughness scatter) so plastic necking
-        // breaks axisymmetric bulging early during plate penetration without destabilizing flow stress.
-        const T w_yield = mat.enable_heterogeneity
-            ? std::max(static_cast<T>(0.70), std::min(static_cast<T>(1.30),
-                static_cast<T>(1.0) + static_cast<T>(0.35) * (w_factor - static_cast<T>(1.0))))
-            : static_cast<T>(1.0);
         // Exact integral-conserving spherical nonlocal damage increment (Pijaudier-Cabot & Bazant 1987):
         //   ep_drive = 0.35 * ep_bar + 0.65 * ep_nonlocal
         //   delta_ep_dmg = max(0, ep_drive - state.ep_nl_prev)
@@ -641,6 +660,21 @@ struct ConstitutiveDispatcher3D {
                 E_mod, nu, static_cast<T>(mat.hardening_modulus)
             );
             mat3_rotate_to_global(Q, sig_loc, state.sigma);
+            const T erode_hill = ((mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor;
+            if (mat.enable_strain_erosion && erode_hill > static_cast<T>(0.0)) {
+                const T ep_erode_h = (ep_nonlocal >= static_cast<T>(0.0))
+                    ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
+                    : state.ep_bar;
+                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode_h / erode_hill)));
+                if (state.damage >= static_cast<T>(1.0)) {
+                    T p_h = -(state.sigma[0][0] + state.sigma[1][1] + state.sigma[2][2]) / static_cast<T>(3.0);
+                    T s_h[3][3];
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c)
+                            s_h[r][c] = state.sigma[r][c] + ((r == c) ? p_h : static_cast<T>(0.0));
+                    clampFailedDeviatoricTransition(mat, state, s_h);
+                }
+            }
             return;
         }
 
@@ -648,7 +682,7 @@ struct ConstitutiveDispatcher3D {
         if (model == MPMMaterialModel::ConcreteDamagePlasticity) {
             const T f_t0 = std::max(static_cast<T>(1.0e3), static_cast<T>(mat.cdp_f_t0) * w_factor);
             const T f_c0 = std::max(static_cast<T>(1.0e4), static_cast<T>(mat.cdp_f_c0) * w_factor);
-            const T G_f_cdp = std::max(static_cast<T>(1.0e-3), static_cast<T>(mat.cdp_g_f));
+            const T G_f_cdp = std::max(static_cast<T>(1.0e-3), static_cast<T>(mat.cdp_g_f) * w_factor);
             const T l_ch_cdp = mat.directional_crack_band
                 ? h_c
                 : (mat.cdp_l_ch > 0.0f ? static_cast<T>(mat.cdp_l_ch) : h_c);
@@ -807,8 +841,8 @@ struct ConstitutiveDispatcher3D {
                 ? std::min(static_cast<T>(1.0), (state.damage - static_cast<T>(0.70)) / static_cast<T>(0.30))
                 : static_cast<T>(0.0);
             const T dmg_scale_sg = std::max(static_cast<T>(0.05), static_cast<T>(1.0) - d_soft_sg * std::sqrt(d_soft_sg));
-            const T sg_Y0 = (mat.sg_Y0 > 0.0f ? static_cast<T>(mat.sg_Y0) : static_cast<T>(mat.yield_stress)) * w_factor * dmg_scale_sg;
-            const T sg_Ymax = static_cast<T>(mat.sg_Ymax) * w_factor * dmg_scale_sg;
+            const T sg_Y0 = (mat.sg_Y0 > 0.0f ? static_cast<T>(mat.sg_Y0) : static_cast<T>(mat.yield_stress)) * dmg_scale_sg;
+            const T sg_Ymax = static_cast<T>(mat.sg_Ymax) * dmg_scale_sg;
             const T ep_prev = state.ep_bar;
 
             update_constitutive_steinberg_guinan<T>(
@@ -828,18 +862,24 @@ struct ConstitutiveDispatcher3D {
             }
 
             const T d_ep_dmg_sg = nonlocalDamageInc(d_ep, state.ep_bar);
-            if (mat.enable_strain_erosion) {
-                if (mat.erosion_strain > 0.0f) {
-                    const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
-                        ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
-                        : state.ep_bar;
-                    state.damage = std::max(state.damage, std::min(static_cast<T>(1.0), ep_erode / static_cast<T>(mat.erosion_strain)));
-                } else if (mat.failure_strain > 0.0f && d_ep_dmg_sg > static_cast<T>(0.0)) {
-                    state.damage = std::min(static_cast<T>(1.0), state.damage + d_ep_dmg_sg / static_cast<T>(mat.failure_strain * w_factor));
-                }
+            const T fail_strain_sg = static_cast<T>(mat.failure_strain) * w_factor;
+            if (d_ep_dmg_sg > static_cast<T>(0.0) && fail_strain_sg > static_cast<T>(0.0)) {
+                const T sigma_star_sg = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5),
+                    -p_hydro / std::max(sg_Y0, static_cast<T>(1.0e6))));
+                const T rt_arg_sg = std::max(static_cast<T>(-10.0), std::min(static_cast<T>(10.0),
+                    static_cast<T>(-1.5) * (sigma_star_sg - static_cast<T>(1.0 / 3.0))));
+                const T triax_mult_sg = std::max(static_cast<T>(0.15), std::min(static_cast<T>(4.0), std::exp(rt_arg_sg)));
+                state.damage = std::min(static_cast<T>(1.0), state.damage + d_ep_dmg_sg / std::max(static_cast<T>(1.0e-4), fail_strain_sg * triax_mult_sg));
+            }
+            const T erode_strain_sg = ((mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor;
+            if (mat.enable_strain_erosion && erode_strain_sg > static_cast<T>(0.0)) {
+                const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
+                    ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
+                    : state.ep_bar;
+                state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode / erode_strain_sg)));
             }
             const T fail_stress_sg = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor;
-            const T p_spall_sg = computeCavitationSpallLimit(static_cast<T>(mat.sg_Y0), G_shear, fail_stress_sg, mat.enable_stress_erosion, w_factor);
+            const T p_spall_sg = computeCavitationSpallLimit(static_cast<T>(mat.sg_Y0 > 0.0f ? mat.sg_Y0 : mat.yield_stress), G_shear, fail_stress_sg, mat.enable_stress_erosion, w_factor, static_cast<T>(1.0));
             const T p_hydro_sg_raw = p_hydro;
             advanceSpallFractureEnergyDamage(mat, state, -p_hydro_sg_raw, p_spall_sg, tr_deps, h_elem, K_bulk);
             if (p_spall_sg > static_cast<T>(0.0) && p_hydro < static_cast<T>(0.0)) {
@@ -865,13 +905,33 @@ struct ConstitutiveDispatcher3D {
                     static_cast<T>(mat.mg_s), static_cast<T>(mat.mg_gamma0), mu_vol, state.e_internal)
                 : ((mat.mg_c0 > 0.0f) ? (static_cast<T>(mat.density) * static_cast<T>(mat.mg_c0) * static_cast<T>(mat.mg_c0) * mu_vol)
                                       : (K_bulk * mu_vol));
+            T q_visc = static_cast<T>(0.0);
+            if (tr_deps < static_cast<T>(0.0) && mat.density > 0.0f) {
+                const T div_v = tr_deps / dt_safe;
+                const T h_visc = std::max(static_cast<T>(1.0e-5), h_elem);
+                const T rho_cur = static_cast<T>(mat.density) / J_eff;
+                const T c_visc = computeInstantaneousSoundSpeed(mat, J_eff, p_hydro, state.e_internal);
+                const T lv = -h_visc * div_v;
+                const T M_comp = lv / std::max(static_cast<T>(1.0), c_visc);
+                if (M_comp > static_cast<T>(0.015)) {
+                    const T shock_w = std::min(static_cast<T>(1.0), (M_comp - static_cast<T>(0.015)) / static_cast<T>(0.035));
+                    const T b1 = static_cast<T>(mat.bulk_viscosity_b1 > 0.0f ? mat.bulk_viscosity_b1 : 0.06f) * shock_w;
+                    const T b2 = static_cast<T>(mat.bulk_viscosity_b2 > 0.0f ? mat.bulk_viscosity_b2 : 1.20f) * shock_w;
+                    q_visc = rho_cur * (b1 * c_visc * lv + b2 * lv * lv);
+                }
+            }
 
             T T_star = (state.temperature - static_cast<T>(mat.T_room)) / std::max(static_cast<T>(1.0), static_cast<T>(mat.T_melt) - static_cast<T>(mat.T_room));
             T_star = std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), T_star));
             if (T_star >= static_cast<T>(1.0)) {
+                // Molten metal loses shear strength (s_dev = 0), cannot sustain hydrostatic tension (cavitation/spall cutoff),
+                // and saturates damage so adiabatic shear bands register as fractured for crack splitting.
+                state.damage = static_cast<T>(1.0);
+                state.has_failed = true;
+                const T p_melt = std::max(static_cast<T>(0.0), p_hydro);
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
-                        state.sigma[r][c] = (r == c) ? -p_hydro : static_cast<T>(0.0);
+                        state.sigma[r][c] = (r == c) ? -p_melt : static_cast<T>(0.0);
                 return;
             }
 
@@ -906,7 +966,8 @@ struct ConstitutiveDispatcher3D {
             const T C = static_cast<T>(mat.jc_C);
             const T m = static_cast<T>(mat.jc_m);
 
-            const T eps_dot_star = std::max(static_cast<T>(1.0e-5), eps_dot_eq);
+            const T eps0_dot = std::max(static_cast<T>(1.0e-12), static_cast<T>(mat.jc_eps0_dot > 0.0f ? mat.jc_eps0_dot : 1.0f));
+            const T eps_dot_star = std::max(static_cast<T>(1.0e-5), eps_dot_eq / eps0_dot);
             const T ep_pos = std::max(static_cast<T>(0.0), state.ep_bar);
             const T hard_term = (B > static_cast<T>(0.0) && ep_pos > static_cast<T>(0.0))
                 ? (B * (n > static_cast<T>(0.0) ? std::pow(ep_pos, n) : static_cast<T>(1.0)))
@@ -916,31 +977,34 @@ struct ConstitutiveDispatcher3D {
             const T temp_term = (m > static_cast<T>(0.0) && T_star > static_cast<T>(0.0))
                 ? (static_cast<T>(1.0) - std::pow(T_star, m))
                 : static_cast<T>(1.0);
-            const T jc_yield_undam = strain_term * rate_term * temp_term * aniso_factor * w_yield;
+            const T jc_yield_undam = strain_term * rate_term * temp_term * aniso_factor;
             // Smooth Lemaitre continuum damage softening for D in (0.70, 1.0):
-            // Eliminates the abrupt 1-step 2 GPa -> 0 Pa elastic stress cliff at D = 1.0 that catapults
-            // single surface particles outward as numerical popcorn spray, while leaving intact flow (D <= 0.70) exact.
+            // Couples both yield strength and effective shear stiffness smoothly to prevent abrupt
+            // stress-drop particle spray while leaving intact flow (D <= 0.70) exact.
             const T d_soft_jc = (state.damage > static_cast<T>(0.70))
                 ? std::min(static_cast<T>(1.0), (state.damage - static_cast<T>(0.70)) / static_cast<T>(0.30))
                 : static_cast<T>(0.0);
             const T dmg_scale_jc = std::max(static_cast<T>(0.05), static_cast<T>(1.0) - d_soft_jc * std::sqrt(d_soft_jc));
             const T jc_yield = jc_yield_undam * dmg_scale_jc;
+            const T G_eff = G_shear * dmg_scale_jc;
 
             const T w_aniso = w_factor * aniso_factor;
             const T fail_strain_fallback = static_cast<T>(mat.failure_strain) * w_aniso;
             const T erode_strain_limit = ((mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_aniso;
             const T tensile_fail_base = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_aniso;
-            const T p_spall_limit = computeCavitationSpallLimit(A, G_shear, tensile_fail_base, mat.enable_stress_erosion, w_aniso);
+            const T p_spall_limit = computeCavitationSpallLimit(A, G_shear, tensile_fail_base, mat.enable_stress_erosion, w_aniso, aniso_factor);
             const T p_hydro_raw = p_hydro;
 
             T delta_ep = static_cast<T>(0.0);
             if (q_trial > jc_yield) {
                 const T ep_eval = std::max(static_cast<T>(1.0e-4), state.ep_bar);
                 const T H_jc = (B > static_cast<T>(0.0) && n > static_cast<T>(0.0))
-                    ? std::min(static_cast<T>(10.0) * G_shear, B * n * std::pow(ep_eval, n - static_cast<T>(1.0)) * rate_term * temp_term * aniso_factor * w_yield * dmg_scale_jc)
+                    ? std::min(static_cast<T>(10.0) * G_eff, B * n * std::pow(ep_eval, n - static_cast<T>(1.0)) * rate_term * temp_term * aniso_factor * dmg_scale_jc)
                     : static_cast<T>(0.0);
-                delta_ep = (q_trial - jc_yield) / std::max(static_cast<T>(1.0), static_cast<T>(3.0) * G_shear + H_jc);
-                const T scale = (q_trial > static_cast<T>(1.0e-12)) ? (jc_yield / q_trial) : static_cast<T>(0.0);
+                delta_ep = (q_trial - jc_yield) / std::max(static_cast<T>(1.0), static_cast<T>(3.0) * G_eff + H_jc);
+                const T scale = (q_trial > static_cast<T>(1.0e-12))
+                    ? std::max(static_cast<T>(0.0), static_cast<T>(1.0) - (static_cast<T>(3.0) * G_eff * delta_ep) / q_trial)
+                    : static_cast<T>(0.0);
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
                         s_trial[r][c] *= scale;
@@ -951,34 +1015,145 @@ struct ConstitutiveDispatcher3D {
                 state.temperature = static_cast<T>(mat.T_room) + state.e_internal / static_cast<T>(mat.Cp);
             }
 
-            // Unambiguous Johnson-Cook fracture strain hierarchy (documented in parameter-definitions.ts):
-            //   1. When Johnson-Cook D1 or D2 is specified (|D1| > 0 or |D2| > 0), evaluate the authoritative
-            //      published Johnson-Cook (1985) locus directly with zero hidden rescaling by failure_strain:
-            //        eps_f = max(0.02, D1 + D2 exp(D3 sigma*)) * (1 + D4 ln eps_dot*) * (1 + D5 T*) * w * aniso
-            //   2. When D1 == 0 and D2 == 0 and failure_strain > 0, failure_strain serves as the uniaxial-tension
-            //      fracture strain at sigma* = 1/3 with smooth Rice-Tracey triaxiality scaling:
-            //        eps_f = failure_strain * clamp(exp(-1.5 * (sigma* - 1/3)), 0.15, 4.0) * (1 + D4 ln eps_dot*) * (1 + D5 T*) * w * aniso
+            // Unified 3D Johnson-Cook Ductile + Sub-Grid Adiabatic Shear-Band (ASB) Fracture Formulation:
+            //   Channel 1 (3D Ductile Void-Growth & Void-Sheeting):
+            //     - Axisymmetric tension/bulging (|xi| = 1, sigma* >= 1/3): exact published Johnson-Cook (1985) locus.
+            //     - Generalized shear / plane strain (xi = 0): hardening-governed Bai-Wierzbicki / Xue Lode factor
+            //       gamma_L(xi) = mu_L + (1 - mu_L) * xi^2, mu_L = clamp(0.65 + 0.35 * n, 0.70, 0.92).
+            //     - Low-triaxiality shear bound (0 <= sigma* < 1/3): caps steep-D3 exponential blowup at Cockcroft-Latham
+            //       sqrt(3) * eps_ut pure-shear limit with C^0 continuity at sigma* = 1/3.
+            //     - Principal-stress compression cutoff (sigma* < 0): smooth Cockcroft-Latham / Bao-Wierzbicki tensile
+            //       driving factor phi_tens = sqrt(clamp(s1* / s1_ref, 0, 1)) -> 0 when major principal stress sigma_1 <= 0.
+            //   Channel 2 (Scale-Isolated Dodd-Bai / Grady Sub-Grid Adiabatic Shear-Band Collapse):
+            //     - Activates strictly when physical Dodd-Bai ASB width w_ASB < h_elem (dynamic adiabatic Péclet regime),
+            //       adiabatic thermal softening exceeds strain hardening (H_soft > H_hard), and thermal strength loss
+            //       (1 - temp_term) >= 0.18 under unlocked shear confinement (sigma* > -1.50).
+            //     - Regularizes post-instability shear collapse across h_elem via Grady surface fracture energy G_ASB.
             const bool has_jc_damage = (std::abs(mat.jc_d1) > 0.0f || std::abs(mat.jc_d2) > 0.0f);
             const T jc_flow_undam = std::max(jc_yield_undam, static_cast<T>(1.0e6));
             const T sigma_star = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5), -p_hydro_raw / jc_flow_undam));
             const T jc_rate_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) + static_cast<T>(mat.jc_d4) * std::log(std::max(static_cast<T>(1.0), eps_dot_star)));
-            const T jc_temp_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) - static_cast<T>(0.0) + static_cast<T>(mat.jc_d5) * T_star);
+            const T jc_temp_f = std::max(static_cast<T>(0.1), static_cast<T>(1.0) + static_cast<T>(mat.jc_d5) * T_star);
 
-            T eps_f = static_cast<T>(0.0);
+            T s_post_sq = static_cast<T>(0.0);
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    s_post_sq += s_trial[r][c] * s_trial[r][c];
+            const T q_post = std::sqrt(std::max(static_cast<T>(0.0), static_cast<T>(1.5) * s_post_sq));
+            const T det_s = s_trial[0][0] * (s_trial[1][1] * s_trial[2][2] - s_trial[1][2] * s_trial[2][1])
+                          - s_trial[0][1] * (s_trial[1][0] * s_trial[2][2] - s_trial[1][2] * s_trial[2][0])
+                          + s_trial[0][2] * (s_trial[1][0] * s_trial[2][1] - s_trial[1][1] * s_trial[2][0]);
+            const T q3 = q_post * q_post * q_post;
+            const T xi_lode = (q3 > static_cast<T>(1.0e-12))
+                ? std::max(static_cast<T>(-1.0), std::min(static_cast<T>(1.0), (static_cast<T>(13.5) * det_s) / q3))
+                : static_cast<T>(1.0);
+            const T theta_lode = static_cast<T>(1.0 / 3.0) * std::acos(xi_lode);
+            const T shear_w = std::max(static_cast<T>(0.0), static_cast<T>(1.0) - xi_lode * xi_lode);
+            const T s1_ref = static_cast<T>(2.0 / 3.0) * std::cos(theta_lode);
+            const T s1_star = sigma_star + s1_ref;
+            const T phi_tens = (sigma_star >= static_cast<T>(0.0))
+                ? static_cast<T>(1.0)
+                : std::sqrt(std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), s1_star / std::max(static_cast<T>(1.0e-6), s1_ref))));
+
+            T eps_f_ductile = static_cast<T>(0.0);
             if (has_jc_damage) {
                 const T exp_arg = std::max(static_cast<T>(-30.0), std::min(static_cast<T>(30.0), static_cast<T>(mat.jc_d3) * sigma_star));
-                const T jc_triax = std::max(static_cast<T>(0.02), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2) * std::exp(exp_arg));
-                eps_f = std::max(static_cast<T>(1.0e-4), jc_triax * jc_rate_f * jc_temp_f * w_aniso);
+                const T jc_axisym = std::max(static_cast<T>(0.02), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2) * std::exp(exp_arg));
+                T eps_base = jc_axisym;
+                T gamma_lode = static_cast<T>(1.0);
+                if (mat.jc_d2 > 0.0f && mat.jc_d3 < 0.0f) {
+                    const T mu_lode = std::max(static_cast<T>(0.70), std::min(static_cast<T>(0.92),
+                        static_cast<T>(0.65) + static_cast<T>(0.35) * std::max(static_cast<T>(0.0), n)));
+                    gamma_lode = mu_lode + (static_cast<T>(1.0) - mu_lode) * xi_lode * xi_lode;
+
+                    const T exp_ut = std::max(static_cast<T>(-30.0), std::min(static_cast<T>(30.0),
+                        static_cast<T>(mat.jc_d3) * static_cast<T>(1.0 / 3.0)));
+                    const T eps_ut = std::max(static_cast<T>(0.02), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2) * std::exp(exp_ut));
+                    const T sqrt3 = static_cast<T>(1.7320508075688772);
+                    if (sigma_star < static_cast<T>(0.0)) {
+                        const T jc_0 = std::max(static_cast<T>(0.02), static_cast<T>(mat.jc_d1) + static_cast<T>(mat.jc_d2));
+                        eps_base = std::min(jc_0, eps_ut * sqrt3);
+                    } else if (sigma_star < static_cast<T>(1.0 / 3.0)) {
+                        const T eps_cap = eps_ut * std::pow(sqrt3, static_cast<T>(1.0) - static_cast<T>(3.0) * sigma_star);
+                        eps_base = std::min(jc_axisym, eps_cap);
+                    }
+                }
+                eps_f_ductile = std::max(static_cast<T>(1.0e-4), gamma_lode * eps_base * jc_rate_f * jc_temp_f * w_aniso);
             } else if (fail_strain_fallback > static_cast<T>(0.0)) {
+                const T sigma_eff = std::max(static_cast<T>(0.0), sigma_star);
                 const T rt_arg = std::max(static_cast<T>(-10.0), std::min(static_cast<T>(10.0),
-                    static_cast<T>(-1.5) * (sigma_star - static_cast<T>(1.0 / 3.0))));
+                    static_cast<T>(-1.5) * (sigma_eff - static_cast<T>(1.0 / 3.0))));
                 const T triax_mult = std::max(static_cast<T>(0.15), std::min(static_cast<T>(4.0), std::exp(rt_arg)));
-                eps_f = std::max(static_cast<T>(1.0e-4), fail_strain_fallback * triax_mult * jc_rate_f * jc_temp_f);
+                eps_f_ductile = std::max(static_cast<T>(1.0e-4), fail_strain_fallback * triax_mult * jc_rate_f * jc_temp_f);
             }
 
             const T delta_ep_dmg = nonlocalDamageInc(delta_ep, state.ep_bar);
-            if (delta_ep_dmg > static_cast<T>(0.0) && eps_f > static_cast<T>(0.0)) {
-                state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep_dmg / eps_f);
+            if (delta_ep_dmg > static_cast<T>(0.0)) {
+                T dD_ductile = (eps_f_ductile > static_cast<T>(0.0))
+                    ? ((phi_tens * delta_ep_dmg) / eps_f_ductile)
+                    : static_cast<T>(0.0);
+
+                T dD_asb = static_cast<T>(0.0);
+                if (has_jc_damage &&
+                    shear_w > static_cast<T>(1.0e-4) &&
+                    mat.T_melt > mat.T_room && mat.Cp > 0.0f && mat.density > 0.0f &&
+                    m > static_cast<T>(0.0) && eps_dot_eq > static_cast<T>(0.0)) {
+                    const T dT_melt = static_cast<T>(mat.T_melt) - static_cast<T>(mat.T_room);
+                    const T rho_cp = static_cast<T>(mat.density) * static_cast<T>(mat.Cp);
+                    const T alpha_th = static_cast<T>(1.2e-5);
+                    const T w_asb = static_cast<T>(2.0) * std::sqrt(
+                        (alpha_th * rho_cp * static_cast<T>(0.5) * dT_melt) /
+                        std::max(static_cast<T>(1.0), static_cast<T>(0.90) * jc_flow_undam * eps_dot_eq));
+                    const T w_diff = static_cast<T>(2.0) * std::sqrt(
+                        alpha_th * std::max(static_cast<T>(0.0), state.ep_bar) / eps_dot_eq);
+                    const T w_band = std::max(std::max(w_asb, w_diff), static_cast<T>(1.0e-5));
+                    const T h_char = std::max(static_cast<T>(1.0e-5), h_elem);
+                    const T R_sub = h_char / w_band;
+                    if (R_sub > static_cast<T>(1.0)) {
+                        const T g_rate = std::min(static_cast<T>(1.0), (R_sub - static_cast<T>(1.0)) / static_cast<T>(2.0));
+                        const T g_conf = std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0),
+                            (sigma_star + static_cast<T>(1.50)) / static_cast<T>(0.50)));
+                        const T T_star_post = std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0),
+                            (state.temperature - static_cast<T>(mat.T_room)) / dT_melt));
+                        const T T_star_s1 = std::min(T_star_post, static_cast<T>(0.05));
+                        const T f_loc_th = std::min(static_cast<T>(2.8), std::sqrt(R_sub));
+                        const T T_star_band = std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0),
+                            T_star_s1 + f_loc_th * std::max(static_cast<T>(0.0), T_star_post - T_star_s1)));
+                        const T temp_term_post = static_cast<T>(1.0) - std::pow(T_star_post, m);
+                        const T loss_th = std::pow(T_star_band, m);
+                        const T w_asb_nuc = std::max(static_cast<T>(0.75), std::min(static_cast<T>(1.25), w_factor));
+                        const T g_therm = std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0),
+                            (loss_th - static_cast<T>(0.21) * w_asb_nuc) / static_cast<T>(0.12)));
+                        if (g_conf > static_cast<T>(0.0) && g_therm > static_cast<T>(0.0)) {
+                            const T jc_cold = strain_term * rate_term * aniso_factor;
+                            const T ep_eval_asb = std::max(static_cast<T>(1.0e-4),
+                                state.ep_bar * std::min(static_cast<T>(4.0), std::sqrt(R_sub)));
+                            const T lig = std::max(static_cast<T>(0.05), static_cast<T>(1.0) - state.damage);
+                            const T H_hard = (B > static_cast<T>(0.0) && n > static_cast<T>(0.0))
+                                ? (lig * B * n * std::pow(ep_eval_asb, n - static_cast<T>(1.0)) * std::exp(-ep_eval_asb) * rate_term * temp_term_post * aniso_factor)
+                                : static_cast<T>(0.0);
+                            const T dTs_dep = (static_cast<T>(0.90) * jc_cold * std::max(static_cast<T>(0.0), temp_term_post)) / (rho_cp * dT_melt);
+                            const T H_soft_th = lig * jc_cold * m * std::pow(std::max(static_cast<T>(1.0e-6), T_star_post), m - static_cast<T>(1.0)) * dTs_dep;
+                            const T dD_dep_duct = (delta_ep_dmg > static_cast<T>(1.0e-12)) ? (dD_ductile / delta_ep_dmg) : static_cast<T>(0.0);
+                            const T H_soft = H_soft_th + jc_flow_undam * dD_dep_duct * state.damage;
+                            if (H_soft > H_hard) {
+                                const T g_instab = std::min(static_cast<T>(1.0),
+                                    (H_soft - H_hard) / std::max(static_cast<T>(1.0e6), static_cast<T>(0.25) * H_soft));
+                                const T w_asb_active = shear_w * g_rate * g_conf * g_instab * g_therm;
+                                const T dT_rem = std::max(static_cast<T>(10.0), static_cast<T>(0.90) * static_cast<T>(mat.T_melt) - state.temperature);
+                                const T G_asb = static_cast<T>(1.0 / 3.0) * w_asb * rho_cp * dT_rem / static_cast<T>(0.90);
+                                const T eps_asb_cell = std::max(static_cast<T>(0.05),
+                                    G_asb / std::max(static_cast<T>(1.0), h_char * jc_flow_undam)) * w_aniso;
+                                dD_asb = w_asb_active * (delta_ep_dmg / std::max(static_cast<T>(1.0e-4), eps_asb_cell));
+                            }
+                        }
+                    }
+                }
+
+                const T dD_step = std::max(dD_ductile, dD_asb);
+                if (dD_step > static_cast<T>(0.0)) {
+                    state.damage = std::min(static_cast<T>(1.0), state.damage + dD_step);
+                }
             }
             if (mat.enable_strain_erosion && erode_strain_limit > static_cast<T>(0.0)) {
                 const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
@@ -993,9 +1168,10 @@ struct ConstitutiveDispatcher3D {
             if (state.damage >= static_cast<T>(1.0)) {
                 clampFailedDeviatoricTransition(mat, state, s_trial);
             } else {
+                const T p_total = p_hydro + q_visc;
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c)
-                        state.sigma[r][c] = s_trial[r][c] - ((r == c) ? p_hydro : static_cast<T>(0.0));
+                        state.sigma[r][c] = s_trial[r][c] - ((r == c) ? p_total : static_cast<T>(0.0));
             }
             return;
         }
@@ -1021,7 +1197,7 @@ struct ConstitutiveDispatcher3D {
             Blast::ConcreteModels::updateRHTStress<T>(
                 s, press, tr_deps, dt_safe, h_c, eps_dot_eq,
                 static_cast<T>(mat.fc) * w_factor, static_cast<T>(mat.ft) * w_factor, G_shear, K_bulk,
-                static_cast<T>(mat.G_f), static_cast<T>(mat.moisture_content),
+                static_cast<T>(mat.G_f) * w_factor, static_cast<T>(mat.moisture_content),
                 static_cast<T>(mat.rht_A), static_cast<T>(mat.rht_N),
                 static_cast<T>(mat.rht_B), static_cast<T>(mat.rht_M),
                 static_cast<T>(mat.rht_Q0), static_cast<T>(mat.rht_BQ),
@@ -1050,7 +1226,7 @@ struct ConstitutiveDispatcher3D {
             Blast::ConcreteModels::updateKCStress<T>(
                 s, press, tr_deps, dt_safe, h_c, eps_dot_eq,
                 static_cast<T>(mat.fc) * w_factor, static_cast<T>(mat.ft) * w_factor, G_shear, K_bulk,
-                static_cast<T>(mat.G_f), static_cast<T>(mat.moisture_content),
+                static_cast<T>(mat.G_f) * w_factor, static_cast<T>(mat.moisture_content),
                 mat.kc_auto_generate,
                 static_cast<T>(mat.kc_a0), static_cast<T>(mat.kc_a1), static_cast<T>(mat.kc_a2),
                 static_cast<T>(mat.kc_a0y), static_cast<T>(mat.kc_a1y), static_cast<T>(mat.kc_a2y),
@@ -1079,7 +1255,7 @@ struct ConstitutiveDispatcher3D {
             Blast::ConcreteModels::updateCSCMStress<T>(
                 s, press, tr_deps, dt_safe, h_c, eps_dot_eq,
                 static_cast<T>(mat.fc) * w_factor, static_cast<T>(mat.ft) * w_factor, G_shear, K_bulk,
-                static_cast<T>(mat.G_f),
+                static_cast<T>(mat.G_f) * w_factor,
                 static_cast<T>(mat.cscm_alpha) * w_factor, static_cast<T>(mat.cscm_theta),
                 static_cast<T>(mat.cscm_lambda) * w_factor, static_cast<T>(mat.cscm_beta),
                 static_cast<T>(mat.cscm_R), static_cast<T>(mat.cscm_X0),
@@ -1118,10 +1294,11 @@ struct ConstitutiveDispatcher3D {
             aniso_factor = static_cast<T>(1.0) + (static_cast<T>(mat.anisotropy_ratio) - static_cast<T>(1.0)) * (static_cast<T>(1.0) - xi * xi);
         }
 
-        const T yield_base = static_cast<T>(mat.yield_stress) * w_factor;
-        const T fail_strain_base = ((mat.enable_strain_erosion && mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor * aniso_factor;
+        const T yield_base = static_cast<T>(mat.yield_stress);
+        const T fail_strain_phys = static_cast<T>(mat.failure_strain) * w_factor * aniso_factor;
+        const T erode_strain_limit_h = ((mat.erosion_strain > 0.0f) ? static_cast<T>(mat.erosion_strain) : static_cast<T>(mat.failure_strain)) * w_factor * aniso_factor;
         const T fail_stress = ((mat.enable_stress_erosion && mat.erosion_stress > 0.0f) ? static_cast<T>(mat.erosion_stress) : static_cast<T>(mat.tensile_failure_stress)) * w_factor * aniso_factor;
-        const T p_spall_hypo = computeCavitationSpallLimit(static_cast<T>(mat.yield_stress), G_shear, fail_stress, mat.enable_stress_erosion, w_factor * aniso_factor);
+        const T p_spall_hypo = computeCavitationSpallLimit(static_cast<T>(mat.yield_stress), G_shear, fail_stress, mat.enable_stress_erosion, w_factor * aniso_factor, aniso_factor);
         const T press_raw = press;
 
         T cs_rate = static_cast<T>(1.0);
@@ -1152,18 +1329,18 @@ struct ConstitutiveDispatcher3D {
         }
 
         const T delta_ep_dmg_h = nonlocalDamageInc(delta_ep, state.ep_bar);
-        if (mat.enable_strain_erosion && delta_ep_dmg_h > static_cast<T>(0.0) && fail_strain_base > static_cast<T>(0.0)) {
+        if (delta_ep_dmg_h > static_cast<T>(0.0) && fail_strain_phys > static_cast<T>(0.0)) {
             const T sigma_star_h = std::max(static_cast<T>(-2.5), std::min(static_cast<T>(2.5), -press_raw / std::max(yield_base * aniso_factor, static_cast<T>(1.0e6))));
-            const T triax_mult = (sigma_star_h >= static_cast<T>(0.33))
-                ? static_cast<T>(1.0)
-                : ((sigma_star_h >= static_cast<T>(0.0)) ? (static_cast<T>(2.0) - static_cast<T>(3.0) * sigma_star_h) : static_cast<T>(4.0));
-            state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep_dmg_h / std::max(static_cast<T>(1.0e-4), fail_strain_base * triax_mult));
+            const T rt_arg_h = std::max(static_cast<T>(-10.0), std::min(static_cast<T>(10.0),
+                static_cast<T>(-1.5) * (sigma_star_h - static_cast<T>(1.0 / 3.0))));
+            const T triax_mult = std::max(static_cast<T>(0.15), std::min(static_cast<T>(4.0), std::exp(rt_arg_h)));
+            state.damage = std::min(static_cast<T>(1.0), state.damage + delta_ep_dmg_h / std::max(static_cast<T>(1.0e-4), fail_strain_phys * triax_mult));
         }
-        if (mat.enable_strain_erosion && fail_strain_base > static_cast<T>(0.0)) {
+        if (mat.enable_strain_erosion && erode_strain_limit_h > static_cast<T>(0.0)) {
             const T ep_erode = (ep_nonlocal >= static_cast<T>(0.0))
                 ? (static_cast<T>(0.35) * state.ep_bar + static_cast<T>(0.65) * ep_nonlocal)
                 : state.ep_bar;
-            state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode / fail_strain_base)));
+            state.damage = std::max(state.damage, std::max(static_cast<T>(0.0), std::min(static_cast<T>(1.0), ep_erode / erode_strain_limit_h)));
         }
         advanceSpallFractureEnergyDamage(mat, state, -press_raw, p_spall_hypo, tr_deps, h_elem, K_bulk);
         if (p_spall_hypo > static_cast<T>(0.0) && press < static_cast<T>(0.0)) {

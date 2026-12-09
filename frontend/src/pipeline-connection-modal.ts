@@ -823,7 +823,15 @@ export class PipelineConnectionModal {
                 bodyNodes,
                 currentBodyId,
                 (newBodyId) => {
-                    let updated = conns.filter(c => !(bodyNodes.some(b => b.id === c.toNode || b.id === c.fromNode) && (c.fromNode === mat.id || c.toNode === mat.id) && (c.toPort === 'material' || c.fromPort === 'material')));
+                    for (const b of bodyNodes) {
+                        if (b.id !== newBodyId && b.parameters?.['material'] === mat.id) {
+                            delete b.parameters['material'];
+                        }
+                    }
+                    let updated = conns.filter(c =>
+                        !(bodyNodes.some(b => b.id === c.toNode || b.id === c.fromNode) && (c.fromNode === mat.id || c.toNode === mat.id) && (c.toPort === 'material' || c.toPort === 'mat' || c.fromPort === 'material' || c.fromPort === 'mat')) &&
+                        !(newBodyId && (c.toNode === newBodyId || c.fromNode === newBodyId) && (c.toPort === 'material' || c.toPort === 'mat' || c.fromPort === 'material' || c.fromPort === 'mat'))
+                    );
                     if (newBodyId) {
                         updated.push({ fromNode: mat.id, fromPort: 'material', toNode: newBodyId, toPort: 'material' });
                         const bNode = allNodes.find(n => n.id === newBodyId);

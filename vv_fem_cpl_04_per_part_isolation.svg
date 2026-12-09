@@ -41,8 +41,8 @@
   <path class="corridor-yellow" d="M 75 64.2 L 765 362 L 765 362 L 75 92.5 Z"/>
   <path class="corridor-green" d="M 75 75.5 L 765 362 L 765 362 L 75 81.2 Z"/>
   <path class="exact-curve" d="M 75 78.3 L 765 362 "/>
-  <path class="num-curve" d="M 75 78.3 L 765 362 "/>
-  <circle cx="75" cy="78.3" r="3.5" fill="#f0883e"/>
+  <path class="num-curve" d="M 75 90.1 L 765 362 "/>
+  <circle cx="75" cy="90.1" r="3.5" fill="#f0883e"/>
   <circle cx="765" cy="362" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>

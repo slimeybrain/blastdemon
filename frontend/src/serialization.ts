@@ -1,8 +1,10 @@
+import { NUMERIC_KEYS } from './param-schema.js';
 import { SimulationState, Model, Node, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
-import { resolveResourcePath, isSeabedMaterialNode, getLSDynaDeckMeta } from './state-manager.js';
+import { resolveResourcePath, isSeabedMaterialNode, getLSDynaDeckMeta, resolveLinkedFEMVoxelMesh, parseParamBool } from './state-manager.js';
 import { syncModelFEMSetup, sectionTypeToTopology, topologyToSectionType, normalizeFEMHourglassModel } from './fem-setup-types.js';
 import { isIdealGasChargeMaterial as isIdealGasChargeModel, isGeomaterialModel } from './mpm-presets.js';
 import { resolveTransferScheme } from './transfer-scheme.js';
+import { resolveParticleDistribution, resolveBoundaryFilling, resolveParticlePpc } from './particle-seeding.js';
 
 export function isAirMaterialNode(node: any): boolean {
     if (!node || node.type !== 'Material') return false;
@@ -426,7 +428,7 @@ export function serializeMPMObjectsWithSleeve(
     const domainBoundaryFill = mpmDomain?.parameters?.boundary_filling;
     flattenedParams['ppc'] = domainPpc;
     flattenedParams['bardenhagen_grouping_policy'] = mpmDomain?.parameters?.bardenhagen_grouping_policy || 'Per-Object Independent';
-    flattenedParams['bardenhagen_initial_tie'] = mpmDomain?.parameters?.bardenhagen_initial_tie ?? true;
+    flattenedParams['bardenhagen_initial_tie'] = parseParamBool(mpmDomain?.parameters?.bardenhagen_initial_tie, true);
 
     const mpmObjects: any[] = [];
     let targetMpmNodes: (Node | undefined)[] = [];
@@ -543,22 +545,33 @@ export function serializeMPMObjectsWithSleeve(
         if (resolvedSmooth !== undefined) {
             objParams['smooth_plastic_strain'] = resolvedSmooth;
         }
+        const matNlRad = Number(matNode?.parameters?.nonlocal_radius ?? 0);
+        const domNlRad = Number(mpmDomain?.parameters?.nonlocal_radius ?? 0);
+        const resolvedNlRad = (Number.isFinite(matNlRad) && matNlRad > 0) ? matNlRad
+            : ((Number.isFinite(domNlRad) && domNlRad > 0) ? domNlRad : undefined);
+        if (resolvedNlRad !== undefined) {
+            objParams['nonlocal_radius'] = resolvedNlRad;
+        }
         const matDfgs = matNode?.parameters?.enable_crack_splitting;
         const domDfgs = mpmDomain?.parameters?.enable_crack_splitting;
         const resolvedDfgs = resolveSmooth(matDfgs) ?? resolveSmooth(domDfgs);
         if (resolvedDfgs !== undefined) {
             objParams['enable_crack_splitting'] = resolvedDfgs;
         }
-        if (!objParams['particle_distribution'] && domainParticleDist) {
-            objParams['particle_distribution'] = domainParticleDist;
+        const matForm = matNode?.parameters?.mpm_formulation;
+        const domForm = mpmDomain?.parameters?.mpm_formulation;
+        const resolvedForm = (matForm && matForm !== 'Default') ? matForm
+            : ((domForm && domForm !== 'Default') ? domForm : undefined);
+        if (resolvedForm !== undefined) {
+            objParams['mpm_formulation'] = resolvedForm;
         }
-        if (!objParams['boundary_filling'] && domainBoundaryFill) {
-            objParams['boundary_filling'] = domainBoundaryFill;
-        }
+        const seedingNames = { object: objNode.parameters?.name ?? objNode.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id };
+        objParams['particle_distribution'] = resolveParticleDistribution(objNode.parameters?.particle_distribution, domainParticleDist, seedingNames).distribution;
+        objParams['boundary_filling'] = resolveBoundaryFilling(objNode.parameters?.boundary_filling, domainBoundaryFill, seedingNames).filling;
         if (objParams['vel_x'] === undefined && objParams['initial_velocity_x'] !== undefined) objParams['vel_x'] = objParams['initial_velocity_x'];
         if (objParams['vel_y'] === undefined && objParams['initial_velocity_y'] !== undefined) objParams['vel_y'] = objParams['initial_velocity_y'];
         if (objParams['vel_z'] === undefined && objParams['initial_velocity_z'] !== undefined) objParams['vel_z'] = objParams['initial_velocity_z'];
-        objParams['ppc'] = Math.max(1, Math.round(Number(objNode.parameters?.ppc ?? domainPpc)));
+        objParams['ppc'] = resolveParticlePpc(objNode.parameters?.ppc, domainPpc, false).ppc;
 
         // Resolve effective velocity_group from connected MPMContactCoupler3D or node parameter
         const couplerConn = state.connections.find(c => c.fromNode === objNode.id && state.nodes.some(n => n.id === c.toNode && n.type === 'MPMContactCoupler3D'));
@@ -712,10 +725,10 @@ export function serializeMPMObjectsWithSleeve(
                         jwl_R1: chgJwlR1,
                         jwl_R2: chgJwlR2,
                         jwl_omega: chgJwlOmega,
-                        enable_density_erosion: Boolean(chgMatNode?.parameters?.enable_density_erosion ?? flattenedParams['enable_density_erosion'] ?? false),
+                        enable_density_erosion: parseParamBool(chgMatNode?.parameters?.enable_density_erosion ?? flattenedParams['enable_density_erosion'], false),
                         erosion_min_density: Number(chgMatNode?.parameters?.erosion_min_density ?? flattenedParams['erosion_min_density'] ?? 0.0),
                         erosion_min_density_ratio: Number(chgMatNode?.parameters?.erosion_min_density_ratio ?? flattenedParams['erosion_min_density_ratio'] ?? 0.05),
-                        erode_to_fv_grid: Boolean(chgMatNode?.parameters?.erode_to_fv_grid ?? flattenedParams['erode_to_fv_grid'] ?? true),
+                        erode_to_fv_grid: parseParamBool(chgMatNode?.parameters?.erode_to_fv_grid ?? flattenedParams['erode_to_fv_grid'], true),
                         ppc: chgPpc,
                         particle_distribution: 'Cartesian',
                         boundary_filling: 'Stairstepped'
@@ -1482,33 +1495,54 @@ function finalizeFemAssemblyCollections(
     const mergedBCs: any[] = [];
     const mergedContacts: any[] = [];
     const mergedMaterials: any[] = [];
+    const seenParts = new Set<string>();
+    const seenMats = new Set<string>();
+    const seenSets = new Set<string>();
+    const seenBCs = new Set<string>();
+    const seenContacts = new Set<string>();
 
     if (femObjects.length > 0) {
         flattenedParams['fem_objects'] = femObjects;
         for (const obj of femObjects) {
             if (!obj || typeof obj !== 'object') continue;
-            if (Array.isArray(obj['fem_parts'])) mergedParts.push(...obj['fem_parts']);
-            if (Array.isArray(obj['fem_materials'])) mergedMaterials.push(...obj['fem_materials']);
+            if (Array.isArray(obj['fem_parts'])) {
+                for (const p of obj['fem_parts']) {
+                    const k = String(p?.canvas_node_id || p?.part_id || p?.name || '');
+                    if (!k || !seenParts.has(k)) { mergedParts.push(p); if (k) seenParts.add(k); }
+                }
+            }
+            if (Array.isArray(obj['fem_materials'])) {
+                for (const m of obj['fem_materials']) {
+                    const k = String(m?.id ?? m?.material_id ?? m?.name ?? '');
+                    if (!k || !seenMats.has(k)) { mergedMaterials.push(m); if (k) seenMats.add(k); }
+                }
+            }
             if (Array.isArray(obj['fem_sets'])) {
                 obj['fem_sets'] = normalizeFemSetsList(obj['fem_sets']);
-                mergedSets.push(...obj['fem_sets']);
+                for (const s of obj['fem_sets']) {
+                    const k = `${s.id}:${s.name || ''}`;
+                    if (!seenSets.has(k)) { mergedSets.push(s); seenSets.add(k); }
+                }
             }
             if (Array.isArray(obj['boundary_conditions'])) {
                 obj['boundary_conditions'] = normalizeFemBoundaryConditionsList(obj['boundary_conditions'], mergedSets);
-                mergedBCs.push(...obj['boundary_conditions']);
+                for (const b of obj['boundary_conditions']) {
+                    const k = String(b.id || `${b.type}:${b.target_set_id}`);
+                    if (!seenBCs.has(k)) { mergedBCs.push(b); seenBCs.add(k); }
+                }
             }
             if (Array.isArray(obj['fem_contacts'])) {
                 obj['fem_contacts'] = normalizeFemContactsList(obj['fem_contacts'], flattenedParams);
-                mergedContacts.push(...obj['fem_contacts']);
+                for (const c of obj['fem_contacts']) {
+                    const k = String(c.id || c.type);
+                    if (!seenContacts.has(k)) { mergedContacts.push(c); seenContacts.add(k); }
+                }
             }
         }
     }
 
     const domainSetup = femDomain?.parameters?.['fem_setup'];
     if (domainSetup && typeof domainSetup === 'object') {
-        const seenSets = new Set(mergedSets.map((s: any) => `${s.id}:${s.name || ''}`));
-        const seenBCs = new Set(mergedBCs.map((b: any) => String(b.id || `${b.type}:${b.target_set_id}`)));
-        const seenContacts = new Set(mergedContacts.map((c: any) => String(c.id || c.type)));
         for (const s of normalizeFemSetsList(domainSetup.sets ?? [])) {
             const k = `${s.id}:${s.name || ''}`;
             if (!seenSets.has(k)) { mergedSets.push(s); seenSets.add(k); }
@@ -1607,16 +1641,18 @@ function promoteFemDomainAndErosionParams(
     }
     if (femDomain?.parameters?.['enable_cohesive_splitting'] !== undefined) {
         flattenedParams['enable_cohesive_splitting'] = normalizeFemBool(femDomain.parameters['enable_cohesive_splitting']);
-    } else if (Array.isArray(femObjects) && femObjects.some((o: any) => normalizeFemBool(o?.parameters?.['enable_cohesive_splitting']))) {
-        flattenedParams['enable_cohesive_splitting'] = true;
     }
     if (femDomain?.parameters?.['cohesive_fracture_energy'] !== undefined) {
         flattenedParams['cohesive_fracture_energy'] = Number(femDomain.parameters['cohesive_fracture_energy']);
-    } else if (Array.isArray(femObjects)) {
-        const objWithCf = femObjects.find((o: any) => o?.parameters?.['cohesive_fracture_energy'] !== undefined);
-        if (objWithCf) {
-            flattenedParams['cohesive_fracture_energy'] = Number(objWithCf.parameters['cohesive_fracture_energy']);
-        }
+    }
+    if (femDomain?.parameters?.['enable_timestep_erosion'] !== undefined) {
+        flattenedParams['enable_timestep_erosion'] = normalizeFemBool(femDomain.parameters['enable_timestep_erosion']);
+    }
+    if (femDomain?.parameters?.['timestep_erosion_factor'] !== undefined) {
+        flattenedParams['timestep_erosion_factor'] = Number(femDomain.parameters['timestep_erosion_factor']);
+    }
+    if (femDomain?.parameters?.['min_volume_ratio'] !== undefined) {
+        flattenedParams['min_volume_ratio'] = Number(femDomain.parameters['min_volume_ratio']);
     }
 }
 
@@ -1726,13 +1762,24 @@ function reconcileAndSerializeFemParts(
             objParams['shape_type'] = primaryPart.shape_type;
         }
 
-        // Preserve explicit non-default part formulation (e.g. SolidHex8_SRI -> Hex8_SRI) rather
-        // than letting a default 'Hex8' on objNode clobber it.
-        const nodeTopo = objNode.parameters?.['element_topology'] ? String(objNode.parameters['element_topology']) : '';
-        const partTopo = primaryPart.element_topology || (primaryPart.section_type ? sectionTypeToTopology(String(primaryPart.section_type)) : '');
-        const resolvedTopo = (nodeTopo && (nodeTopo !== 'Hex8' || !partTopo || partTopo === 'Hex8'))
-            ? nodeTopo
-            : (partTopo || nodeTopo || 'Hex8');
+        if (objNode.parameters?.['vel_x'] !== undefined || objNode.parameters?.['vel_y'] !== undefined || objNode.parameters?.['vel_z'] !== undefined) {
+            primaryPart.initial_velocity = [
+                Number(objNode.parameters?.['vel_x'] ?? 0),
+                Number(objNode.parameters?.['vel_y'] ?? 0),
+                Number(objNode.parameters?.['vel_z'] ?? 0)
+            ];
+        }
+
+        // Preserve already-resolved domain topology on objParams when objNode specifies 'Inherit Domain' / 'Inherit'.
+        const rawNodeTopo = objNode.parameters?.['element_topology'] ? String(objNode.parameters['element_topology']) : '';
+        const isInheritTopo = !rawNodeTopo || rawNodeTopo === 'Inherit Domain' || rawNodeTopo === 'Inherit';
+        const preResolvedTopo = objParams['element_topology'] && objParams['element_topology'] !== 'Inherit Domain' && objParams['element_topology'] !== 'Inherit'
+            ? String(objParams['element_topology']) : '';
+        const rawPartTopo = primaryPart.element_topology || (primaryPart.section_type ? sectionTypeToTopology(String(primaryPart.section_type)) : '');
+        const partTopo = (rawPartTopo && rawPartTopo !== 'Inherit Domain' && rawPartTopo !== 'Inherit') ? String(rawPartTopo) : '';
+        const resolvedTopo = !isInheritTopo
+            ? ((rawNodeTopo !== 'Hex8' || !partTopo || partTopo === 'Hex8') ? rawNodeTopo : partTopo)
+            : (preResolvedTopo || partTopo || 'Hex8');
         objParams['element_topology'] = resolvedTopo;
         primaryPart.element_topology = resolvedTopo;
         primaryPart.section_type = topologyToSectionType(resolvedTopo);
@@ -1842,127 +1889,21 @@ export function serializeSimulationState(state: SimulationState, command: string
 export function serializeForSolver(state: SimulationState, command: string = "INIT", modelId?: string, modelFilename?: string | null): string {
     const strippedNodes = state.nodes.map(({ x, y, ...rest }) => rest);
 
-    const numericKeys = [
-        'domain_radius', 'cell_size', 'atm_pressure', 'atm_temperature', 'initial_temperature',
-        'water_temperature', 'soil_temperature', 'air_temperature',
-        'charge_mass', 'rho', 'detonation_energy', 'jwl_A', 'jwl_B',
-        'jwl_R1', 'jwl_R2', 'jwl_omega', 'det_vel', 'cfl', 'endtime',
-        'spatial_order', 'temporal_order', 'gamma', 'plot_stride', 'refresh_rate', 'fps',
-        'ascii_precision', 'step_interval', 'time_interval', 'downsample_stride', 'tessellation_max_edge',
-        'telemetry_channel', 'telemetry_interval_ms', 'vtk_step_interval',
-        // 2D CFD keys
-        'nr', 'nz', 'min_r', 'min_z', 'max_r', 'max_z', 'explosive_x', 'explosive_y', 'explosive_z', 'explosive_radius', 'remap_radius', 'explosive_r',
-        'charge_r', 'charge_z', 'charge_radius', 'charge_height', 'charge_aspect_ratio',
-        'detonator_r', 'detonator_z', 'detonator_radius', 'detonator_x', 'detonator_y', 'time_delay', 'detonator_time',
-        'trigger_r', 'trigger_z', 'trigger_radius', 'trigger_x', 'trigger_y',
-        'ideal_gamma', 'ideal_rho_0', 'ideal_e_0', 'high_rho', 'ambient_rho', 'ambient_p',
-        // 3D CFD keys
-        'nx', 'ny', 'nz', 'xmax', 'ymax', 'zmax',
-        'charge_x', 'charge_y', 'charge_z', 'charge_lx', 'charge_ly', 'charge_lz',
-        'charge_rot_x', 'charge_rot_y', 'charge_rot_z',
-        'detonator_x', 'detonator_y', 'detonator_z', 'trigger_x', 'trigger_y', 'trigger_z', 'xmin', 'ymin', 'zmin',
-        'scale_factor',
-        'min_y', 'max_y', 'min_val', 'max_val', 'stl_min_val', 'stl_max_val', 'obstacles_min_val', 'obstacles_max_val', 'ambientLevel', 'specularIntensity', 'aoRadius', 'aoIntensity', 'aoBias', 'gauge_size', 'gauge_opacity', 'stl_opacity', 'obstacles_opacity', 'grid_opacity',
-        'charge_opacity', 'detonators_size', 'detonator_size', 'detonators_opacity', 'detonator_opacity', 'triggers_size', 'trigger_size', 'triggers_opacity', 'trigger_opacity',
-        'amr_max_levels', 'amr_threshold', 'amr_coarsen_ratio', 'amr_tile_size',
-        'center_x', 'center_y', 'center_z', 'size_x', 'size_y', 'size_z', 'radius', 'height', 'length',
-        'offset', 'stride',
-        // MPM keys
-        'pos_x', 'pos_y', 'pos_z', 'size_x', 'size_y', 'size_z', 'vel_x', 'vel_y', 'vel_z', 'initial_velocity_x', 'initial_velocity_y', 'initial_velocity_z', 'initial_velocity_r', 'radius', 'inner_radius',
-        'scale_x', 'scale_y', 'scale_z',
-        'rot_x', 'rot_y', 'rot_z',
-        'clip_z_min', 'clip_z_max',
-        'stl_scale_x', 'stl_scale_y', 'stl_scale_z', 'stl_pos_x', 'stl_pos_y', 'stl_pos_z', 'stl_rot_x', 'stl_rot_y', 'stl_rot_z',
-        'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z',
-        'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus',
-        'failure_strain', 'tensile_failure_stress', 'erosion_strain', 'erosion_stress', 'erosion_min_density', 'erosion_min_density_ratio',
-        'mpm_cell_size', 'mpm_xmin', 'mpm_xmax', 'mpm_ymin', 'mpm_ymax', 'mpm_zmin', 'mpm_zmax',
-        'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp',
-        'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
-        'anisotropy_ratio', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z',
-        'mg_gamma0', 'mg_c0', 'mg_s',
-        'ppc', 'phase_particle_ppc', 'charge_ppc',
-        'mpmParticleDiameter', 'mpmParticleSize', 'mpmParticleMinVal', 'mpmParticleMaxVal', 'mpmParticleOpacity', 'flip_blend',
-        'phaseParticleDiameter', 'phaseParticleSize', 'phaseParticleOpacity', 'phaseParticleStride',
-        'dem_friction', 'dem_restitution', 'dem_contact_scale', 'dem_velocity_threshold',
-        'sdf_barrier_restitution', 'sdf_barrier_friction', 'sdf_barrier_skin',
-        // FEM keys
-        'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'max_damage', 'cross_section_area', 'diameter', 'contact_stiffness', 'contact_penalty_scale', 'friction_static', 'friction_kinetic', 'contact_damping', 'cohesive_fracture_energy', 'node_merge_tolerance',
-        'mpm_particles_per_failed_element', 'material_heterogeneity', 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed', 'rebar_diameter', 'rebar_area', 'beamRadius', 'beam_radius', 'beam_area', 'beamMinVal', 'beamMaxVal',
-        'rebarRadius', 'viewport_refresh_rate', 'node1_x', 'node1_y', 'node1_z', 'node2_x', 'node2_y', 'node2_z',
-        'femMinVal', 'femMaxVal', 'femOpacity', 'femContourLevels', 'sliceContourLevels', 'beamContourLevels', 'mpmContourLevels', 'vacuum_density', 'vacuum_pressure', 'fsi_rho_vac', 'fsi_p_vac', 'uncovering_tolerance',
-        // Concrete Core & Models (RHT, K&C, CSCM)
-        'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
-        'rht_A', 'rht_N', 'rht_B', 'rht_M', 'rht_Q0', 'rht_BQ', 'rht_D1', 'rht_D2',
-        'rht_p_crush', 'rht_p_lock', 'rht_alpha0', 'rht_n_comp', 'rht_betac', 'rht_deltat',
-        'kc_a0', 'kc_a1', 'kc_a2', 'kc_a0y', 'kc_a1y', 'kc_a2y', 'kc_a1r', 'kc_a2r', 'kc_b1', 'kc_omega',
-        'cscm_alpha', 'cscm_theta', 'cscm_lambda', 'cscm_beta', 'cscm_R', 'cscm_X0', 'cscm_W', 'cscm_D1', 'cscm_D2',
-        // Hyperelastic, CDP, and Hill48 Keys
-        'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'mr_c10', 'mr_c01', 'k_bulk',
-        'cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch',
-        'hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0',
-        // Tait Water & Shock Fluid Keys
-        'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant',
-        // Davis & CREST Reactive Burn
-        'davis_c0', 'davis_s1', 'davis_gamma0', 'davis_cv', 'davis_t0', 'davis_rho0',
-        'davis_a', 'davis_b', 'davis_k', 'davis_vc', 'davis_pc', 'davis_q_det',
-        'crest_b1', 'crest_c1', 'crest_m1', 'crest_b2', 'crest_c2', 'crest_c3', 'crest_m2', 'crest_s0', 'crest_s_threshold', 'crest_awe_K0s', 'crest_awe_A1', 'crest_awe_A2', 'crest_awe_A3', 'crest_awe_B1', 'crest_awe_B2', 'crest_awe_B3', 'crest_awe_fc', 'crest_awe_delta', 'crest_awe_Gamma1', 'crest_awe_Gamma2', 'crest_awe_gamma00', 'crest_awe_m', 'crest_awe_c0', 'crest_awe_c1', 'crest_awe_c2', 'crest_awe_c3', 'crest_awe_c6', 'crest_awe_c8', 'crest_awe_c9', 'crest_awe_c10', 'crest_awe_c11', 'crest_awe_c12', 'crest_awe_c13',
-        'initiation_radius', 'booster_overpressure',
-        // JWL Programmed Burn & Lee-Tarver Ignition & Growth
-        'burn_zone_cells', 'tau_burn_min',
-        'lt_I', 'lt_a', 'lt_b', 'lt_x',
-        'lt_G1', 'lt_c', 'lt_d', 'lt_y',
-        'lt_G2', 'lt_e', 'lt_g', 'lt_z',
-        'lt_F_ig_max', 'lt_F_G1_max', 'lt_F_G2_min', 'jwlr_A', 'jwlr_B', 'jwlr_R1', 'jwlr_R2', 'jwlr_omega', 'jwlr_Cv', 'jwlr_T0',
-        // Afterburn & Aerobic Combustion
-        'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
-        'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
-        'afterburn_ambient_o2_fraction', 'ambient_o2_fraction',
-        // VTK ROI & Strides
-        'roi_xmin', 'roi_xmax', 'roi_ymin', 'roi_ymax', 'roi_zmin', 'roi_zmax', 'volume_stride', 'slice_stride', 'compression_level',
-        'nonlocal_radius', 'opacity',
-        // Lysmer-Kuhlemeyer Absorbing Boundaries
-        'lysmer_rho', 'lysmer_cp', 'lysmer_cs', 'lysmer_normal_relaxation', 'lysmer_shear_relaxation',
-        'lysmer_x_min', 'lysmer_x_max', 'lysmer_y_min', 'lysmer_y_max', 'lysmer_z_min', 'lysmer_z_max', 'lysmer_tol',
-        // Zonal MPM-to-FV Water Handoff Sleeve & Symplectic Multi-Rate Subcycling
-        'hybrid_sleeve_radius', 'hybrid_overlap_thickness', 'hybrid_subcycles', 'hybrid_macro_dt',
-        // Virtual Gauges Massive & External Dataset Keys
-        'sampling_stride_steps', 'external_probe_count',
-        'external_bounds_min_x', 'external_bounds_max_x',
-        'external_bounds_min_y', 'external_bounds_max_y',
-        'external_bounds_min_z', 'external_bounds_max_z',
-        // TelemetryText Keys
-        'font_size', 'buffer_capacity',
-        // Camera & Viewport Navigation Keys
-        'camera_fov', 'camera_pitch', 'camera_yaw', 'camera_distance',
-        'target_x', 'target_y', 'target_z',
-        // Marine Blast & UNDEX Zonal Keys
-        'water_surface_z', 'seabed_surface_z', 'gravity_z', 'k0_earth_pressure', 'nearfield_sleeve_radius', 'nearfield_ppc', 'weber_breakup_threshold',
-        'soil_density', 'soil_friction_angle', 'soil_cohesion', 'crater_bed_width', 'crater_bed_depth',
-        'friction_angle', 'cohesion', 'dilation_angle', 'tensile_cutoff',
-        'soil_c0', 'seabed_c0', 'soil_gamma', 'seabed_gamma', 'soil_s', 'seabed_s', 'soil_gruneisen', 'seabed_gruneisen', 'soil_p_cav', 'seabed_p_cav', 'soil_eos_variant',
-        'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus',
-        // Constitutive Audit Models & Configurable Ideal Gas
-        'ideal_R', 'cs_C', 'cs_P', 'rht_f_el_c',
-        'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening',
-        'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C', 'jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta',
-        'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
-        'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R',
-        'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D'
-    ];
+    const numericKeys: string[] = [...NUMERIC_KEYS];
 
     const booleanKeys = [
-        'enabled', 'afterburn_enabled', 'smooth_plastic_strain', 'enable_sdf_barrier', 'enable_dem_contact', 'bardenhagen_initial_tie',
+        'enabled', 'afterburn_enabled', 'smooth_plastic_strain', 'enable_dem_contact', 'bardenhagen_initial_tie',
         'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting',
         'export_ascii', 'export_binary', 'export_hdf5',
         'include_header', 'qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy',
         'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_materials', 'qty_water', 'qty_soil',
         'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density',
+        'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian',
         'qty_overpressure', 'qty_impulse',
         'export_slices', 'export_volumes', 'export_fem', 'export_mpm', 'export_mpm_density_grid', 'export_pvd',
         'roi_enabled', 'is_ideal_gas', 'directional_crack_band', 'enable_directional_crack_band', 'enable_nonlocal_damage', 'enable_heterogeneity',
-        'enable_anisotropy', 'enable_strain_erosion', 'enable_stress_erosion', 'enable_damage_erosion',
-        'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid', 'kc_auto_generate', 'enable_cohesive_splitting',
+        'enable_anisotropy', 'enable_strain_erosion', 'enable_stress_erosion', 'enable_damage_erosion', 'enable_failed_cohesion',
+        'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid', 'erode_to_pinballs', 'kc_auto_generate', 'enable_cohesive_splitting',
         'convert_failed_elements_to_mpm', 'merge_coincident_nodes', 'erosion_venting', 'use_pvd_collection', 'enable_compression',
         'export_raw_binary', 'show_stl', 'stl_show_results',
         'show_timing_breakdown', 'show_memory', 'show_wallclock', 'show_dt',
@@ -1973,6 +1914,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
         if (value === 'true' || value === 'True') return true;
         if (value === 'false' || value === 'False') return false;
         if (numericKeys.includes(key)) {
+            if (value === '' || value === null || value === undefined) return value;
             const num = Number(value);
             return isNaN(num) ? value : num;
         }
@@ -2947,13 +2889,10 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     }
                     if (objParams['vel_x'] === undefined && objParams['initial_velocity_x'] !== undefined) objParams['vel_x'] = objParams['initial_velocity_x'];
                     if (objParams['vel_y'] === undefined && objParams['initial_velocity_y'] !== undefined) objParams['vel_y'] = objParams['initial_velocity_y'];
-                    objParams['ppc'] = Math.max(1, Math.round(Number(objNode.parameters?.ppc ?? domainPpc)));
-                    if (domainParticleDist && (objParams['particle_distribution'] === undefined || objParams['particle_distribution'] === 'Cartesian')) {
-                        objParams['particle_distribution'] = domainParticleDist;
-                    }
-                    if (domainBoundaryFill && (objParams['boundary_filling'] === undefined || objParams['boundary_filling'] === 'Stairstepped')) {
-                        objParams['boundary_filling'] = domainBoundaryFill;
-                    }
+                    const seedingNames2D = { object: objNode.parameters?.name ?? objNode.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id };
+                    objParams['ppc'] = resolveParticlePpc(objNode.parameters?.ppc, domainPpc, true).ppc;
+                    objParams['particle_distribution'] = resolveParticleDistribution(objNode.parameters?.particle_distribution, domainParticleDist, seedingNames2D).distribution;
+                    objParams['boundary_filling'] = resolveBoundaryFilling(objNode.parameters?.boundary_filling, domainBoundaryFill, seedingNames2D).filling;
                     mpmObjects.push(objParams);
                 }
             }
@@ -3194,7 +3133,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 if (key === 'space_time_scheme') {
                     flattenedParams['mpm_space_time_scheme'] = value;
                 } else if (key !== 'cfl' && key !== 'endtime') {
-                    flattenedParams[key] = numericKeys.includes(key) ? Number(value) : value;
+                    flattenedParams[key] = castParam(key, value);
                 }
             });
 
@@ -3544,12 +3483,31 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
         // 2. Serialize 3D FEM Domain part
         const femConn = couplerNode ? state.connections.find(c => c.toNode === couplerNode.id && (c.toPort === 'fem' || c.toPort === 'fem_domain' || c.toPort === 'fem_solver')) : null;
         const femDomain = femConn ? state.nodes.find(n => n.id === femConn.fromNode) : state.nodes.find(n => n.type === 'FEMDomain3D');
+        const fsiDomainVoxelMesh = femDomain ? resolveLinkedFEMVoxelMesh(state, femDomain) : null;
+        const fsiGridIdMap = new Map<string, number>();
+        const getFsiSharedGridId = (meshNode: any): number => {
+            if (!meshNode) return 0;
+            if (!fsiGridIdMap.has(meshNode.id)) fsiGridIdMap.set(meshNode.id, fsiGridIdMap.size + 1);
+            return fsiGridIdMap.get(meshNode.id)!;
+        };
+        const femBcKeys = new Set(['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max']);
         if (femDomain) {
             Object.entries(femDomain.parameters).forEach(([key, value]) => {
-                if (key !== 'cfl' && key !== 'endtime') {
-                    flattenedParams[key] = numericKeys.includes(key) ? Number(value) : value;
+                if (key === 'cfl' || key === 'endtime' || key === '_assembly_ts') return;
+                if (femBcKeys.has(key)) {
+                    // Never clobber CFD 6-face boundary conditions; pass FEM domain BCs under fem_bc_*
+                    flattenedParams[`fem_${key}`] = value;
+                } else {
+                    flattenedParams[key] = castParam(key, value);
                 }
             });
+            if (fsiDomainVoxelMesh) {
+                const dmCs = Number(fsiDomainVoxelMesh.parameters?.cell_size ?? 0);
+                if (dmCs > 0) flattenedParams['voxel_size'] = dmCs;
+                if (fsiDomainVoxelMesh.parameters?.xmin !== undefined) flattenedParams['voxel_origin_x'] = Number(fsiDomainVoxelMesh.parameters.xmin);
+                if (fsiDomainVoxelMesh.parameters?.ymin !== undefined) flattenedParams['voxel_origin_y'] = Number(fsiDomainVoxelMesh.parameters.ymin);
+                if (fsiDomainVoxelMesh.parameters?.zmin !== undefined) flattenedParams['voxel_origin_z'] = Number(fsiDomainVoxelMesh.parameters.zmin);
+            }
         }
 
         const femObjects: any[] = [];
@@ -3559,10 +3517,34 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 if (!objNode || (objNode.type !== 'FEMObject3D' && objNode.type !== 'LSDynaImporter3D') || processedNodeIds.has(objNode.id)) return;
                 processedNodeIds.add(objNode.id);
 
-                const objParams: any = {};
+                const objParams: any = { id: objNode.id };
                 Object.entries(objNode.parameters).forEach(([k, v]) => {
-                    objParams[k] = numericKeys.includes(k) ? Number(v) : v;
+                    if (k === '_assembly_ts') return;
+                    objParams[k] = castParam(k, v);
                 });
+                const objVoxelMesh = resolveLinkedFEMVoxelMesh(state, objNode) || fsiDomainVoxelMesh;
+                const domainGlobalVoxel = Number(femDomain?.parameters?.voxel_size ?? 0);
+                if (!objParams['voxel_size'] || Number(objParams['voxel_size']) <= 0) {
+                    if (objVoxelMesh && Number(objVoxelMesh.parameters?.cell_size ?? 0) > 0) {
+                        objParams['voxel_size'] = Number(objVoxelMesh.parameters.cell_size);
+                    } else if (domainGlobalVoxel > 0) {
+                        objParams['voxel_size'] = domainGlobalVoxel;
+                    } else if (Number(flattenedParams['voxel_size'] ?? 0) > 0) {
+                        objParams['voxel_size'] = Number(flattenedParams['voxel_size']);
+                    }
+                }
+                if (objVoxelMesh) {
+                    if (objVoxelMesh.parameters?.xmin !== undefined && objParams['voxel_origin_x'] === undefined) {
+                        objParams['voxel_origin_x'] = Number(objVoxelMesh.parameters.xmin);
+                    }
+                    if (objVoxelMesh.parameters?.ymin !== undefined && objParams['voxel_origin_y'] === undefined) {
+                        objParams['voxel_origin_y'] = Number(objVoxelMesh.parameters.ymin);
+                    }
+                    if (objVoxelMesh.parameters?.zmin !== undefined && objParams['voxel_origin_z'] === undefined) {
+                        objParams['voxel_origin_z'] = Number(objVoxelMesh.parameters.zmin);
+                    }
+                    objParams['shared_grid_id'] = getFsiSharedGridId(objVoxelMesh);
+                }
                 if (objNode.type === 'LSDynaImporter3D') {
                     objParams['k_file'] = resolveResourcePath(objNode.parameters.k_file || '', modelFilename);
                     objParams['mesh_source'] = 'LS-DYNA Keyword File';
@@ -3589,10 +3571,8 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                             objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || '', modelFilename);
                             objParams['mesh_source'] = 'STL File';
                             objParams['shape_type'] = 'STL';
-                            if (!objParams['element_topology'] || objParams['element_topology'] === 'Hex8') {
-                                objParams['element_topology'] = objNode.parameters?.element_topology && objNode.parameters.element_topology !== 'Hex8'
-                                    ? objNode.parameters.element_topology
-                                    : 'Tet4_ANP';
+                            if (!objParams['element_topology']) {
+                                objParams['element_topology'] = objNode.parameters?.element_topology || 'Inherit Domain';
                             }
                             if (stlNode.parameters.scale_x !== undefined && objNode.parameters.scale_x === undefined) objParams['scale_x'] = Number(stlNode.parameters.scale_x);
                             if (stlNode.parameters.scale_y !== undefined && objNode.parameters.scale_y === undefined) objParams['scale_y'] = Number(stlNode.parameters.scale_y);
@@ -3637,8 +3617,17 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     matNode = state.nodes.find(n => n.type === 'Material' && !isJWLMaterialNode(n) && !isIdealGasMaterialNode(n)) || state.nodes.find(n => n.type === 'Material');
                 }
                 if (matNode) {
+                    const skipMatKeys = new Set([
+                        'visible', 'hidden', 'name', 'label', 'id',
+                        'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z',
+                        'scale_x', 'scale_y', 'scale_z', 'size_x', 'size_y', 'size_z',
+                        'nx', 'ny', 'nz', 'shape', 'shape_type', 'stl_file', 'origin_mode',
+                        'voxel_size', 'element_topology'
+                    ]);
                     Object.entries(matNode.parameters).forEach(([mk, mv]) => {
-                        objParams[mk] = numericKeys.includes(mk) ? Number(mv) : mv;
+                        if (!skipMatKeys.has(mk)) {
+                            objParams[mk] = numericKeys.includes(mk) ? Number(mv) : mv;
+                        }
                     });
                 }
                 resolveObjectVsMaterialErosion(objNode, matNode, objParams, numericKeys);
@@ -3647,11 +3636,19 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 } else if (!objParams['material_model']) {
                     objParams['material_model'] = objNode.parameters?.['material_model'] || 'Hypoelastic';
                 }
-                const shapeType = objParams['shape_type'] || (objParams['mesh_source'] === 'Cylinder Generator' ? 'Cylinder' : (objParams['mesh_source'] === 'STL File' ? 'STL' : (objParams['mesh_source'] === 'Plate Generator' ? 'Plate' : (objParams['mesh_source'] === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box'))));
+                const shapeType = objParams['shape_type'] || (objParams['mesh_source'] === 'Cylinder Generator' ? 'Cylinder' : (objParams['mesh_source'] === 'Sphere Generator' ? 'Sphere' : (objParams['mesh_source'] === 'STL File' ? 'STL' : (objParams['mesh_source'] === 'Plate Generator' ? 'Plate' : (objParams['mesh_source'] === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')))));
                 objParams['shape_type'] = shapeType;
-                objParams['mesh_source'] = shapeType === 'Cylinder' ? 'Cylinder Generator' : (shapeType === 'STL' ? 'STL File' : (shapeType === 'Plate' ? 'Plate Generator' : (shapeType === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator')));
+                objParams['mesh_source'] = shapeType === 'Cylinder' ? 'Cylinder Generator' : (shapeType === 'Sphere' ? 'Sphere Generator' : (shapeType === 'STL' ? 'STL File' : (shapeType === 'Plate' ? 'Plate Generator' : (shapeType === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator'))));
                 objParams['origin_mode'] = objParams['origin_mode'] || objNode.parameters?.origin_mode || 'Center';
-                objParams['element_topology'] = objParams['element_topology'] || objNode.parameters?.element_topology || (shapeType === 'STL' ? 'Tet4_ANP' : 'Hex8');
+                const domainGlobalTopo = String(femDomain?.parameters?.element_topology || 'Hex8');
+                const rawObjTopo = String(objParams['element_topology'] || objNode.parameters?.element_topology || 'Inherit Domain');
+                const resolvedObjTopo = (!rawObjTopo || rawObjTopo === 'Inherit Domain' || rawObjTopo === 'Inherit')
+                    ? domainGlobalTopo
+                    : rawObjTopo;
+                objParams['element_topology'] = resolvedObjTopo;
+                objParams['integration_scheme'] = resolvedObjTopo === 'Hex8_SRI'
+                    ? 'SelectiveReduced'
+                    : (resolvedObjTopo === 'Hex8_FullGauss8' ? 'FullGauss8' : 'OnePointFB');
 
                 const setup = objNode.parameters?.['fem_setup'] || (femDomain ? femDomain.parameters?.['fem_setup'] : undefined) || syncModelFEMSetup(state, getLSDynaDeckMeta);
                 const matMapInfo = buildFEMMaterialsWithDeckMap(state, matNode, setup, numericKeys);
@@ -3660,7 +3657,11 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 }
                 if (setup) {
                     if (setup.parts && Array.isArray(setup.parts)) {
-                        objParams['fem_parts'] = reconcileAndSerializeFemParts(setup.parts, setup, objNode, objParams, matMapInfo);
+                        const isLSDynaObj = objNode.type === 'LSDynaImporter3D' || objParams['mesh_source'] === 'LS-DYNA Keyword File';
+                        const scopedParts = isLSDynaObj
+                            ? setup.parts
+                            : setup.parts.filter((p: any) => p.canvas_node_id === objNode.id || p.node_id === objNode.id || p.id === objNode.id || p.name === objNode.parameters?.name);
+                        objParams['fem_parts'] = reconcileAndSerializeFemParts(scopedParts.length > 0 ? scopedParts : setup.parts, setup, objNode, objParams, matMapInfo);
                     }
                     if (setup.sets && Array.isArray(setup.sets)) {
                         objParams['fem_sets'] = setup.sets;
@@ -3980,13 +3981,10 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     }
                     if (objParams['vel_x'] === undefined && objParams['initial_velocity_x'] !== undefined) objParams['vel_x'] = objParams['initial_velocity_x'];
                     if (objParams['vel_y'] === undefined && objParams['initial_velocity_y'] !== undefined) objParams['vel_y'] = objParams['initial_velocity_y'];
-                    objParams['ppc'] = Math.max(1, Math.round(Number(objNode.parameters?.ppc ?? domainPpc)));
-                    if (domainParticleDist && (objParams['particle_distribution'] === undefined || objParams['particle_distribution'] === 'Cartesian')) {
-                        objParams['particle_distribution'] = domainParticleDist;
-                    }
-                    if (domainBoundaryFill && (objParams['boundary_filling'] === undefined || objParams['boundary_filling'] === 'Stairstepped')) {
-                        objParams['boundary_filling'] = domainBoundaryFill;
-                    }
+                    const seedingNames2D = { object: objNode.parameters?.name ?? objNode.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id };
+                    objParams['ppc'] = resolveParticlePpc(objNode.parameters?.ppc, domainPpc, true).ppc;
+                    objParams['particle_distribution'] = resolveParticleDistribution(objNode.parameters?.particle_distribution, domainParticleDist, seedingNames2D).distribution;
+                    objParams['boundary_filling'] = resolveBoundaryFilling(objNode.parameters?.boundary_filling, domainBoundaryFill, seedingNames2D).filling;
                     mpmObjects.push(objParams);
                 }
             }
@@ -4093,7 +4091,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
             flattenedParams['ppc'] = domainPpc;
             flattenedParams['device'] = mpmDomain.parameters?.device || 'gpu';
             flattenedParams['bardenhagen_grouping_policy'] = mpmDomain.parameters?.bardenhagen_grouping_policy || 'Per-Object Independent';
-            flattenedParams['bardenhagen_initial_tie'] = mpmDomain.parameters?.bardenhagen_initial_tie ?? true;
+            flattenedParams['bardenhagen_initial_tie'] = parseParamBool(mpmDomain.parameters?.bardenhagen_initial_tie, true);
 
             const objConns = state.connections.filter(c => c.toNode === mpmDomain.id && (c.toPort === 'objects' || c.toPort === 'mpm_objects' || c.toPort === 'in'));
             const directObjNodes = objConns.map(c => state.nodes.find(n => n.id === c.fromNode)).filter(n => n && n.type === 'MPMObject3D');
@@ -4156,12 +4154,21 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     objParams['voxelization_method'] = objNode.parameters.voxelization_method;
                 }
                 let matNode: any = null;
-                const matConn = state.connections.find(c => (c.toNode === objNode.id || c.fromNode === objNode.id) && (c.toPort === 'material' || c.fromPort === 'material'));
+                let matExplicitlyBound = false;
+                const matConn = state.connections.find(c =>
+                    (c.toNode === objNode.id || c.fromNode === objNode.id) &&
+                    (c.toPort === 'material' || c.fromPort === 'material' || c.toPort === 'mat' || c.fromPort === 'mat')
+                );
                 if (matConn) {
                     const otherId = matConn.toNode === objNode.id ? matConn.fromNode : matConn.toNode;
-                    matNode = state.nodes.find(n => n.id === otherId);
-                } else if (objNode.parameters?.material) {
-                    const candidateByParam = state.nodes.find(n => n.id === objNode.parameters.material) || null;
+                    const candidate = state.nodes.find(n => n.id === otherId && n.type === 'Material') || null;
+                    if (candidate) {
+                        matNode = candidate;
+                        matExplicitlyBound = true;
+                    }
+                }
+                if (!matNode && objNode.parameters?.material) {
+                    const candidateByParam = state.nodes.find(n => n.id === objNode.parameters.material && n.type === 'Material') || null;
                     if (candidateByParam) {
                         // Pre-compute if this object looks explosive so we can validate the stored pointer
                         const _preIdentifiers = [
@@ -4185,11 +4192,20 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                                 candidateByParam.parameters?.material_model === 'CREST Reactive Burn' || isJWLMaterialNode(candidateByParam);
                             if (_cIsExplosive) {
                                 matNode = candidateByParam;
+                                matExplicitlyBound = true;
                             }
                             // else: stale pointer to a non-explosive material — fall through to heuristic below
                         } else {
                             matNode = candidateByParam;
+                            matExplicitlyBound = true;
                         }
+                    }
+                }
+                if (!matNode) {
+                    const byBodyTarget = state.nodes.find(n => n.type === 'Material' && n.parameters?.body_target === objNode.id) || null;
+                    if (byBodyTarget) {
+                        matNode = byBodyTarget;
+                        matExplicitlyBound = true;
                     }
                 }
                 if (!matNode) {
@@ -4234,7 +4250,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     }
                 }
                 if (matNode) {
-                    if (matConn || objNode.parameters?.material) {
+                    if (matExplicitlyBound) {
                         objParams['material_id'] = matNode.id;
                         objParams['material_name'] = (matNode as any).name || matNode.parameters?.name || matNode.id;
                     } else {
@@ -4250,8 +4266,8 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                         }
                     });
                 } else {
-                    objParams['material_id'] = objNode.parameters?.material || ('mat_' + objNode.id);
-                    objParams['material_name'] = objNode.parameters?.material || ('mat_' + objNode.id);
+                    objParams['material_id'] = 'mat_' + objNode.id;
+                    objParams['material_name'] = 'mat_' + objNode.id;
                 }
 
                 // Re-apply explicit objNode parameters to ensure geometric precedence over material defaults
@@ -4323,12 +4339,17 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 );
                 objParams['transfer_scheme'] = resolvedScheme.scheme;
                 objParams['transfer_scheme_source'] = resolvedScheme.source;
-                if (!objParams['particle_distribution'] && domainParticleDist) {
-                    objParams['particle_distribution'] = domainParticleDist;
+                if (objParams['enable_crack_splitting'] === 'Default' || objParams['enable_crack_splitting'] === undefined) {
+                    const domDfgs = mpmDomain?.parameters?.enable_crack_splitting;
+                    if (domDfgs === true || domDfgs === 'true' || domDfgs === 'Enabled') {
+                        objParams['enable_crack_splitting'] = true;
+                    } else if (domDfgs === false || domDfgs === 'false' || domDfgs === 'Disabled') {
+                        objParams['enable_crack_splitting'] = false;
+                    }
                 }
-                if (!objParams['boundary_filling'] && domainBoundaryFill) {
-                    objParams['boundary_filling'] = domainBoundaryFill;
-                }
+                const seedingNames3D = { object: objNode.parameters?.name ?? objNode.id, domain: mpmDomain?.parameters?.name ?? mpmDomain?.id };
+                objParams['particle_distribution'] = resolveParticleDistribution(objNode.parameters?.particle_distribution, domainParticleDist, seedingNames3D).distribution;
+                objParams['boundary_filling'] = resolveBoundaryFilling(objNode.parameters?.boundary_filling, domainBoundaryFill, seedingNames3D).filling;
 
                 // Only overwrite shape_type/position if NOT already set by a connected STLGeometry node
                 if (objParams['shape_type'] === undefined) {
@@ -4351,7 +4372,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 objParams['vel_x'] = Number(objNode.parameters?.vel_x ?? objNode.parameters?.initial_velocity_x ?? 0.0);
                 objParams['vel_y'] = Number(objNode.parameters?.vel_y ?? objNode.parameters?.initial_velocity_y ?? 0.0);
                 objParams['vel_z'] = Number(objNode.parameters?.vel_z ?? objNode.parameters?.initial_velocity_z ?? 0.0);
-                objParams['ppc'] = Math.max(1, Math.round(Number(objNode.parameters?.ppc ?? domainPpc)));
+                objParams['ppc'] = resolveParticlePpc(objNode.parameters?.ppc, domainPpc, false).ppc;
 
                 // Resolve effective velocity_group from connected MPMContactCoupler3D or node parameter
                 const couplerConn = state.connections.find(c => c.fromNode === objNode.id && state.nodes.some(n => n.id === c.toNode && n.type === 'MPMContactCoupler3D'));
@@ -4472,9 +4493,45 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
     } else if (command === "INIT_FEM_3D" || command === "INIT_3D_FEM") {
         const femDomain = state.nodes.find(n => n.type === 'FEMDomain3D');
         if (femDomain) {
+            // Optional DomainMesh3D voxel grid linked to FEMDomain3D (uses shared FSI-safe resolver)
+            const resolveLinkedVoxelMesh = (targetNode: any): any => resolveLinkedFEMVoxelMesh(state, targetNode);
+
+            const domainVoxelMesh = resolveLinkedVoxelMesh(femDomain);
+            const gridIdMap = new Map<string, number>();
+            const getSharedGridId = (meshNode: any): number => {
+                if (!meshNode) return 0;
+                if (!gridIdMap.has(meshNode.id)) {
+                    gridIdMap.set(meshNode.id, gridIdMap.size + 1);
+                }
+                return gridIdMap.get(meshNode.id)!;
+            };
+
             Object.entries(femDomain.parameters).forEach(([key, value]) => {
-                flattenedParams[key] = numericKeys.includes(key) ? Number(value) : value;
+                if (key === '_assembly_ts') return;
+                flattenedParams[key] = castParam(key, value);
             });
+
+            if (domainVoxelMesh) {
+                const dmCellSize = Number(domainVoxelMesh.parameters?.cell_size ?? 0);
+                if (dmCellSize > 0) {
+                    flattenedParams['voxel_size'] = dmCellSize;
+                }
+                if (domainVoxelMesh.parameters?.xmin !== undefined) {
+                    flattenedParams['xmin'] = Number(domainVoxelMesh.parameters.xmin);
+                    flattenedParams['voxel_origin_x'] = Number(domainVoxelMesh.parameters.xmin);
+                }
+                if (domainVoxelMesh.parameters?.xmax !== undefined) flattenedParams['xmax'] = Number(domainVoxelMesh.parameters.xmax);
+                if (domainVoxelMesh.parameters?.ymin !== undefined) {
+                    flattenedParams['ymin'] = Number(domainVoxelMesh.parameters.ymin);
+                    flattenedParams['voxel_origin_y'] = Number(domainVoxelMesh.parameters.ymin);
+                }
+                if (domainVoxelMesh.parameters?.ymax !== undefined) flattenedParams['ymax'] = Number(domainVoxelMesh.parameters.ymax);
+                if (domainVoxelMesh.parameters?.zmin !== undefined) {
+                    flattenedParams['zmin'] = Number(domainVoxelMesh.parameters.zmin);
+                    flattenedParams['voxel_origin_z'] = Number(domainVoxelMesh.parameters.zmin);
+                }
+                if (domainVoxelMesh.parameters?.zmax !== undefined) flattenedParams['zmax'] = Number(domainVoxelMesh.parameters.zmax);
+            }
 
             const femObjects: any[] = [];
             const processedNodeIds = new Set<string>();
@@ -4483,10 +4540,37 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 if (!objNode || (objNode.type !== 'FEMObject3D' && objNode.type !== 'LSDynaImporter3D') || processedNodeIds.has(objNode.id)) return;
                 processedNodeIds.add(objNode.id);
 
-                const objParams: any = {};
+                const objParams: any = { id: objNode.id };
                 Object.entries(objNode.parameters).forEach(([k, v]) => {
                     objParams[k] = numericKeys.includes(k) ? Number(v) : v;
                 });
+
+                // Resolve per-object or domain-level shared DomainMesh3D voxel lattice.
+                // Strict unified precedence: per-object voxel_size (>0) > linked FEM DomainMesh3D cell_size (>0) > FEMDomain3D voxel_size (>0).
+                const objVoxelMesh = resolveLinkedVoxelMesh(objNode) || domainVoxelMesh;
+                const domainGlobalVoxel = Number(femDomain.parameters?.voxel_size ?? 0);
+                if (!objParams['voxel_size'] || Number(objParams['voxel_size']) <= 0) {
+                    if (objVoxelMesh && Number(objVoxelMesh.parameters?.cell_size ?? 0) > 0) {
+                        objParams['voxel_size'] = Number(objVoxelMesh.parameters.cell_size);
+                    } else if (domainGlobalVoxel > 0) {
+                        objParams['voxel_size'] = domainGlobalVoxel;
+                    } else if (Number(flattenedParams['voxel_size'] ?? 0) > 0) {
+                        objParams['voxel_size'] = Number(flattenedParams['voxel_size']);
+                    }
+                }
+                if (objVoxelMesh) {
+                    if (objVoxelMesh.parameters?.xmin !== undefined && objParams['voxel_origin_x'] === undefined) {
+                        objParams['voxel_origin_x'] = Number(objVoxelMesh.parameters.xmin);
+                    }
+                    if (objVoxelMesh.parameters?.ymin !== undefined && objParams['voxel_origin_y'] === undefined) {
+                        objParams['voxel_origin_y'] = Number(objVoxelMesh.parameters.ymin);
+                    }
+                    if (objVoxelMesh.parameters?.zmin !== undefined && objParams['voxel_origin_z'] === undefined) {
+                        objParams['voxel_origin_z'] = Number(objVoxelMesh.parameters.zmin);
+                    }
+                    objParams['shared_grid_id'] = getSharedGridId(objVoxelMesh);
+                }
+
                 if (objNode.type === 'LSDynaImporter3D') {
                     objParams['k_file'] = resolveResourcePath(objNode.parameters.k_file || '', modelFilename);
                     objParams['mesh_source'] = 'LS-DYNA Keyword File';
@@ -4513,10 +4597,8 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                             objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || '', modelFilename);
                             objParams['mesh_source'] = 'STL File';
                             objParams['shape_type'] = 'STL';
-                            if (!objParams['element_topology'] || objParams['element_topology'] === 'Hex8') {
-                                objParams['element_topology'] = objNode.parameters?.element_topology && objNode.parameters.element_topology !== 'Hex8'
-                                    ? objNode.parameters.element_topology
-                                    : 'Tet4_ANP';
+                            if (!objParams['element_topology']) {
+                                objParams['element_topology'] = objNode.parameters?.element_topology || 'Hex8';
                             }
                             if (stlNode.parameters.scale_x !== undefined && objNode.parameters.scale_x === undefined) objParams['scale_x'] = Number(stlNode.parameters.scale_x);
                             if (stlNode.parameters.scale_y !== undefined && objNode.parameters.scale_y === undefined) objParams['scale_y'] = Number(stlNode.parameters.scale_y);
@@ -4565,7 +4647,8 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                         'visible', 'hidden', 'name', 'label', 'id',
                         'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z',
                         'scale_x', 'scale_y', 'scale_z', 'size_x', 'size_y', 'size_z',
-                        'nx', 'ny', 'nz', 'shape', 'shape_type', 'stl_file', 'origin_mode'
+                        'nx', 'ny', 'nz', 'shape', 'shape_type', 'stl_file', 'origin_mode',
+                        'voxel_size', 'element_topology'
                     ]);
                     Object.entries(matNode.parameters).forEach(([mk, mv]) => {
                         if (!skipMatKeys.has(mk)) {
@@ -4579,11 +4662,19 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 } else if (!objParams['material_model']) {
                     objParams['material_model'] = objNode.parameters?.['material_model'] || 'Hypoelastic';
                 }
-                const shapeType = objParams['shape_type'] || (objParams['mesh_source'] === 'Cylinder Generator' ? 'Cylinder' : (objParams['mesh_source'] === 'STL File' ? 'STL' : (objParams['mesh_source'] === 'Plate Generator' ? 'Plate' : (objParams['mesh_source'] === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box'))));
+                const shapeType = objParams['shape_type'] || (objParams['mesh_source'] === 'Cylinder Generator' ? 'Cylinder' : (objParams['mesh_source'] === 'Sphere Generator' ? 'Sphere' : (objParams['mesh_source'] === 'STL File' ? 'STL' : (objParams['mesh_source'] === 'Plate Generator' ? 'Plate' : (objParams['mesh_source'] === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')))));
                 objParams['shape_type'] = shapeType;
-                objParams['mesh_source'] = shapeType === 'Cylinder' ? 'Cylinder Generator' : (shapeType === 'STL' ? 'STL File' : (shapeType === 'Plate' ? 'Plate Generator' : (shapeType === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator')));
+                objParams['mesh_source'] = shapeType === 'Cylinder' ? 'Cylinder Generator' : (shapeType === 'Sphere' ? 'Sphere Generator' : (shapeType === 'STL' ? 'STL File' : (shapeType === 'Plate' ? 'Plate Generator' : (shapeType === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator'))));
                 objParams['origin_mode'] = objParams['origin_mode'] || objNode.parameters?.origin_mode || 'Center';
-                objParams['element_topology'] = objParams['element_topology'] || objNode.parameters?.element_topology || (shapeType === 'STL' ? 'Tet4_ANP' : 'Hex8');
+                const domainGlobalTopo = String(femDomain.parameters?.element_topology || 'Hex8');
+                const rawObjTopo = String(objParams['element_topology'] || objNode.parameters?.element_topology || 'Inherit Domain');
+                const resolvedObjTopo = (!rawObjTopo || rawObjTopo === 'Inherit Domain' || rawObjTopo === 'Inherit')
+                    ? domainGlobalTopo
+                    : rawObjTopo;
+                objParams['element_topology'] = resolvedObjTopo;
+                objParams['integration_scheme'] = resolvedObjTopo === 'Hex8_SRI'
+                    ? 'SelectiveReduced'
+                    : (resolvedObjTopo === 'Hex8_FullGauss8' ? 'FullGauss8' : 'OnePointFB');
 
                 const setup = objNode.parameters?.['fem_setup'] || femDomain.parameters?.['fem_setup'] || syncModelFEMSetup(state, getLSDynaDeckMeta);
                 const matMapInfo = buildFEMMaterialsWithDeckMap(state, matNode, setup, numericKeys);
@@ -4592,7 +4683,13 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 }
                 if (setup) {
                     if (setup.parts && Array.isArray(setup.parts)) {
-                        objParams['fem_parts'] = reconcileAndSerializeFemParts(setup.parts, setup, objNode, objParams, matMapInfo);
+                        const isLSDynaObj = (objNode.type === 'LSDynaImporter3D' || objParams['shape_type'] === 'LS-DYNA File' || objParams['mesh_source'] === 'LS-DYNA Keyword File' || Boolean(objParams['k_file']));
+                        const scopedParts = isLSDynaObj
+                            ? setup.parts
+                            : setup.parts.filter((p: any) => p.canvas_node_id === objNode.id || p.node_id === objNode.id || p.id === objNode.id);
+                        if (scopedParts.length > 0) {
+                            objParams['fem_parts'] = reconcileAndSerializeFemParts(scopedParts, setup, objNode, objParams, matMapInfo);
+                        }
                     }
                     if (setup.sets && Array.isArray(setup.sets)) {
                         objParams['fem_sets'] = setup.sets;
@@ -4719,7 +4816,8 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     'xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax', 'x_min', 'x_max', 'y_min', 'y_max', 'z_min', 'z_max',
                     'cell_size', 'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max',
                     'ppc', 'particle_distribution', 'boundary_filling', 'mpm_sparse_grid', 'sparse_grid',
-                    'contact_method', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting',
+                    'smooth_plastic_strain', 'nonlocal_radius',
+                    'contact_method', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting', 'mpm_formulation',
                     'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'transfer_scheme', 'gravity_x', 'gravity_y', 'gravity_z'
                 ];
                 if (mpmDomain) {

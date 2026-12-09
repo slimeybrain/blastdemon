@@ -266,7 +266,7 @@ public:
     virtual void coupleZonalHandoffWithMPMGPU(void* /*mpm_solver_cuda*/) {}
     virtual void synchronizeFluidSleeveWithMPMGPU(void* /*mpm_solver_cuda*/) {}
     virtual void setZonalHandoffParams(const Blast::ZonalHandoff3DParams& /*params*/) {}
-    virtual void coupleFSIWithFEMGPU(void* /*fem_solver_cuda*/) {}
+    virtual void coupleFSIWithFEMGPU(void* /*fem_solver_cuda*/, bool /*erosion_venting*/ = true) {}
     virtual void invalidateTileCache() const {}
 
     virtual void setGauges(const std::vector<Gauge3D>&) {}

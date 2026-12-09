@@ -15,17 +15,17 @@
   <rect width="800" height="450" fill="#0d1117" rx="8"/>
   <text x="400" y="30" text-anchor="middle" class="title">VV-L2-CMP-02: Interface-band particle vx, dense (reference) vs compact storage</text>
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
-  <text x="67" y="394" text-anchor="end" class="tick">-0.515</text>
+  <text x="67" y="394" text-anchor="end" class="tick">-0.479</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">-0.309</text>
+  <text x="67" y="326" text-anchor="end" class="tick">-0.289</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">-0.104</text>
+  <text x="67" y="258" text-anchor="end" class="tick">-0.0988</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">0.102</text>
+  <text x="67" y="190" text-anchor="end" class="tick">0.0915</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">0.307</text>
+  <text x="67" y="122" text-anchor="end" class="tick">0.282</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">0.513</text>
+  <text x="67" y="54" text-anchor="end" class="tick">0.472</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">0.125</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
@@ -38,20 +38,20 @@
   <text x="627" y="408" text-anchor="middle" class="tick">0.205</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">0.225</text>
-  <path class="corridor-yellow" d="M 75 237 L 144 367 L 213 367 L 282 366 L 351 369 L 420 220 L 489 71.3 L 558 74.9 L 627 73.7 L 696 75.2 L 765 207 L 765 208 L 696 89 L 627 87.6 L 558 88.7 L 489 85.4 L 420 220 L 351 355 L 282 352 L 213 353 L 144 353 L 75 236 Z"/>
-  <path class="corridor-green" d="M 75 237 L 144 361 L 213 362 L 282 360 L 351 363 L 420 220 L 489 76.9 L 558 80.4 L 627 79.2 L 696 80.7 L 765 207 L 765 208 L 696 83.5 L 627 82 L 558 83.2 L 489 79.7 L 420 220 L 351 360 L 282 357 L 213 359 L 144 358 L 75 236 Z"/>
-  <path class="exact-curve" d="M 75 237 L 144 360 L 213 360 L 282 359 L 351 362 L 420 220 L 489 78.3 L 558 81.8 L 627 80.6 L 696 82.1 L 765 207 "/>
-  <path class="num-curve" d="M 75 237 L 144 360 L 213 360 L 282 359 L 351 362 L 420 220 L 489 78.3 L 558 81.8 L 627 80.6 L 696 82.1 L 765 207 "/>
-  <circle cx="75" cy="237" r="3.5" fill="#f0883e"/>
-  <circle cx="144" cy="360" r="3.5" fill="#f0883e"/>
-  <circle cx="213" cy="360" r="3.5" fill="#f0883e"/>
-  <circle cx="282" cy="359" r="3.5" fill="#f0883e"/>
-  <circle cx="351" cy="362" r="3.5" fill="#f0883e"/>
-  <circle cx="420" cy="220" r="3.5" fill="#f0883e"/>
-  <circle cx="489" cy="78.3" r="3.5" fill="#f0883e"/>
-  <circle cx="558" cy="81.8" r="3.5" fill="#f0883e"/>
-  <circle cx="627" cy="80.6" r="3.5" fill="#f0883e"/>
-  <circle cx="696" cy="82.1" r="3.5" fill="#f0883e"/>
+  <path class="corridor-yellow" d="M 75 236 L 144 369 L 213 368 L 282 363 L 351 359 L 420 219 L 489 78.9 L 558 75.9 L 627 71.5 L 696 71.3 L 765 206 L 765 207 L 696 85.4 L 627 85.5 L 558 89.5 L 489 92.2 L 420 219 L 351 346 L 282 349 L 213 354 L 144 355 L 75 234 Z"/>
+  <path class="corridor-green" d="M 75 235 L 144 363 L 213 362 L 282 357 L 351 354 L 420 219 L 489 84.2 L 558 81.3 L 627 77.1 L 696 76.9 L 765 207 L 765 207 L 696 79.7 L 627 79.9 L 558 84 L 489 86.9 L 420 219 L 351 351 L 282 354 L 213 359 L 144 360 L 75 235 Z"/>
+  <path class="exact-curve" d="M 75 235 L 144 362 L 213 361 L 282 356 L 351 353 L 420 219 L 489 85.6 L 558 82.7 L 627 78.5 L 696 78.3 L 765 207 "/>
+  <path class="num-curve" d="M 75 235 L 144 362 L 213 361 L 282 356 L 351 353 L 420 219 L 489 85.6 L 558 82.7 L 627 78.5 L 696 78.3 L 765 207 "/>
+  <circle cx="75" cy="235" r="3.5" fill="#f0883e"/>
+  <circle cx="144" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="213" cy="361" r="3.5" fill="#f0883e"/>
+  <circle cx="282" cy="356" r="3.5" fill="#f0883e"/>
+  <circle cx="351" cy="353" r="3.5" fill="#f0883e"/>
+  <circle cx="420" cy="219" r="3.5" fill="#f0883e"/>
+  <circle cx="489" cy="85.6" r="3.5" fill="#f0883e"/>
+  <circle cx="558" cy="82.7" r="3.5" fill="#f0883e"/>
+  <circle cx="627" cy="78.5" r="3.5" fill="#f0883e"/>
+  <circle cx="696" cy="78.3" r="3.5" fill="#f0883e"/>
   <circle cx="765" cy="207" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>

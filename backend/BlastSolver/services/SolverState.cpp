@@ -98,7 +98,13 @@ bool get_json_bool(const nlohmann::json& j, const std::string& key, bool default
     if (j[key].is_number()) return j[key].get<int>() != 0;
     if (j[key].is_string()) {
         std::string s = j[key].get<std::string>();
-        return (s == "true" || s == "1" || s == "True" || s == "yes");
+        std::string sl = s;
+        std::transform(sl.begin(), sl.end(), sl.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (sl == "true" || sl == "1" || sl == "yes" || sl == "enabled" || sl == "on") return true;
+        if (sl == "false" || sl == "0" || sl == "no" || sl == "disabled" || sl == "off") return false;
+        std::cerr << "[BlastSolver] [WARN] Unrecognized boolean string '" << s << "' for key '" << key
+                  << "', using default=" << (default_val ? "true" : "false") << std::endl;
+        return default_val;
     }
     return default_val;
 }
@@ -258,6 +264,14 @@ void reset_timing_metrics() {
     global_last_comms_ms = 0.0;
     global_last_vtk_ms = 0.0;
     global_last_vtk_step = 0;
+    global_last_vtk_time_1d = 0.0;
+    global_last_vtk_time_2d = 0.0;
+    global_last_vtk_time_3d = 0.0;
+    global_last_vtk_time_fsi_2d = 0.0;
+    global_last_vtk_time_fsi_3d = 0.0;
+    global_last_vtk_time_fem_fsi_3d = 0.0;
+    global_last_vtk_time_mpm_3d = 0.0;
+    global_last_vtk_time_fem_3d = 0.0;
 }
 
 size_t estimateMPMTotalParticles(const nlohmann::json& msg, float dx, float dy, float dz) {

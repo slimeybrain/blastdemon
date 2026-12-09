@@ -269,8 +269,20 @@ public:
     void setContactPenaltyScale(T scale) { m_cpu_solver.setContactPenaltyScale(scale); }
     void setContactDamping(T damping) { m_cpu_solver.setContactDamping(damping); }
     void setFrictionCoefficients(T mu_s, T mu_k) { m_cpu_solver.setFrictionCoefficients(mu_s, mu_k); }
+    void addContactPair(const FEMContactPairParam<T>& pair) { m_cpu_solver.addContactPair(pair); }
+    void clearContactPairs() { m_cpu_solver.clearContactPairs(); }
+    const std::vector<FEMContactPairParam<T>>& getContactPairs() const { return m_cpu_solver.getContactPairs(); }
     void setContactSearchMethod(FEMContactSearchMethod method) { m_cpu_solver.setContactSearchMethod(method); }
     FEMContactSearchMethod getContactSearchMethod() const { return m_cpu_solver.getContactSearchMethod(); }
+    void setPinballRadiusScale(T scale) { m_cpu_solver.setPinballRadiusScale(scale); }
+    T getPinballRadiusScale() const { return m_cpu_solver.getPinballRadiusScale(); }
+    void setDomainBoundaryConditions(FEMDomainBoundaryCondition x_min, FEMDomainBoundaryCondition x_max,
+                                     FEMDomainBoundaryCondition y_min, FEMDomainBoundaryCondition y_max,
+                                     FEMDomainBoundaryCondition z_min, FEMDomainBoundaryCondition z_max) {
+        m_cpu_solver.setDomainBoundaryConditions(x_min, x_max, y_min, y_max, z_min, z_max);
+    }
+    const std::vector<FEMPinball3D<T>>& getPinballs() const { syncToHost(); return m_cpu_solver.getPinballs(); }
+    void clearSharedVoxelOccupancy() { m_cpu_solver.clearSharedVoxelOccupancy(); }
 
     void createStructuredBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& mat, const std::string& bc = "Free") {
         m_cpu_solver.createStructuredBoxMesh(nx, ny, nz, lx, ly, lz, pos_x, pos_y, pos_z, mat, bc);
@@ -279,6 +291,11 @@ public:
 
     void addStructuredBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& mat, T vx = static_cast<T>(0), T vy = static_cast<T>(0), T vz = static_cast<T>(0), const std::string& bc = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0)) {
         m_cpu_solver.addStructuredBoxMesh(nx, ny, nz, lx, ly, lz, pos_x, pos_y, pos_z, mat, vx, vy, vz, bc, rot_x, rot_y, rot_z);
+        syncToDevice();
+    }
+
+    void addGradedBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, T fine_dx, T impact_radius, const MaterialTable3D& mat, T vx = static_cast<T>(0), T vy = static_cast<T>(0), T vz = static_cast<T>(0), const std::string& bc = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0)) {
+        m_cpu_solver.addGradedBoxMesh(nx, ny, nz, lx, ly, lz, pos_x, pos_y, pos_z, fine_dx, impact_radius, mat, vx, vy, vz, bc, rot_x, rot_y, rot_z);
         syncToDevice();
     }
 
@@ -302,6 +319,16 @@ public:
         syncToDevice();
     }
 
+    void addVoxelizedSphereMesh(T pos_x, T pos_y, T pos_z, T radius, T inner_radius, T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z, const MaterialTable3D& mat, T vx = static_cast<T>(0), T vy = static_cast<T>(0), T vz = static_cast<T>(0), bool use_tet4 = false, const std::string& bc = "Free", int shared_grid_id = 0) {
+        m_cpu_solver.addVoxelizedSphereMesh(pos_x, pos_y, pos_z, radius, inner_radius, voxel_size, voxel_origin_x, voxel_origin_y, voxel_origin_z, mat, vx, vy, vz, use_tet4, bc, shared_grid_id);
+        syncToDevice();
+    }
+
+    void addVoxelizedCylinderMesh(T pos_x, T pos_y, T pos_z, T radius, T inner_radius, T height, T rot_x, T rot_y, T rot_z, T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z, const MaterialTable3D& mat, T vx = static_cast<T>(0), T vy = static_cast<T>(0), T vz = static_cast<T>(0), bool use_tet4 = false, const std::string& bc = "Free", int shared_grid_id = 0) {
+        m_cpu_solver.addVoxelizedCylinderMesh(pos_x, pos_y, pos_z, radius, inner_radius, height, rot_x, rot_y, rot_z, voxel_size, voxel_origin_x, voxel_origin_y, voxel_origin_z, mat, vx, vy, vz, use_tet4, bc, shared_grid_id);
+        syncToDevice();
+    }
+
     void addSTLMesh(
         const std::string& filepath,
         int nx, int ny, int nz,
@@ -312,10 +339,20 @@ public:
         const MaterialTable3D& mat,
         T vx = static_cast<T>(0), T vy = static_cast<T>(0), T vz = static_cast<T>(0),
         bool use_tet4 = true,
-        const std::string& bc = "Free"
+        const std::string& bc = "Free",
+        T voxel_size = static_cast<T>(0),
+        T voxel_origin_x = static_cast<T>(0),
+        T voxel_origin_y = static_cast<T>(0),
+        T voxel_origin_z = static_cast<T>(0),
+        int shared_grid_id = 0
     ) {
-        m_cpu_solver.addSTLMesh(filepath, nx, ny, nz, pos_x, pos_y, pos_z, scale_x, scale_y, scale_z, rot_x_deg, rot_y_deg, rot_z_deg, origin_mode, mat, vx, vy, vz, use_tet4, bc);
+        m_cpu_solver.addSTLMesh(filepath, nx, ny, nz, pos_x, pos_y, pos_z, scale_x, scale_y, scale_z, rot_x_deg, rot_y_deg, rot_z_deg, origin_mode, mat, vx, vy, vz, use_tet4, bc, voxel_size, voxel_origin_x, voxel_origin_y, voxel_origin_z, shared_grid_id);
         syncToDevice();
+    }
+
+    void applyAngularVelocityToNodeRange(size_t start_node, size_t end_node, T omega_x, T omega_y, T omega_z) {
+        m_cpu_solver.applyAngularVelocityToNodeRange(start_node, end_node, omega_x, omega_y, omega_z);
+        if (m_d_nodes) syncToDevice();
     }
 
     void clearDetonators() { m_cpu_solver.clearDetonators(); }
@@ -542,6 +579,33 @@ private:
 
     void buildOctaveHashOnDevice();
     void syncTopologyAfterSplitOrErosion(bool did_split);
+    void rebuildSurfaceTopologyOnDevice();
+    void ensurePinballBuffersAllocated(size_t elem_count);
+    void solveElementPinballOnDevice(T dt);
+
+    // GPU 4-Octave Surface-Only Element Pinball Contact buffers (zero hot-path allocation)
+    static constexpr uint32_t kPinballTableSize = 262144u;
+    FEMPinball3D<T>* m_d_pinballs{nullptr};
+    size_t m_allocated_pinballs{0};
+    int* m_d_pinball_cell_head{nullptr}; // 4 * kPinballTableSize
+    int* m_d_pinball_next{nullptr};      // num_elements
+    int* m_d_pinball_octave{nullptr};    // num_elements
+    int* m_d_pinball_octave_used{nullptr}; // 4 ints
+    T* m_d_pinball_J_accum{nullptr};     // 3 * num_elements
+    T* m_d_pinball_J_total{nullptr};     // 3 * num_elements
+    int* m_d_pinball_rmin_int{nullptr};  // 1 int (atomicMin on float-as-uint)
+    int* m_h_pinball_meta_pinned{nullptr}; // [0]=rmin_bits, [1..4]=octave_used[0..3], [5]=num_facets, [6]=num_surf_nodes
+
+    // GPU-resident eroding surface extraction buffers
+    int* m_d_gpu_facet_count{nullptr};
+    int* m_d_gpu_surf_node_count{nullptr};
+    uint8_t* m_d_is_surface_node{nullptr};
+    size_t m_allocated_is_surface_node{0};
+
+    // Per-pair contact overrides on GPU
+    FEMContactPairParam<T>* m_d_contact_pairs{nullptr};
+    size_t m_allocated_contact_pairs{0};
+    int m_num_contact_pairs{0};
 
     std::vector<int> m_h_node_part_scratch;
     std::vector<uint8_t> m_h_is_surf_node_scratch;

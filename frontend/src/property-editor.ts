@@ -1,4 +1,5 @@
-import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, resolveFEMCounts, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getEntityStatsHTML, getMaterialDisplayHTML, syncMPMMaterialParameters, formatMaterialSummary, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS, getCompatibleMaterialsForNode, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, isExplosiveMaterialNode, isWaterMaterialNode, isSeabedMaterialNode, isSolidMaterialNode, resolveResourcePath } from './state-manager.js';
+import { NUMERIC_KEYS } from './param-schema.js';
+import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, resolveFEMCounts, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getEntityStatsHTML, getMaterialDisplayHTML, syncMPMMaterialParameters, formatMaterialSummary, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS, getCompatibleMaterialsForNode, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, isExplosiveMaterialNode, isWaterMaterialNode, isSeabedMaterialNode, isSolidMaterialNode, resolveResourcePath, parseParamBool } from './state-manager.js';
 import { isAirMaterialNode } from './serialization.js';
 import { getMemoryDisplayHTML } from './memory-validator.js';
 import { Node, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
@@ -10,6 +11,7 @@ import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, MPM_MATERIAL_CATEGORIE
 import { EXPLOSIVE_PRESETS } from './property-grid.js';
 import { PARAMETER_DEFINITIONS, getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, showNodeDetailsModal, getSolverScope, getSolverBadgeHTML, getParamKeysForNode, shouldSkipNodeParameter, getNodeSectionInfo, resolveModelContext } from './parameter-definitions.js';
 import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
+import { PARTICLE_DISTRIBUTION_OPTIONS_INHERITING, PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT, BOUNDARY_FILLING_OPTIONS_INHERITING, BOUNDARY_FILLING_OPTIONS_EXPLICIT } from './particle-seeding.js';
 
 export class PropertyEditor {
     public container: HTMLElement;
@@ -1347,9 +1349,9 @@ export class PropertyEditor {
             exportFmtGrid.style.gridTemplateColumns = '1fr 1fr 1fr';
             exportFmtGrid.style.gap = '6px';
             exportFmtGrid.style.marginBottom = '6px';
-            exportFmtGrid.appendChild(createCheckboxField('export_ascii', node.parameters['export_ascii'] !== false, 'ASCII CSV'));
-            exportFmtGrid.appendChild(createCheckboxField('export_binary', Boolean(node.parameters['export_binary']), 'Binary .bin'));
-            exportFmtGrid.appendChild(createCheckboxField('export_hdf5', Boolean(node.parameters['export_hdf5']), 'HDF5 .h5'));
+            exportFmtGrid.appendChild(createCheckboxField('export_ascii', parseParamBool(node.parameters['export_ascii'], true), 'ASCII CSV'));
+            exportFmtGrid.appendChild(createCheckboxField('export_binary', parseParamBool(node.parameters['export_binary'], false), 'Binary .bin'));
+            exportFmtGrid.appendChild(createCheckboxField('export_hdf5', parseParamBool(node.parameters['export_hdf5'], false), 'HDF5 .h5'));
             panels[1].appendChild(exportFmtGrid);
 
             const delimEl = this.createInputElement(node, 'ascii_delimiter', node.parameters['ascii_delimiter'] ?? 'Comma');
@@ -1697,11 +1699,15 @@ export class PropertyEditor {
                     { k: 'qty_mpm_material_id', l: 'Material ID (UInt8)' },
                     { k: 'qty_mpm_object_id', l: 'Object / Part ID (UInt8)' },
                     { k: 'qty_mpm_particle_density', l: 'Particle Density (UInt8)' },
+                    { k: 'qty_mpm_failed', l: 'Failed Flag (UInt8, diagnostic)' },
+                    { k: 'qty_mpm_melted', l: 'Melted Flag (UInt8, diagnostic)' },
+                    { k: 'qty_mpm_jacobian', l: 'Jacobian J = V/V0 (diagnostic)' },
                     { k: 'qty_mpm_temp', l: 'Temperature' },
                     { k: 'qty_mpm_vel', l: 'Velocity Vector' }
                 ];
                 mpmFieldKeys.forEach(({ k, l }) => {
-                    mpmGrid.appendChild(createCheckboxField(k, node.parameters[k] !== false, l));
+                    const mpmDiagOffByDefault = (k === 'qty_mpm_failed' || k === 'qty_mpm_melted' || k === 'qty_mpm_jacobian');
+                    mpmGrid.appendChild(createCheckboxField(k, mpmDiagOffByDefault ? node.parameters[k] === true : node.parameters[k] !== false, l));
                 });
                 panels[2].appendChild(mpmGrid);
             }
@@ -2295,113 +2301,7 @@ export class PropertyEditor {
             return checkbox;
         }
 
-        const numericKeys = [
-            'domain_radius', 'cell_size', 'atm_pressure', 'atm_temperature', 'initial_temperature',
-            'water_temperature', 'soil_temperature', 'air_temperature',
-            'charge_mass', 'rho', 'detonation_energy', 'jwl_A', 'jwl_B',
-            'jwl_R1', 'jwl_R2', 'jwl_omega', 'det_vel', 'cfl', 'endtime',
-            'spatial_order', 'temporal_order', 'gamma', 'plot_stride', 'refresh_rate', 'fps',
-            'ascii_precision', 'step_interval', 'time_interval', 'downsample_stride', 'tessellation_max_edge',
-            'telemetry_channel', 'telemetry_interval_ms', 'vtk_step_interval',
-            // 2D CFD keys
-            'nr', 'nz', 'min_r', 'min_z', 'max_r', 'max_z', 'explosive_x', 'explosive_y', 'explosive_z', 'explosive_radius', 'remap_radius', 'explosive_r',
-            'charge_r', 'charge_z', 'charge_radius', 'charge_height', 'charge_aspect_ratio',
-            'detonator_r', 'detonator_z', 'detonator_radius', 'detonator_x', 'detonator_y', 'time_delay', 'detonator_time',
-            'trigger_r', 'trigger_z', 'trigger_radius', 'trigger_x', 'trigger_y',
-            'ideal_gamma', 'ideal_R', 'ideal_rho_0', 'ideal_e_0', 'high_rho', 'ambient_rho', 'ambient_p',
-            // 3D CFD keys
-            'nx', 'ny', 'nz', 'xmax', 'ymax', 'zmax',
-            'charge_x', 'charge_y', 'charge_z', 'charge_lx', 'charge_ly', 'charge_lz',
-            'charge_rot_x', 'charge_rot_y', 'charge_rot_z',
-            'detonator_x', 'detonator_y', 'detonator_z', 'trigger_x', 'trigger_y', 'trigger_z', 'xmin', 'ymin', 'zmin',
-            'scale_factor',
-            'min_y', 'max_y', 'min_val', 'max_val', 'stl_min_val', 'stl_max_val', 'obstacles_min_val', 'obstacles_max_val', 'ambientLevel', 'specularIntensity', 'aoRadius', 'aoIntensity', 'aoBias', 'gauge_size', 'gauge_opacity', 'stl_opacity', 'obstacles_opacity', 'grid_opacity',
-            'charge_opacity', 'detonators_size', 'detonator_size', 'detonators_opacity', 'detonator_opacity', 'triggers_size', 'trigger_size', 'triggers_opacity', 'trigger_opacity',
-            'amr_max_levels', 'amr_threshold', 'amr_coarsen_ratio', 'amr_tile_size',
-            'center_x', 'center_y', 'center_z', 'size_x', 'size_y', 'size_z', 'radius', 'height', 'length',
-            'offset', 'stride',
-            // MPM keys
-            'pos_x', 'pos_y', 'pos_z', 'size_x', 'size_y', 'size_z', 'vel_x', 'vel_y', 'vel_z', 'initial_velocity_x', 'initial_velocity_y', 'initial_velocity_z', 'initial_velocity_r', 'radius', 'inner_radius',
-            'scale_x', 'scale_y', 'scale_z',
-            'rot_x', 'rot_y', 'rot_z',
-            'clip_z_min', 'clip_z_max',
-            'stl_scale_x', 'stl_scale_y', 'stl_scale_z', 'stl_pos_x', 'stl_pos_y', 'stl_pos_z', 'stl_rot_x', 'stl_rot_y', 'stl_rot_z',
-            'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z',
-            'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P',
-            'failure_strain', 'tensile_failure_stress', 'erosion_strain', 'erosion_stress', 'erosion_min_density', 'erosion_min_density_ratio',
-            'mpm_cell_size', 'mpm_xmin', 'mpm_xmax', 'mpm_ymin', 'mpm_ymax', 'mpm_zmin', 'mpm_zmax',
-            'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp',
-            'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
-            'anisotropy_ratio', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z',
-            'mg_gamma0', 'mg_c0', 'mg_s',
-            'ppc', 'phase_particle_ppc', 'charge_ppc',
-            'mpmParticleDiameter', 'mpmParticleSize', 'mpmParticleMinVal', 'mpmParticleMaxVal', 'mpmParticleOpacity', 'flip_blend',
-            'phaseParticleDiameter', 'phaseParticleSize', 'phaseParticleOpacity', 'phaseParticleStride',
-            'dem_friction', 'dem_restitution', 'dem_contact_scale', 'dem_velocity_threshold',
-            'sdf_barrier_restitution', 'sdf_barrier_friction', 'sdf_barrier_skin',
-            // FEM keys
-            'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'max_damage', 'contact_stiffness', 'contact_penalty_scale', 'friction_static', 'friction_kinetic', 'contact_damping', 'cohesive_fracture_energy', 'node_merge_tolerance',
-            'mpm_particles_per_failed_element', 'material_heterogeneity', 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed', 'rebar_diameter', 'rebar_area', 'beamRadius', 'beam_radius', 'beam_area', 'diameter', 'cross_section_area', 'beamMinVal', 'beamMaxVal',
-            'rebarRadius', 'viewport_refresh_rate', 'node1_x', 'node1_y', 'node1_z', 'node2_x', 'node2_y', 'node2_z',
-            'femMinVal', 'femMaxVal', 'femOpacity', 'femContourLevels', 'sliceContourLevels', 'beamContourLevels', 'mpmContourLevels', 'vacuum_density', 'vacuum_pressure', 'fsi_rho_vac', 'fsi_p_vac', 'uncovering_tolerance',
-            // Concrete Core & Models (RHT, K&C, CSCM)
-            'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
-            'rht_A', 'rht_N', 'rht_B', 'rht_M', 'rht_Q0', 'rht_BQ', 'rht_D1', 'rht_D2',
-            'rht_p_crush', 'rht_p_lock', 'rht_alpha0', 'rht_n_comp', 'rht_betac', 'rht_deltat', 'rht_f_el_c',
-            'kc_a0', 'kc_a1', 'kc_a2', 'kc_a0y', 'kc_a1y', 'kc_a2y', 'kc_a1r', 'kc_a2r', 'kc_b1', 'kc_omega',
-            'cscm_alpha', 'cscm_theta', 'cscm_lambda', 'cscm_beta', 'cscm_R', 'cscm_X0', 'cscm_W', 'cscm_D1', 'cscm_D2',
-            // Hyperelastic, CDP, Hill48, Foam, JH-2, Steinberg-Guinan Keys
-            'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'mr_c10', 'mr_c01', 'k_bulk',
-            'cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch',
-            'hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0',
-            'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening',
-            'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C',
-            'jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta',
-            'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
-            // Tait Water & Shock Fluid Keys
-            'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant',
-            // Davis & CREST Reactive Burn
-            'davis_c0', 'davis_s1', 'davis_gamma0', 'davis_cv', 'davis_t0', 'davis_rho0',
-            'davis_a', 'davis_b', 'davis_k', 'davis_vc', 'davis_pc', 'davis_q_det',
-            'crest_b1', 'crest_c1', 'crest_m1', 'crest_b2', 'crest_c2', 'crest_c3', 'crest_m2', 'crest_s0', 'crest_s_threshold', 'crest_awe_K0s', 'crest_awe_A1', 'crest_awe_A2', 'crest_awe_A3', 'crest_awe_B1', 'crest_awe_B2', 'crest_awe_B3', 'crest_awe_fc', 'crest_awe_delta', 'crest_awe_Gamma1', 'crest_awe_Gamma2', 'crest_awe_gamma00', 'crest_awe_m', 'crest_awe_c0', 'crest_awe_c1', 'crest_awe_c2', 'crest_awe_c3', 'crest_awe_c6', 'crest_awe_c8', 'crest_awe_c9', 'crest_awe_c10', 'crest_awe_c11', 'crest_awe_c12', 'crest_awe_c13',
-            'initiation_radius', 'booster_overpressure',
-            // JWL Programmed Burn & Lee-Tarver Ignition & Growth
-            'burn_zone_cells', 'tau_burn_min',
-            'lt_I', 'lt_a', 'lt_b', 'lt_x',
-            'lt_G1', 'lt_c', 'lt_d', 'lt_y',
-            'lt_G2', 'lt_e', 'lt_g', 'lt_z',
-            'lt_F_ig_max', 'lt_F_G1_max', 'lt_F_G2_min', 'jwlr_A', 'jwlr_B', 'jwlr_R1', 'jwlr_R2', 'jwlr_omega', 'jwlr_Cv', 'jwlr_T0',
-            // Afterburn & Aerobic Combustion
-            'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
-            'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
-            'afterburn_ambient_o2_fraction', 'ambient_o2_fraction',
-            // VTK ROI & Strides
-            'roi_xmin', 'roi_xmax', 'roi_ymin', 'roi_ymax', 'roi_zmin', 'roi_zmax', 'volume_stride', 'slice_stride', 'compression_level',
-            'nonlocal_radius', 'opacity',
-            // Lysmer-Kuhlemeyer Absorbing Boundaries
-            'lysmer_rho', 'lysmer_cp', 'lysmer_cs', 'lysmer_normal_relaxation', 'lysmer_shear_relaxation',
-            'lysmer_x_min', 'lysmer_x_max', 'lysmer_y_min', 'lysmer_y_max', 'lysmer_z_min', 'lysmer_z_max', 'lysmer_tol',
-            // Zonal MPM-to-FV Water Handoff Sleeve & Symplectic Multi-Rate Subcycling
-            'hybrid_sleeve_radius', 'hybrid_overlap_thickness', 'hybrid_subcycles', 'hybrid_macro_dt',
-            // Virtual Gauges Massive & External Dataset Keys
-            'sampling_stride_steps', 'external_probe_count',
-            'external_bounds_min_x', 'external_bounds_max_x',
-            'external_bounds_min_y', 'external_bounds_max_y',
-            'external_bounds_min_z', 'external_bounds_max_z',
-            // TelemetryText Keys
-            'font_size', 'buffer_capacity',
-            // Camera & Viewport Navigation Keys
-            'camera_fov', 'camera_pitch', 'camera_yaw', 'camera_distance',
-            'target_x', 'target_y', 'target_z',
-            // Marine Blast & UNDEX Zonal Keys
-            'water_surface_z', 'seabed_surface_z', 'gravity_z', 'k0_earth_pressure', 'nearfield_sleeve_radius', 'nearfield_ppc', 'weber_breakup_threshold',
-            'soil_density', 'soil_friction_angle', 'soil_cohesion', 'crater_bed_width', 'crater_bed_depth',
-            'friction_angle', 'cohesion', 'dilation_angle', 'tensile_cutoff',
-            'soil_c0', 'seabed_c0', 'soil_gamma', 'seabed_gamma', 'soil_s', 'seabed_s', 'soil_gruneisen', 'seabed_gruneisen', 'soil_p_cav', 'seabed_p_cav', 'soil_eos_variant',
-            'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus',
-            'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R',
-            'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D'
-        ];
+        const numericKeys: string[] = [...NUMERIC_KEYS];
 
         const currentMatModel = node.parameters['material_model'] || 'Hypoelastic';
         const dynamicPresets = (node.type === 'Material') 
@@ -2458,22 +2358,24 @@ export class PropertyEditor {
             'z_max_bc': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'left_bc': ['Reflecting'],
             'right_bc': ['Transmitting', 'Reflecting', 'Terminate'],
-            'bc_x_min': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
-            'bc_x_max': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
-            'bc_y_min': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
-            'bc_y_max': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_x_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_x_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_y_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_y_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'bc_r_min': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'bc_r_max': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
-            'bc_z_min': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
-            'bc_z_max': ['Reflecting', 'Transmitting', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_z_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
+            'bc_z_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'coordinate_system': ['Axisymmetric', 'Cartesian'],
             'device': ['cuda', 'cpu'],
             'precision': ['single', 'double'],
             'integration_scheme': ['OnePointFB', 'OnePointKF', 'FullGauss8', 'SelectiveReduced'],
             'hourglass_model': ['FlanaganBelytschkoStiffness', 'FlanaganBelytschkoViscous', 'KosloffFrazier'],
-            'contact_search_method': ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)'],
+            'contact_search_method': ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)', 'Element Pinball (Eroding Self-Contact)'],
             'mesh_source': ['Box Generator', 'Cylinder Generator', 'Plate Generator', 'STL File', 'LS-DYNA Keyword File'],
-            'element_topology': ['Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP'],
+            'element_topology': node.type === 'FEMDomain3D'
+                ? ['Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP']
+                : ['Inherit Domain', 'Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP'],
             'trigger_type': ['Step Interval', 'Time Interval'],
             'composition': [...Object.keys(EXPLOSIVE_PRESETS).sort(), 'Custom'],
             'init_mode': (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain') ? ['From1D', 'From2D', 'From3D', 'Multi-Material JWL', 'Ideal Gas', 'Hydrostatic_Stratified_3D'] : (node.type === 'CFDSolver' ? ['Multi-Material JWL', 'Ideal Gas'] : ['From1D', 'Multi-Material JWL', 'Ideal Gas']),
@@ -2499,11 +2401,10 @@ export class PropertyEditor {
             'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
-            'particle_distribution': ['Cartesian', 'Hexagonal', 'Jittered', 'BlueNoise'],
-            'boundary_filling': ['Stairstepped', 'Partial'],
+            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
+            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
             'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
-            'enable_sdf_barrier': ['Enabled', 'Disabled'],
             'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
             'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
             'velocity_group': ['Independent (Auto)', 'Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
@@ -2511,6 +2412,9 @@ export class PropertyEditor {
             'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
             'enable_impact_welding': ['Disabled', 'Enabled'],
             'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
+            'mpm_formulation': (node.type === 'Material')
+                ? ['Default', 'Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)']
+                : ['Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)'],
             'enable_frictional_heating': ['Disabled', 'Enabled'],
             'enable_thermal_conduction': ['Disabled', 'Enabled'],
             'bardenhagen_initial_tie': ['Disabled', 'Enabled'],
@@ -2521,7 +2425,7 @@ export class PropertyEditor {
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'anisotropy_axis': ['X', 'Y', 'Z', 'Custom'],
             'space_time_scheme': (node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D') ? 
-                ['Leapfrog', 'RK2', 'USL', 'USF'] : 
+                ['Leapfrog', 'RK2'] : 
                 ['MUSCL-Hancock (2nd-Order Space/Time)', 'ADER-2 (2nd-Order Space/Time)', 'ADER-3 (3rd-Order Space/Time)']
         };
 
@@ -3598,12 +3502,14 @@ export class PropertyEditor {
             container.style.gap = '5px';
             container.style.width = '100%';
 
+            const isMpmObj = node.type === 'MPMObject3D' || node.type === 'MPMObject2D';
             const input = document.createElement('input');
             input.type = 'number';
-            input.min = '1';
+            input.min = isMpmObj ? '0' : '1';
             input.step = '1';
-            const defaultPpc = (node.type === 'Charge3D') ? 64 : (node.type.includes('2D') ? 4 : 8);
+            const defaultPpc = isMpmObj ? 0 : ((node.type === 'Charge3D') ? 64 : (node.type.includes('2D') ? 4 : 8));
             input.value = String(value ?? defaultPpc);
+            input.title = isMpmObj ? '0 = Default (Inherit MPM Domain PPC); >= 1 overrides Domain PPC' : '';
             input.style.width = '100%';
             input.style.background = '#252526';
             input.style.color = '#ccc';
@@ -3613,7 +3519,8 @@ export class PropertyEditor {
 
             input.addEventListener('input', () => {
                 let parsed = parseInt(input.value, 10);
-                if (isNaN(parsed) || parsed < 1) parsed = 1;
+                const minVal = isMpmObj ? 0 : 1;
+                if (isNaN(parsed) || parsed < minVal) parsed = minVal;
                 this.updateParameter(key, parsed);
             });
 
@@ -3625,18 +3532,22 @@ export class PropertyEditor {
             chipRow.style.flexWrap = 'wrap';
 
             const is2D = node.type.includes('2D');
-            const presets = is2D ? [1, 4, 9, 16] : [1, 8, 27, 64];
+            const presets: number[] = isMpmObj
+                ? (is2D ? [0, 1, 4, 9, 16] : [0, 1, 8, 27, 64])
+                : (is2D ? [1, 4, 9, 16] : [1, 8, 27, 64]);
 
             presets.forEach(preset => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.textContent = `${preset}`;
-                const subgrid = is2D 
-                    ? `${preset} pts/cell (${Math.round(Math.sqrt(preset))}×${Math.round(Math.sqrt(preset))})`
-                    : `${preset} pts/cell (${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))})`;
-                btn.title = `Preset: ${subgrid}`;
+                btn.textContent = preset === 0 ? 'Default' : `${preset}`;
+                const subgrid = preset === 0
+                    ? 'Inherit MPM Domain PPC (0)'
+                    : (is2D
+                        ? `${preset} pts/cell (${Math.round(Math.sqrt(preset))}×${Math.round(Math.sqrt(preset))})`
+                        : `${preset} pts/cell (${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))})`);
+                btn.title = preset === 0 ? subgrid : `Preset: ${subgrid}`;
                 btn.style.background = '#334155';
-                btn.style.color = '#94a3b8';
+                btn.style.color = preset === 0 ? '#c084fc' : '#94a3b8';
                 btn.style.border = '1px solid #475569';
                 btn.style.borderRadius = '3px';
                 btn.style.padding = '2px 7px';
@@ -3645,7 +3556,7 @@ export class PropertyEditor {
                 btn.style.cursor = 'pointer';
                 btn.style.lineHeight = '1.2';
                 btn.addEventListener('mouseenter', () => { btn.style.background = '#475569'; btn.style.color = '#f8fafc'; });
-                btn.addEventListener('mouseleave', () => { btn.style.background = '#334155'; btn.style.color = '#94a3b8'; });
+                btn.addEventListener('mouseleave', () => { btn.style.background = '#334155'; btn.style.color = preset === 0 ? '#c084fc' : '#94a3b8'; });
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -4773,12 +4684,18 @@ export class PropertyEditor {
             const presetData = MPM_MATERIAL_PRESETS[value];
             if (presetData) {
                 const currentTs = node.parameters['transfer_scheme'];
+                const currentSps = node.parameters['smooth_plastic_strain'];
+                const currentDfgs = node.parameters['enable_crack_splitting'];
+                const currentFormulation = node.parameters['mpm_formulation'];
                 Object.assign(updates, presetData);
                 if (currentTs !== undefined) {
                     updates['transfer_scheme'] = currentTs;
                 } else {
                     updates['transfer_scheme'] = 'Default';
                 }
+                updates['smooth_plastic_strain'] = (currentSps !== undefined) ? currentSps : 'Default';
+                updates['enable_crack_splitting'] = (currentDfgs !== undefined) ? currentDfgs : 'Default';
+                updates['mpm_formulation'] = (currentFormulation !== undefined) ? currentFormulation : 'Default';
                 if (presetData.category === 'Ideal Gas Presets') {
                     updates['material_type'] = 'Air';
                     updates['material_model'] = 'Ideal Gas';
@@ -4920,14 +4837,10 @@ export class PropertyEditor {
                 }
             }
         } else if (node.type === 'FEMObject3D' && (key === 'shape_type' || key === 'mesh_source')) {
-            const curTopo = node.parameters['element_topology'];
-            const isHexOrUnset = !curTopo || curTopo === 'Hex8' || curTopo === 'Hex8_SRI' || curTopo === 'Hex8_FullGauss8';
             if (key === 'shape_type') {
-                updates['mesh_source'] = value === 'Cylinder' ? 'Cylinder Generator' : (value === 'STL' ? 'STL File' : (value === 'Plate' ? 'Plate Generator' : (value === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator')));
-                if (value === 'STL' && isHexOrUnset) updates['element_topology'] = 'Tet4_ANP';
+                updates['mesh_source'] = value === 'Cylinder' ? 'Cylinder Generator' : (value === 'Sphere' ? 'Sphere Generator' : (value === 'STL' ? 'STL File' : (value === 'Plate' ? 'Plate Generator' : (value === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator'))));
             } else if (key === 'mesh_source') {
-                updates['shape_type'] = value === 'Cylinder Generator' ? 'Cylinder' : (value === 'STL File' ? 'STL' : (value === 'Plate Generator' ? 'Plate' : (value === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')));
-                if (value === 'STL File' && isHexOrUnset) updates['element_topology'] = 'Tet4_ANP';
+                updates['shape_type'] = value === 'Cylinder Generator' ? 'Cylinder' : (value === 'Sphere Generator' ? 'Sphere' : (value === 'STL File' ? 'STL' : (value === 'Plate Generator' ? 'Plate' : (value === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box'))));
             }
         } else if (node.type === 'MPMObject3D' && ((key === 'shape_type' && value === 'STL') || (key === 'origin_mode' && value === 'CAD Origin'))) {
             if (key === 'shape_type' && value === 'STL') {
@@ -5085,7 +4998,7 @@ export class PropertyEditor {
                     if (node.parameters['detonation_energy'] === undefined) updates['detonation_energy'] = 4.29e6;
                 }
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (node.type === 'STLGeometry') {
@@ -5466,7 +5379,7 @@ export class PropertyEditor {
             'enable_strain_erosion', 'enable_stress_erosion', 'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid',
             'enable_heterogeneity', 'enable_anisotropy', 'kc_auto_generate',
             'dimension', 'charge_shape', 'init_mode', 'velocity_scheme', 'trigger_type',
-            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting', 'enable_dem_contact', 'dem_contact_mode'
+            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation', 'enable_dem_contact', 'dem_contact_mode'
         ];
         this.render(structuralKeys.includes(key));
     }
@@ -7867,8 +7780,16 @@ export class PropertyEditor {
         const state = this.stateManager.getCurrentState();
         if (!state) return;
 
-        state.connections = state.connections.filter(c => 
-            !((c.fromNode === matId || c.toNode === matId) && (c.toPort === 'material' || c.toPort === 'mat' || c.fromPort === 'material' || c.fromPort === 'mat'))
+        // Clear stale material pointer on any body previously assigned to matId
+        for (const n of state.nodes) {
+            if (n.id !== bodyId && n.parameters?.['material'] === matId) {
+                delete n.parameters['material'];
+            }
+        }
+
+        state.connections = state.connections.filter(c =>
+            !((c.fromNode === matId || c.toNode === matId) && (c.toPort === 'material' || c.toPort === 'mat' || c.fromPort === 'material' || c.fromPort === 'mat')) &&
+            !(bodyId && (c.toNode === bodyId || c.fromNode === bodyId) && (c.toPort === 'material' || c.toPort === 'mat' || c.fromPort === 'material' || c.fromPort === 'mat'))
         );
 
         if (bodyId) {

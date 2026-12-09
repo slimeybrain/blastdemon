@@ -1167,15 +1167,15 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         key: 'particle_distribution',
         label: 'Particle Seeding Lattice Pattern',
         category: 'MPM Particle Discretization',
-        shortDesc: 'Geometric arrangement of initial particle centroids',
-        detailedDesc: 'Controls initial material point placement: Cartesian (orthogonal sub-cell lattice; fastest, but aligned with background grid axes), Hexagonal (staggered close-packed lattice), Jittered (deterministic stratified random offset within each sub-cell; breaks collinear particle planes with exact per-cell mass conservation and O(N) cost), or BlueNoise (high-amplitude stratified seed followed by 4 isotropic repulsive relaxation passes with exact boundary clamping; produces uniform minimum spacing and completely eliminates axis-aligned fracture paths—best paired with BSpline/GIMP and mild Weibull heterogeneity).'
+        shortDesc: 'Geometric arrangement of initial particle centroids (Object > Domain)',
+        detailedDesc: 'Controls initial material point placement and Voronoi quadrature weighting (Precedence: Object > Domain > Solver Default Cartesian). Set to Default on MPMObject3D/2D to inherit the MPM Domain setting; any explicit selection overrides the domain for that object. Options: Cartesian (orthogonal sub-cell lattice; fastest, exact uniform quadrature, but aligned with background grid axes), Hexagonal (staggered close-packed lattice), Jittered (bounded ±0.35 sub-cell stratified random seed with 1-pass Voronoi centroid relaxation and geometry-clipped sub-voxel Voronoi volume/GIMP-domain weighting; breaks collinear particle planes while maintaining <1% P2G nodal volume CV), or BlueNoise (stratified phase-dispersed seed on a periodic torus followed by 2-stage medium/short-range isotropic repulsive relaxation and geometry-clipped sub-voxel Voronoi volume/centroid quadrature; achieves <0.5% P2G nodal volume CV, smooth continuum bulging on homogeneous armor, and zero axis-aligned fracture paths).'
     },
     'boundary_filling': {
         key: 'boundary_filling',
         label: 'Curved Boundary Discretization Mode',
         category: 'MPM Particle Discretization',
-        shortDesc: 'Volume fractioning and centroid alignment on curved boundaries',
-        detailedDesc: 'Stairstepped (binary inside/outside voxelization) or Partial (sub-voxel cut-cell integration with centroid alignment; guarantees exact analytical volume and mass conservation on curved primitives).'
+        shortDesc: 'Volume fractioning and centroid alignment on curved boundaries (Object > Domain)',
+        detailedDesc: 'Precedence: Object > Domain > Solver Default (Stairstepped). Set to Default on MPMObject3D/2D to inherit the MPM Domain setting; any explicit selection overrides the domain for that object. Options: Stairstepped (binary inside/outside voxelization) or Partial (sub-voxel cut-cell integration with centroid alignment; guarantees exact analytical volume and mass conservation on curved primitives).'
     },
     'velocity_scheme': {
         key: 'velocity_scheme',
@@ -1206,36 +1206,13 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         shortDesc: 'Splits cracked grid nodes into two local velocity fields (Homel & Herbold 2017) for sharp, zero-thickness 3D fracture edges',
         detailedDesc: 'Enables Damage-Field Gradient Splitting (DFGS) on cracked single-material solid grid nodes (D_max >= 0.70). Computes the 26-point isotropic damage gradient and 3×3 structure tensor to extract the local crack plane normal n_I and ridge centroid x_D_I, splitting particles on opposite sides of the crack into two independent velocity fields (v_+, v_-). Opening mode smoothly transitions from cohesive bonding to free separation across D ∈ [0.70, 0.99]; closing mode enforces exact conservative Bardenhagen non-penetration and Coulomb friction (m_+ v_+ + m_- v_- == m_tot v_cm). Eliminates cross-crack numerical glue and APIC velocity-gradient bleed for crisp, discrete fragment edges. On Material nodes, select Default to inherit the MPMDomain3D setting, Enabled to opt-in brittle/hard fracturing materials, or Disabled to opt-out ductile/granular layers.'
     },
-    'enable_sdf_barrier': {
-        key: 'enable_sdf_barrier',
-        label: 'Grid Solid SDF Barrier',
+    'mpm_formulation': {
+        key: 'mpm_formulation',
+        label: 'MPM Formulation (ULMPM / TLMPM)',
         category: 'MPM Particle Mechanics',
-        shortDesc: 'Prevents sparse gaseous and debris particles from tunneling through solid structures',
-        detailedDesc: 'Activates an Eulerian Grid Signed Distance Field (SDF) Kinematic Barrier. Replaces stiff Hookean penalty springs with Moreau-Signorini kinematic impulse projection and exact geometric position correction, unconditionally preventing expanding detonation gases or sparse debris from penetrating solid structures (e.g. steel plates or casings) without CFL timestep reduction or high-frequency acoustic chatter.'
-    },
-    'sdf_barrier_restitution': {
-        key: 'sdf_barrier_restitution',
-        label: 'Barrier Restitution Coefficient',
-        unit: 'ratio [0, 1]',
-        category: 'MPM Particle Mechanics',
-        shortDesc: 'Kinematic normal velocity reflection coefficient upon solid boundary contact',
-        detailedDesc: 'Kinematic restitution coefficient (e_restitution in [0, 1]) applied to the relative normal approach velocity when a gas or debris particle contacts the solid boundary. 0.0 = fully inelastic stagnation, 0.10 = realistic dissipative shock reflection, 1.0 = fully elastic rebound.'
-    },
-    'sdf_barrier_friction': {
-        key: 'sdf_barrier_friction',
-        label: 'Barrier Coulomb Friction (μ)',
-        unit: 'ratio [0, 1]',
-        category: 'MPM Particle Mechanics',
-        shortDesc: 'Coulomb wall friction coefficient for tangential slip along solid boundaries',
-        detailedDesc: 'Coulomb friction coefficient (μ in [0, 1]) governing tangential deceleration of gas and debris particles sliding along the solid surface. Allows detonation gases to jet tangentially along metal plates with physical boundary-layer shear resistance.'
-    },
-    'sdf_barrier_skin': {
-        key: 'sdf_barrier_skin',
-        label: 'Barrier Interface Skin Fraction',
-        unit: 'ratio [0, 1]',
-        category: 'MPM Particle Mechanics',
-        shortDesc: 'Solid volume fraction threshold (S_solid) defining the contact boundary skin',
-        detailedDesc: 'Normalized solid volume fraction threshold (typically 0.40 to 0.60, default 0.50) on the Eulerian Cartesian grid defining the physical half-density continuum boundary where the kinematic SDF barrier activates. Setting this to 0.50 aligns the contact barrier precisely with the physical outer boundary of the solid body, preventing premature contact or artificial separation of adjacent bodies in initial proximity.'
+        allowedValues: ['Default', 'Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)'],
+        shortDesc: 'Selects Updated Lagrangian (ULMPM) or Total Lagrangian (TLMPM) reference-space kinematics for solid bodies',
+        detailedDesc: 'Controls whether solid bodies integrate internal forces on the spatial Eulerian grid (Updated Lagrangian MPM, ULMPM) or on a dedicated per-body reference-space grid (Total Lagrangian MPM, TLMPM, de Vaucorbeil et al. 2020) using First Piola-Kirchhoff stress P = σ · cof(F) and exact deformation gradient F^{n+1} = F^n + Δt · F_dot. TLMPM completely eliminates ULMPM tensile instability, numerical clumping/blobbing, and cell-crossing noise in thin stretching ductile sheets (e.g. copper bullet jackets, aluminum skins, steel liners), while preserving full dual-grid Bardenhagen multi-velocity contact with both TLMPM and ULMPM bodies. Failed or severely inverted particles (D >= 0.99, J < 0.25, or J > 4.0) cleanly sever from the reference grid and automatically hand off to ULMPM debris transport. Fluids, explosives, and soils remain ULMPM automatically. On Material nodes, select Default to inherit MPMDomain3D, or override per-material to run mixed TLMPM + ULMPM simulations.'
     },
     'contact_method': {
         key: 'contact_method',
@@ -1367,8 +1344,8 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Particles Per Cell (PPC)',
         unit: 'particles',
         category: 'Discretization & Seeding',
-        shortDesc: 'Lagrangian particle sampling density per Eulerian grid cell',
-        detailedDesc: 'Number of discrete Lagrangian particles initialized per Eulerian background cell. When configured on Charge3D (default 64), it controls high-density gas tracer sampling for expanding detonation products to prevent artificial bubble dissipation. When configured on MPMObject2D, MPMObject3D, or MPMDomain3D (default 8), it controls solid continuum material points.'
+        shortDesc: 'Lagrangian particle sampling density per Eulerian grid cell (0 = Inherit Domain on MPMObject)',
+        detailedDesc: 'Number of discrete Lagrangian particles initialized per Eulerian background cell (Precedence: Object > Domain > Solver Default). On MPMObject2D/MPMObject3D, set to 0 (Default) to inherit the MPM Domain PPC, or specify a positive integer (>= 1) to override for that individual object. On MPMDomain3D (default 8) / MPMDomain2D (default 4), sets the solver-wide default. On Charge3D (default 64), controls high-density gas tracer sampling for expanding detonation products.'
     },
     'shape_type': {
         key: 'shape_type',
@@ -1597,8 +1574,8 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         key: 'enable_heterogeneity',
         label: 'Material Heterogeneity',
         category: 'Material Constitutive',
-        shortDesc: 'Enable stochastic spatial strength variation',
-        detailedDesc: 'Applies Weibull or Gaussian stochastic distribution to material yield strength and failure strain across elements to represent aggregate heterogeneity.'
+        shortDesc: 'Enable scale- and mesh-independent spatial Weibull flaw heterogeneity',
+        detailedDesc: 'Evaluates an object-local, spatially correlated 3D/2D Weibull random field with physical correlation length l_corr to represent microstructural inclusion/flaw variability. Scales fracture loci (ductile metals) or flaw-governed strength and fracture energy envelopes (ceramics, concrete, rock, foams) without distorting bulk metallic yield stress.'
     },
     'enable_anisotropy': {
         key: 'enable_anisotropy',
@@ -1833,6 +1810,21 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         shortDesc: 'Nonlinear strain hardening exponent',
         detailedDesc: 'Dimensionless exponent n governing the curvature of work hardening.'
     },
+    'enable_failed_cohesion': {
+        key: 'enable_failed_cohesion',
+        label: 'Failed-Debris Residual Cohesion',
+        category: 'Material Failure',
+        shortDesc: 'Crack-band cohesive traction on failed Johnson-Cook particles (default off)',
+        detailedDesc: 'Failed (damage = 1) Johnson-Cook particles normally carry zero tension, so fragments shed spray under any relative velocity. When enabled they keep a tensile and shear cohesion that softens linearly in volume ratio J from s0 at J = 1 to zero at failed_bulking_limit. s0 = min(A, 2·G_c / (h·(J_b − 1))) with G_c = cohesive_fracture_energy and h the background cell size, so the energy dissipated per unit crack area equals G_c independently of mesh resolution. Molten particles (T ≥ T_melt) carry no cohesion. Johnson-Cook only; the solver echoes it in the material log.'
+    },
+    'failed_bulking_limit': {
+        key: 'failed_bulking_limit',
+        label: 'Failed-Debris Bulking Limit (J_b)',
+        unit: 'dim',
+        category: 'Material Failure',
+        shortDesc: 'Volume ratio J = V/V0 at which failed-debris cohesion reaches zero',
+        detailedDesc: 'Dimensionless volume ratio (> 1, default 1.5) beyond which failed fragments are treated as physically separated and carry no cohesion. Larger values keep debris bound longer and dissipate more energy per unit volume, since s0 scales as 1/(J_b − 1) the dissipated energy per crack area stays G_c.'
+    },
     'jc_C': {
         key: 'jc_C',
         label: 'Johnson-Cook Strain Rate Sensitivity (C)',
@@ -1849,13 +1841,21 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         shortDesc: 'Thermal softening exponent',
         detailedDesc: 'Dimensionless exponent m modeling adiabatic thermal softening as temperature approaches the melting point.'
     },
+    'jc_eps0_dot': {
+        key: 'jc_eps0_dot',
+        label: 'Johnson-Cook Reference Strain Rate (eps0_dot)',
+        unit: 's^-1',
+        category: 'Johnson-Cook Viscoplasticity',
+        shortDesc: 'Reference quasi-static strain rate ε₀_dot (default 1.0 s⁻¹)',
+        detailedDesc: 'Reference plastic strain rate ε₀_dot normalizing the Johnson-Cook rate-hardening term (1 + C · ln(ε_dot / ε₀_dot)) and fracture rate term (1 + D4 · ln(ε_dot / ε₀_dot)). Default is 1.0 s⁻¹.'
+    },
     'jc_d1': {
         key: 'jc_d1',
         label: 'Johnson-Cook Fracture D1',
         unit: 'dim',
         category: 'Johnson-Cook Damage & Fracture',
         shortDesc: 'Asymptotic high-triaxiality fracture strain D1 (set D1 = D2 = 0 to use fallback failure_strain)',
-        detailedDesc: 'Constant parameter D1 in the authoritative Johnson-Cook (1985) triaxial fracture strain equation: eps_f = max(0.02, D1 + D2·exp(D3·σ*))·(1 + D4·ln(ε_dot*))·(1 + D5·T*). Whenever |D1| > 0 or |D2| > 0, this locus is evaluated directly without any rescaling by failure_strain. Set both D1 = 0 and D2 = 0 to use the simplified uniaxial failure_strain fallback instead. Typical calibrated values: 0.05 for 4340/AR550 steel, 0.54 for OFHC copper/brass, 0.361 for Weldox 700E.'
+        detailedDesc: 'Constant parameter D1 in the 3D Johnson-Cook (1985) fracture locus: eps_JC(σ*) = max(0.02, D1 + D2·exp(D3·σ*))·(1 + D4·ln(ε_dot*))·(1 + D5·T*). Evaluated identically on axisymmetric tension/bulging states (|ξ| = 1, σ* >= 1/3), coupled with a hardening-governed Bai-Wierzbicki plane-strain Lode factor γ_L(ξ) = μ_L + (1 - μ_L)·ξ² (μ_L = clamp(0.65 + 0.35·n, 0.70, 0.92)), a Cockcroft-Latham major-principal-stress compression cutoff (ΔD_ductile = 0 when σ₁ <= 0), and scale-isolated Dodd-Bai/Grady sub-grid adiabatic shear-band (ASB) fracture-energy regularization across cell size h_elem. Set both D1 = 0 and D2 = 0 to use the scalar uniaxial failure_strain fallback instead. Typical calibrated values: 0.05-0.065 for 4340/AR550 steel, 0.54 for OFHC copper/brass, 0.0705 for Weldox 460E.'
     },
     'jc_d2': {
         key: 'jc_d2',
@@ -1894,24 +1894,40 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         label: 'Weibull Modulus (m_w)',
         unit: 'dim',
         category: 'Material Heterogeneity & Fragmentation',
-        shortDesc: 'Flaw shape m_w (Recommended: 3.0-15.0, Default: 0.0 disabled)',
-        detailedDesc: 'Dimensionless Weibull shape parameter m_w governing initial material flaw variability. Lower values increase microstructural defect scatter for realistic fragmentation. Recommended values: 3.0 to 6.0 for concrete/rock/ceramics, 8.0 to 12.0 for structural steel & aluminum alloys, 15.0+ for ultra-homogeneous metals. Set to 0.0 to disable initial flaw scatter.'
+        shortDesc: 'Flaw shape m_w (22-35 wrought metals, 15-20 carbide/foams, 6-12 ceramics/concrete)',
+        detailedDesc: 'Dimensionless Weibull shape modulus m_w governing microstructural defect variability (COV ≈ 1.2 / m_w). Literature-calibrated regimes: 22.0 to 35.0 for vacuum-degassed wrought structural & armor steels and ductile alloys (3-5% fracture COV), 15.0 to 20.0 for 62 HRC carbide tool/AP steels & cellular foams, 7.5 to 12.0 for technical ceramics & armor glass, and 6.0 to 12.0 for concrete, masonry & intact rock.'
     },
     'weibull_scale': {
         key: 'weibull_scale',
         label: 'Weibull Scale (eta_w)',
         unit: 'dim',
         category: 'Material Heterogeneity & Fragmentation',
-        shortDesc: 'Flaw scale eta_w (Recommended: 0.8-1.2, Default: 1.0)',
-        detailedDesc: 'Dimensionless Weibull scale parameter eta_w setting the mean of the initial flaw distribution across MPM particles (E[w] = eta_w when V_ref = 0). Recommended value: 1.0.'
+        shortDesc: 'Mean flaw strength scale eta_w (Default: 1.0)',
+        detailedDesc: 'Dimensionless Weibull scale multiplier eta_w setting the exact mean of the spatial heterogeneity field (E[w] = eta_w when V_ref = 0; E[w] = eta_w * (V_ref / V_link)^(1 / m_w) under Griffith volume scaling). Recommended value: 1.0.'
     },
     'weibull_ref_volume': {
         key: 'weibull_ref_volume',
         label: 'Weibull Reference Volume (V_ref)',
         unit: 'm³',
         category: 'Material Heterogeneity & Fragmentation',
-        shortDesc: '0.0 = scale-free unit-mean scatter (metals); > 0 = Griffith volume scaling (ceramics/rock)',
-        detailedDesc: 'Controls Weibull volume size-effect scaling. Set to 0.0 (default, recommended for all ductile metals) for scale-free, mean-preserving microstructural flaw scatter (E[w] = eta_w, independent of particle volume V_p and grid resolution dx). Set > 0.0 (e.g. 1.0e-6 m³) only for brittle ceramics, glass, concrete, or rock where Griffith weakest-link cleavage strength scales with specimen volume as (V_ref / V_p)^(1 / m_w).'
+        shortDesc: '0.0 = RVE ductile homogenization (metals); > 0 = Griffith volume scaling (ceramics/concrete)',
+        detailedDesc: 'Controls physical scale dependence. Set to 0.0 (default for all wrought ductile metals, soils, polymers & foams) for scale-free unit-mean microstructural scatter with automatic RVE spatial homogenization on coarse macro-meshes (h_elem > l_corr). Set > 0.0 for brittle weakest-link Griffith size scaling (1.0e-6 m³ = 1 cm³ for ceramics/glass, 1.0e-3 m³ = (100 mm)³ cube for concrete/masonry, 1.0e-4 m³ for rock cores, 1.0e-7 m³ for semi-brittle 62 HRC carbide steels), regularized by V_link = max(V_elem, l_corr³) for strict dx mesh independence.'
+    },
+    'weibull_corr_length': {
+        key: 'weibull_corr_length',
+        label: 'Weibull Correlation Length (l_corr)',
+        unit: 'm',
+        category: 'Material Heterogeneity & Fragmentation',
+        shortDesc: 'Physical microstructural correlation length (guarantees dx mesh independence)',
+        detailedDesc: 'Physical spatial correlation length (meters) of the two-octave isotropic 3D/2D Gaussian-to-Weibull random field evaluated in object-local coordinates. Decouples flaw cluster size from computational grid spacing dx and particle count PPC: refining dx resolves the exact same physical microstructure rather than generating sub-grid white noise. Typical values: 0.002 m (2.0 mm) for rolled armor steels & alloys, 0.0012-0.0015 m for technical ceramics & 62 HRC carbide cores, 0.030 m (30 mm) for normal-aggregate concrete, 0.008 m for UHPC, and 0.025 m for intact rock.'
+    },
+    'weibull_seed': {
+        key: 'weibull_seed',
+        label: 'Weibull Realization Seed',
+        unit: 'dim',
+        category: 'Material Heterogeneity & Fragmentation',
+        shortDesc: 'Deterministic PRNG realization seed (Default: 42)',
+        detailedDesc: 'Deterministic 32-bit integer seed initializing the SplitMix64 spatial lattice generator. Preserves exact bit-reproducible flaw fields across CPU and CUDA runs and under rigid-body object translations, while allowing distinct stochastic realizations (e.g. seeds 42, 43, 44...) for Monte Carlo V50 ballistic limit and fragmentation studies.'
     },
     'T_melt': {
         key: 'T_melt',
@@ -2798,11 +2814,11 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
     },
     'nonlocal_radius': {
         key: 'nonlocal_radius',
-        label: 'Non-Local Damage Radius (R_c)',
+        label: 'Plastic Strain / Non-Local Smoothing Radius',
         unit: 'm',
         category: 'Fracture Mechanics',
-        shortDesc: 'Spatial damage smoothing radius',
-        detailedDesc: 'Averages damage across elements within physical radius R_c (e.g. 50mm for concrete). Prevents 1-element grid-aligned razor cuts and enables natural branching cracks.'
+        shortDesc: 'Gaussian smoothing radius (0 = auto 1.25 × dx)',
+        detailedDesc: 'Physical interaction radius R_c (meters) for mass-weighted Gaussian smoothing of equivalent plastic strain and damage (R_eff = max(R_c, 1.25 × dx)). Set to 0.0 for automatic 1.25 × dx mesh-scale regularization, or specify a physical length scale (e.g. 0.0005 m for fine metal shear localization or 0.05 m for concrete) to decouple fracture width from grid resolution.'
     },
 
     // --- FEM Structural Mechanics ---
@@ -2831,10 +2847,41 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
     'contact_search_method': {
         key: 'contact_search_method',
         label: 'Broad-Phase Contact Algorithm',
-        allowedValues: ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)'],
+        allowedValues: ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)', 'Element Pinball (Eroding Self-Contact)'],
         category: 'FEM Structural Dynamics',
         shortDesc: 'Broad-phase acceleration structure for penalty contact and self-contact search',
-        detailedDesc: 'Selects the spatial acceleration data structure used for GPU contact neighbor queries. Hierarchical Octave Hash Grid spans 4 geometric octave levels to handle disparate element/cell sizes with atomic spatial binning. Linear BVH constructs a 30-bit Morton code binary radix bounding volume tree in parallel (Karras 2012) with stack-based register traversal for O(N log N) asymptotic scaling.'
+        detailedDesc: 'Selects the spatial acceleration data structure used for GPU contact neighbor queries. Hierarchical Octave Hash Grid spans 4 geometric octave levels to handle disparate element/cell sizes with atomic spatial binning. Linear BVH constructs a 30-bit Morton code binary radix bounding volume tree in parallel (Karras 2012) with stack-based register traversal for O(N log N) asymptotic scaling. Element Pinball (Eroding Self-Contact) embeds an exact inscribed sphere (Hex8 centroid or Tet4 incenter) per exposed surface element and resolves multi-body/self-contact + eroded debris impacts via 2-sweep Jacobi-relaxed velocity impulses on a 4-octave surface-only spatial hash.'
+    },
+    'pinball_radius_scale': {
+        key: 'pinball_radius_scale',
+        label: 'Pinball Inscribed Radius Scale',
+        unit: 'dim',
+        category: 'FEM Structural Dynamics',
+        shortDesc: 'Multiplier on each element inscribed sphere radius (1.0 = exact flush co-grid contact)',
+        detailedDesc: 'Scales the inscribed sphere radius R = scale × r_in used by Element Pinball self-contact (Hex8: r_in = 0.5 × cbrt(V0); Tet4: r_in = 3 × V0 / A_total). Setting 1.0 guarantees exact zero-gap flush contact on unbonded co-grid parts without t = 0 overlap artifacts.'
+    },
+    'erode_to_pinballs': {
+        key: 'erode_to_pinballs',
+        label: 'Convert Eroded Elements to Free Pinballs',
+        category: 'FEM Structural Dynamics',
+        shortDesc: 'Keep eroded FEM elements alive as momentum-conserving free DEM pinball spheres',
+        detailedDesc: 'When enabled in Element Pinball mode, eroded elements are not deleted from momentum space; instead they transition into free DEM pinball spheres (carrying mass, velocity, radius, material ID, and temperature) that collide with remaining intact FEM surfaces, each other, and 6-face domain boundaries.'
+    },
+    'crack_open_erosion_ratio': {
+        key: 'crack_open_erosion_ratio',
+        label: 'Crack-Opening Volume Ratio Gate (V / V0)',
+        unit: 'dim',
+        category: 'FEM Structural Dynamics',
+        shortDesc: 'Minimum tensile expansion ratio V / V0 required before a damaged element erodes (default 1.30)',
+        detailedDesc: 'Prevents premature evaporation of fractured brittle cores, ceramics, or concrete under compressive confinement. Elements with Damage >= max_damage remain solid FEM carrying compressive and confined shear loads until tensile crack opening expands their volume past V / V0 >= crack_open_erosion_ratio (or until extreme distortion triggers timestep erosion).'
+    },
+    'voxel_size': {
+        key: 'voxel_size',
+        label: 'Voxel Size (h) [0 = Inherit Global]',
+        unit: 'm',
+        category: 'FEM Structural Dynamics',
+        shortDesc: 'Global FEM voxel spacing on FEMDomain3D, or per-object override on FEMObject3D (0 = inherit global)',
+        detailedDesc: 'Sets the uniform cubic voxel spacing h (meters) for all voxelised FEM bodies (STL, Box/Plate, Cylinder, Sphere). Set on FEMDomain3D as the Global FEM Voxel Size; leave at 0 on FEMObject3D to inherit the global value, or enter a positive value on any FEMObject3D to override it per object.'
     },
     'contact_penalty_scale': {
         key: 'contact_penalty_scale',
@@ -3727,6 +3774,30 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         category: 'VTK Output Fields',
         shortDesc: 'Include compact 1-byte same-object local neighbor count within 1.8 * d_p (1..255)',
         detailedDesc: 'Exports compact UInt8 (1 byte/particle) local coordination count [1..255] within exact Euclidean radius r <= 1.8 * d_p filtered by matching object_id and failure state, with zero persistent memory footprint. Separates isolated flyers (=1), surface-smeared single particles (=1..4), thin monolayers (<=9), intact solid surfaces (~18), and 3D continuum bulk (~27).'
+    },
+    'qty_mpm_failed': {
+        key: 'qty_mpm_failed',
+        label: 'MPM Failed Flag (UInt8, diagnostic)',
+        unit: 'flag',
+        category: 'VTK Output Fields',
+        shortDesc: 'Default OFF. 1 byte/particle: 1 if the particle has failed (has_failed or damage >= 0.99), else 0',
+        detailedDesc: 'Diagnostic field written as UInt8 "Failed". Equals 1 when the constitutive state has latched failure (has_failed) or cumulative damage D >= 0.99. Use together with Damage, Melted and Jacobian to classify detached spray as intact, failed-solid or molten. Default OFF to leave VTU size unchanged.'
+    },
+    'qty_mpm_melted': {
+        key: 'qty_mpm_melted',
+        label: 'MPM Melted Flag (UInt8, diagnostic)',
+        unit: 'flag',
+        category: 'VTK Output Fields',
+        shortDesc: 'Default OFF. 1 byte/particle: 1 if T >= T_melt of the owning object material (T_melt > T_room), else 0',
+        detailedDesc: 'Diagnostic field written as UInt8 "Melted". Uses the same test as the constitutive failed-debris envelope: T_melt > T_room and particle temperature T >= T_melt of the material assigned to the particle object. Molten metal particles carry no residual shear strength by design, so this separates liquid splash from failed solid. Default OFF.'
+    },
+    'qty_mpm_jacobian': {
+        key: 'qty_mpm_jacobian',
+        label: 'MPM Jacobian J = V/V0 (diagnostic)',
+        unit: 'dim',
+        category: 'VTK Output Fields',
+        shortDesc: 'Default OFF. Per-particle volume ratio J = V / V0 (Float32)',
+        detailedDesc: 'Diagnostic field written as Float32 "Jacobian". J < 1 is compression (failed debris regains compressive pressure and frictional strength), J >= 1 is expansion or dispersal (a failed particle then has zero stress). Useful to see whether detached failed material is being stretched. Default OFF.'
     },
     'qty_mpm_temp': {
         key: 'qty_mpm_temp',
@@ -5703,8 +5774,8 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
                 <div class="node-doc-heading">Key Parameter Tuning Guide</div>
                 <ul>
                     <li><code>ppc</code>: Particle density per cell (default 4). Use 9 or 16 for high-curvature circular boundaries or intense shear deformation.</li>
-                    <li><code>particle_distribution</code>: Choose Cartesian, Hexagonal, Jittered (stratified random), or BlueNoise (isotropic relaxed) to eliminate axis-aligned fracture bias.</li>
-                    <li><code>boundary_filling</code>: Choose Partial to accurately capture fractional cell boundary volumes or Stairstepped for full nominal cell volumes.</li>
+                    <li><code>particle_distribution</code>: Choose Cartesian, Hexagonal, Jittered (Voronoi-weighted stratified random), or BlueNoise (2-stage hyperuniform periodic relaxation with clipped Voronoi volume/centroid quadrature) to eliminate axis-aligned fracture bias while preserving smooth P2G nodal mass uniformity.</li>
+                    <li><code>boundary_filling</code>: Choose Partial to align boundary Voronoi centroids and capture exact fractional boundary volumes or Stairstepped to retain raw torus/grid coordinates with clipped Voronoi volumes.</li>
                 </ul>
             </div>
         `
@@ -5725,7 +5796,7 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
                 <p>The continuous body volume is seeded with Lagrangian material points that carry mass, momentum, deformation gradient, and constitutive state history:</p>
                 <ul>
                     <li><strong>Per-Object Resolution (PPC):</strong> Controls the number of particles per cell for this specific body (e.g., 8 PPC = 2×2×2, 27 PPC = 3×3×3, 64 PPC = 4×4×4). High-stress components (such as projectiles or casing shells) can be seeded at 27 or 64 PPC while bulky background structures remain at 8 PPC to conserve VRAM.</li>
-                    <li><strong>Particle Volume & Mass:</strong> Particle volume is computed as <code>Vp = (dx × dy × dz) / ppc</code>, and initial mass is <code>mp = Vp × ρ</code>.</li>
+                    <li><strong>Particle Volume & Mass:</strong> Nominal particle volume is <code>Vp = (dx × dy × dz) / ppc</code>; under Jittered and BlueNoise seeding, each particle receives its exact sub-voxel Voronoi cell volume <code>V0</code> (clipped to the analytical/STL surface) and scaled GIMP support half-lengths <code>lp = 0.5 × dp × cbrt(V0 / Vp)</code>.</li>
                     <li><strong>CAD Surface Voxelization:</strong> For STL meshes, ray-casting or winding-number solid-angle integration voxelizes the watertight interior into particles according to the object's specific PPC spacing.</li>
                 </ul>
             </div>
@@ -5747,7 +5818,7 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
                 <ul>
                     <li><code>ppc</code>: Particles per cell (default 8). Select 27 (3×3×3) or 64 (4×4×4) for thin projectile penetrators or fragile fragmenting casings.</li>
                     <li><code>shape_type</code>: Box, Sphere, Cylinder, or STL CAD mesh.</li>
-                    <li><code>particle_distribution</code>: Cartesian, Hexagonal, Jittered (stratified random), or BlueNoise (isotropic relaxed, recommended to eliminate axis-aligned failure).</li>
+                    <li><code>particle_distribution</code>: Cartesian, Hexagonal, Jittered (Voronoi-weighted stratified random), or BlueNoise (hyperuniform periodic relaxation with clipped Voronoi quadrature, recommended for smooth continuum deformation and isotropic fracture).</li>
                     <li><code>voxelization_method</code>: Watertight raycasting or generalized solid-angle winding number for complex CAD files.</li>
                 </ul>
             </div>
@@ -6027,8 +6098,9 @@ export function getSolverScope(key: string, nodeType?: string): SolverScope {
 
     // Material parameters key-based mapping
     const mpmOnlyKeys = [
-        'transfer_scheme', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
-        'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'velocity_group', 'coupler_mode', 'coupler_group_tag'
+        'transfer_scheme',
+        'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'velocity_group', 'coupler_mode', 'coupler_group_tag',
+        'enable_failed_cohesion', 'failed_bulking_limit'
     ];
     if (mpmOnlyKeys.includes(key)) return 'MPM';
 
@@ -6037,7 +6109,7 @@ export function getSolverScope(key: string, nodeType?: string): SolverScope {
         'enable_timestep_erosion', 'timestep_erosion_factor', 'hourglass_coeff', 'contact_search_method', 'contact_penalty_scale', 
         'friction_static', 'friction_kinetic', 'integration_scheme', 'hourglass_model', 
         'rebar_formulation', 'mpm_particles_per_failed_element', 'convert_failed_elements_to_mpm', 
-        'enable_cohesive_splitting', 'cohesive_fracture_energy', 'element_topology',
+        'enable_cohesive_splitting', 'element_topology',
         'material_heterogeneity', 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 
         'random_seed', 'k_file'
     ];
@@ -6067,9 +6139,9 @@ export function getSolverScope(key: string, nodeType?: string): SolverScope {
     const mpmFemKeys = [
         'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus',
         'cs_C', 'cs_P',
-        'failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius',
+        'failure_strain', 'tensile_failure_stress', 'cohesive_fracture_energy', 'directional_crack_band', 'nonlocal_radius',
         'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
-        'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'T_melt', 'T_room', 'Cp',
+        'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_eps0_dot', 'T_melt', 'T_room', 'Cp',
         'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5',
         'mg_gamma0', 'mg_c0', 'mg_s',
         'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
@@ -6385,7 +6457,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Geological Cap (MAT_025)' || matModel === 'Geological Cap') {
             keys = [
@@ -6399,7 +6472,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Hoek-Brown Rock') {
             keys = [
@@ -6413,7 +6487,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Crushable Foam') {
             keys = [
@@ -6425,7 +6500,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Johnson-Holmquist JH-2') {
             keys = [
@@ -6440,7 +6516,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume'
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (isEnergetic) {
             keys = ['material_model', 'preset', 'transfer_scheme', 'solid_model', 'burn_model', 'product_model'];
@@ -6492,7 +6568,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Hill48 Orthotropic') {
             keys = [
@@ -6501,7 +6578,8 @@ export function getParamKeysForNode(
                 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
         } else if (matModel === 'Tait Water') {
             keys = [
@@ -6519,15 +6597,15 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         } else if (matModel === 'Johnson-Cook + Mie-Grüneisen') {
             keys = [
-                'material_model', 'preset', 'transfer_scheme',
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius',
                 'density', 'youngs_modulus', 'poissons_ratio',
                 'failure_strain', 'tensile_failure_stress',
-                'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m',
+                'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_eps0_dot',
                 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5',
                 'T_melt', 'T_room', 'initial_temperature', 'Cp',
                 'mg_gamma0', 'mg_c0', 'mg_s',
@@ -6536,12 +6614,12 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         } else if (matModel === 'Steinberg-Guinan') {
             keys = [
-                'material_model', 'preset', 'transfer_scheme',
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius',
                 'density', 'youngs_modulus', 'poissons_ratio',
                 'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
                 'T_melt', 'T_room', 'initial_temperature', 'Cp',
@@ -6552,7 +6630,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         } else if (matModel === 'RHT Concrete') {
@@ -6569,7 +6647,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         } else if (matModel === 'Karagozian & Case (K&C)' || matModel === 'Karagozian & Case' || matModel === 'K&C Concrete') {
@@ -6590,7 +6668,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             );
         } else if (matModel === 'CSCM Concrete') {
@@ -6606,7 +6684,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         } else {
@@ -6622,7 +6700,7 @@ export function getParamKeysForNode(
                 'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
         }
@@ -6659,9 +6737,9 @@ export function getParamKeysForNode(
     } else if (nodeType === 'CFDSolver2D') {
         keys = ['ambient_air_material', 'explosive_charge', 'device', 'precision', 'connected_detonators', 'init_mode', 'space_time_scheme', 'flux_scheme', 'cfl', 'endtime', 'mesh_type', 'amr_max_levels', 'amr_threshold', 'amr_coarsen_ratio'];
     } else if (nodeType === 'MPMDomain3D') {
-        keys = ['device', 'precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale', 'cfl', 'endtime'];
+        keys = ['device', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation', 'contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale', 'cfl', 'endtime'];
     } else if (nodeType === 'MPMDomain2D') {
-        keys = ['precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'cfl', 'endtime'];
+        keys = ['precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'cfl', 'endtime'];
     } else if (nodeType === 'MPMObject2D') {
         keys = ['target_domain', 'material', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'size_x', 'size_y', 'radius', 'vel_x', 'vel_y', 'angular_vel'];
     } else if (nodeType === 'MPMObject3D') {
@@ -6677,15 +6755,17 @@ export function getParamKeysForNode(
             'enable_directional_crack_band', 'enable_nonlocal_damage',
             'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed',
             'rebar_formulation', 'convert_failed_elements_to_mpm', 'mpm_particles_per_failed_element',
-            'contact_search_method', 'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic'
+            'contact_search_method', 'pinball_radius_scale', 'erode_to_pinballs', 'crack_open_erosion_ratio',
+            'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic',
+            'voxel_size', 'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'
         ];
     } else if (nodeType === 'FEMObject3D') {
         keys = [
             'material', 'element_topology', 'shape_type', 'origin_mode', 'boundary_condition',
             'pos_x', 'pos_y', 'pos_z', 'size_x', 'size_y', 'size_z',
-            'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz',
+            'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'voxel_size',
             'stl_file', 'k_file', 'scale_x', 'scale_y', 'scale_z', 'rot_x', 'rot_y', 'rot_z',
-            'vel_x', 'vel_y', 'vel_z',
+            'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z',
             'erosion_source',
             'enable_strain_erosion', 'erosion_strain',
             'enable_stress_erosion', 'erosion_stress',
@@ -6720,7 +6800,7 @@ export function getParamKeysForNode(
             'export_cfd_2d', 'export_slices', 'export_volumes', 'export_obstacles', 'export_stl_faces', 'stl_outside_domain', 'tessellate_stl_faces', 'tessellation_max_edge', 'export_fem', 'export_mpm', 'export_mpm_density_grid', 'export_pvd',
             'qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy', 'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_materials', 'qty_water', 'qty_soil', 'qty_overpressure', 'qty_impulse',
             'qty_fem_stress', 'qty_fem_strain', 'qty_fem_pressure', 'qty_fem_temp', 'qty_fem_damage', 'qty_fem_vel', 'qty_fem_disp',
-            'qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_temp', 'qty_mpm_vel',
+            'qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel',
             'roi_enabled', 'roi_xmin', 'roi_xmax', 'roi_ymin', 'roi_ymax', 'roi_zmin', 'roi_zmax', 'volume_stride', 'slice_stride'
         ];
     } else if (nodeType === 'Telemetry3DViewport') {
@@ -6938,7 +7018,8 @@ export function shouldSkipNodeParameter(
             'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
             'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor',
             'min_volume_ratio', 'max_volume_ratio', 'enable_heterogeneity', 'weibull_modulus',
-            'weibull_scale', 'weibull_ref_volume', 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis',
+            'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
+            'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis',
             'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z', 'directional_crack_band', 'nonlocal_radius'
         ].includes(key)) return true;
 
@@ -6966,7 +7047,9 @@ export function shouldSkipNodeParameter(
                 'material_model', 'preset', 'transfer_scheme', 'density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress',
                 'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'min_volume_ratio', 'max_volume_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
+                'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ].includes(key)) {
                 return true;
             }
@@ -7001,8 +7084,11 @@ export function shouldSkipNodeParameter(
                 'directional_crack_band', 'nonlocal_radius',
                 'enable_strain_erosion', 'erosion_strain',
                 'enable_stress_erosion', 'erosion_stress',
+                'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
             if (matModel === 'Hoek-Brown Rock') {
                 dpAllowed.push('hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'dp_dilatancy_angle', 'dp_tensile_cutoff');
@@ -7015,9 +7101,11 @@ export function shouldSkipNodeParameter(
             if (!dpAllowed.includes(key)) return true;
             if (key === 'erosion_strain' && !parameters['enable_strain_erosion']) return true;
             if (key === 'erosion_stress' && !parameters['enable_stress_erosion']) return true;
+            if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
             if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
             if ((key === 'erosion_min_density' || key === 'erosion_min_density_ratio') && !parameters['enable_density_erosion']) return true;
-            if (key === 'nonlocal_radius' && !parameters['directional_crack_band']) return true;
+            if (key === 'nonlocal_radius' && !parameters['directional_crack_band'] && parameters['smooth_plastic_strain'] === 'Disabled') return true;
+            if (['weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key) && !parameters['enable_heterogeneity']) return true;
             return false;
         }
 
@@ -7029,14 +7117,19 @@ export function shouldSkipNodeParameter(
                 'dp_tensile_cutoff', 'failure_strain',
                 'enable_strain_erosion', 'erosion_strain',
                 'enable_stress_erosion', 'erosion_stress',
+                'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
             if (!foamAllowed.includes(key)) return true;
             if (key === 'erosion_strain' && !parameters['enable_strain_erosion']) return true;
             if (key === 'erosion_stress' && !parameters['enable_stress_erosion']) return true;
+            if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
             if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
             if ((key === 'erosion_min_density' || key === 'erosion_min_density_ratio') && !parameters['enable_density_erosion']) return true;
+            if (['weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key) && !parameters['enable_heterogeneity']) return true;
             return false;
         }
 
@@ -7050,20 +7143,23 @@ export function shouldSkipNodeParameter(
                 'failure_strain', 'tensile_failure_stress',
                 'enable_strain_erosion', 'erosion_strain',
                 'enable_stress_erosion', 'erosion_stress',
+                'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume'
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'
             ];
             if (!jh2Allowed.includes(key)) return true;
             if (key === 'erosion_strain' && !parameters['enable_strain_erosion']) return true;
             if (key === 'erosion_stress' && !parameters['enable_stress_erosion']) return true;
+            if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
             if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
-            if ((key === 'weibull_modulus' || key === 'weibull_scale' || key === 'weibull_ref_volume') && !parameters['enable_heterogeneity']) return true;
+            if (['weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key) && !parameters['enable_heterogeneity']) return true;
             return false;
         }
 
         if (matModel === 'Steinberg-Guinan') {
             const sgAllowed = [
-                'material_model', 'preset', 'transfer_scheme',
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius',
                 'density', 'youngs_modulus', 'poissons_ratio',
                 'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
                 'T_melt', 'T_room', 'initial_temperature', 'Cp',
@@ -7071,15 +7167,19 @@ export function shouldSkipNodeParameter(
                 'failure_strain', 'tensile_failure_stress',
                 'enable_strain_erosion', 'erosion_strain',
                 'enable_stress_erosion', 'erosion_stress',
+                'enable_damage_erosion', 'max_damage',
                 'enable_timestep_erosion', 'timestep_erosion_factor',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'min_volume_ratio', 'max_volume_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
             if (!sgAllowed.includes(key)) return true;
             if (key === 'erosion_strain' && !parameters['enable_strain_erosion']) return true;
             if (key === 'erosion_stress' && !parameters['enable_stress_erosion']) return true;
+            if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
             if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
-            if ((key === 'weibull_modulus' || key === 'weibull_scale' || key === 'weibull_ref_volume') && !parameters['enable_heterogeneity']) return true;
+            if (key === 'nonlocal_radius' && !parameters['directional_crack_band'] && parameters['smooth_plastic_strain'] === 'Disabled') return true;
+            if (['weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key) && !parameters['enable_heterogeneity']) return true;
             if ((key === 'anisotropy_ratio' || key === 'anisotropy_axis' || key === 'anisotropy_dir_x' || key === 'anisotropy_dir_y' || key === 'anisotropy_dir_z') && !parameters['enable_anisotropy']) return true;
             if ((key === 'anisotropy_dir_x' || key === 'anisotropy_dir_y' || key === 'anisotropy_dir_z') && parameters['anisotropy_axis'] !== 'Custom') return true;
             return false;
@@ -7106,13 +7206,13 @@ export function shouldSkipNodeParameter(
             // Energetic models do not expose strain hardening / failure / solid strain erosion / heterogeneity / anisotropy
             if (['hardening_modulus', 'failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius', 'cs_C', 'cs_P'].includes(key)) return true;
             if (['fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension'].includes(key)) return true;
-            if (['jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp'].includes(key)) return true;
+            if (['jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_eps0_dot', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp'].includes(key)) return true;
             if (['rht_A', 'rht_N', 'rht_B', 'rht_M', 'rht_Q0', 'rht_BQ', 'rht_D1', 'rht_D2', 'rht_p_crush', 'rht_p_lock', 'rht_alpha0', 'rht_n_comp', 'rht_betac', 'rht_deltat', 'rht_f_el_c'].includes(key)) return true;
             if (['kc_auto_generate', 'kc_a0', 'kc_a1', 'kc_a2', 'kc_a0y', 'kc_a1y', 'kc_a2y', 'kc_a1r', 'kc_a2r', 'kc_b1', 'kc_omega'].includes(key)) return true;
             if (['cscm_alpha', 'cscm_theta', 'cscm_lambda', 'cscm_beta', 'cscm_R', 'cscm_X0', 'cscm_W', 'cscm_D1', 'cscm_D2'].includes(key)) return true;
             if (['sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT', 'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening', 'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C', 'jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta', 'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R'].includes(key)) return true;
             if (['enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress', 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio'].includes(key)) return true;
-            if (['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume'].includes(key)) return true;
+            if (['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key)) return true;
             if (['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'].includes(key)) return true;
         } else {
             // Non-energetic models do not expose pillar selector dropdowns or reaction kinetics
@@ -7136,8 +7236,8 @@ export function shouldSkipNodeParameter(
         if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
         if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
         if ((key === 'erosion_min_density' || key === 'erosion_min_density_ratio' || key === 'erode_to_fv_grid') && !parameters['enable_density_erosion']) return true;
-        if (key === 'nonlocal_radius' && !parameters['directional_crack_band']) return true;
-        if ((key === 'weibull_modulus' || key === 'weibull_scale' || key === 'weibull_ref_volume') && !parameters['enable_heterogeneity']) return true;
+        if (key === 'nonlocal_radius' && !parameters['directional_crack_band'] && parameters['smooth_plastic_strain'] === 'Disabled') return true;
+        if (['weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key) && !parameters['enable_heterogeneity']) return true;
         if ((key === 'anisotropy_ratio' || key === 'anisotropy_axis' || key === 'anisotropy_dir_x' || key === 'anisotropy_dir_y' || key === 'anisotropy_dir_z') && !parameters['enable_anisotropy']) return true;
         if ((key === 'anisotropy_dir_x' || key === 'anisotropy_dir_y' || key === 'anisotropy_dir_z') && parameters['anisotropy_axis'] !== 'Custom') return true;
         if (['kc_a0', 'kc_a1', 'kc_a2', 'kc_a0y', 'kc_a1y', 'kc_a2y', 'kc_a1r', 'kc_a2r', 'kc_b1', 'kc_omega'].includes(key) && parameters['kc_auto_generate'] !== false) return true;
@@ -7157,6 +7257,7 @@ export function shouldSkipNodeParameter(
         }
     } else if (nodeType === 'MPMDomain2D' || nodeType === 'MPMDomain3D') {
         if (key === 'flip_blend' && parameters['velocity_scheme'] !== 'FLIP') return true;
+        if (key === 'nonlocal_radius' && (parameters['smooth_plastic_strain'] === false || parameters['smooth_plastic_strain'] === 'Disabled')) return true;
         if (nodeType === 'MPMDomain3D') {
             const method = parameters['contact_method'] || 'Single-Velocity';
             const isBardenhagen = method.includes('Bardenhagen') || method.includes('Multi-Velocity');
@@ -7174,7 +7275,6 @@ export function shouldSkipNodeParameter(
                 if (!hasDemToggle && ['dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale'].includes(key)) return true;
             }
         }
-        if (['enable_sdf_barrier', 'sdf_barrier_restitution', 'sdf_barrier_friction', 'sdf_barrier_skin'].includes(key)) return true;
     } else if (nodeType === 'MPMObject2D') {
         const shape = parameters['shape_type'] || 'Rectangle';
         if (shape === 'Rectangle' && key === 'radius') return true;
@@ -7210,19 +7310,22 @@ export function shouldSkipNodeParameter(
             if (['radius', 'inner_radius', 'height', 'k_file', 'stl_file', 'scale_x', 'scale_y', 'scale_z'].includes(key)) return true;
         } else if (shape === 'Cylinder') {
             if (['size_x', 'size_y', 'size_z', 'ny', 'k_file', 'stl_file', 'scale_x', 'scale_y', 'scale_z'].includes(key)) return true;
+        } else if (shape === 'Sphere') {
+            if (['size_x', 'size_y', 'size_z', 'height', 'ny', 'nz', 'rot_x', 'rot_y', 'rot_z', 'k_file', 'stl_file', 'scale_x', 'scale_y', 'scale_z'].includes(key)) return true;
         } else if (shape === 'STL') {
             if (['size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'k_file'].includes(key)) return true;
         } else if (shape === 'LS-DYNA File') {
             if (['size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'origin_mode', 'stl_file'].includes(key)) return true;
         }
         const objErosionOverride = parameters['erosion_source'] === 'Override Object';
-        const objErosionKeys = ['enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress', 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio'];
+        const objErosionKeys = ['enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress', 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'enable_cohesive_splitting', 'cohesive_fracture_energy'];
         if (!objErosionOverride && objErosionKeys.includes(key)) return true;
         if (objErosionOverride) {
             if (key === 'erosion_strain' && !parameters['enable_strain_erosion']) return true;
             if (key === 'erosion_stress' && !parameters['enable_stress_erosion']) return true;
             if (key === 'max_damage' && !parameters['enable_damage_erosion']) return true;
             if (key === 'timestep_erosion_factor' && !parameters['enable_timestep_erosion']) return true;
+            if (key === 'cohesive_fracture_energy' && !parameters['enable_cohesive_splitting']) return true;
         }
     } else if (nodeType === 'FEMFSICoupler3D') {
         if ((key === 'vacuum_density' || key === 'vacuum_pressure') && !parameters['erosion_venting']) return true;

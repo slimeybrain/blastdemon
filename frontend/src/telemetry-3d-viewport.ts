@@ -5469,7 +5469,8 @@ export class Telemetry3DViewport {
             for (const objNode of mpmObjects) {
                 objCount++;
                 const st = String(objNode.parameters['shape_type'] || 'Box');
-                const ppc = Number(objNode.parameters['ppc'] ?? domainPpc);
+                const rawObjPpc = Number(objNode.parameters['ppc']);
+                const ppc = (Number.isFinite(rawObjPpc) && rawObjPpc > 0) ? Math.round(rawObjPpc) : (domainPpc > 0 ? domainPpc : 8);
                 const pPerDim = Math.max(1, Math.round(Math.cbrt(ppc)));
                 const pVol = Math.pow(cellSize / pPerDim, 3);
                 let vol = 0.008;
@@ -7240,7 +7241,12 @@ export class Telemetry3DViewport {
                     } : undefined,
                     stlTransforms: allStlEntries.map(e => e.transform),
                     submeshes: submeshes,
-                    ppc: Number(modelState?.nodes.find((n: any) => n.type === 'MPMObject3D')?.parameters['ppc'] ?? modelState?.nodes.find((n: any) => n.type === 'MPMDomain3D' || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain')?.parameters['nearfield_ppc'] ?? modelState?.nodes.find((n: any) => n.type === 'MPMDomain3D' || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain')?.parameters['ppc'] ?? 8),
+                    ppc: (() => {
+                        const objPpc = Number(modelState?.nodes.find((n: any) => n.type === 'MPMObject3D')?.parameters['ppc'] ?? 0);
+                        if (Number.isFinite(objPpc) && objPpc >= 1) return objPpc;
+                        const domNode = modelState?.nodes.find((n: any) => n.type === 'MPMDomain3D' || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain');
+                        return Number(domNode?.parameters['nearfield_ppc'] ?? domNode?.parameters['ppc'] ?? 8);
+                    })(),
                     showMPMParticles: vpNode.parameters.showMPMParticles !== false,
                     mpmParticleDiameter: (vpNode.parameters.mpmParticleDiameter !== undefined && vpNode.parameters.mpmParticleDiameter !== null)
                         ? Number(vpNode.parameters.mpmParticleDiameter)

@@ -8,39 +8,24 @@
 #include <algorithm>
 #include <memory>
 #include <cstring>
+#include "materials/WeibullHeterogeneity.hpp"
 
 namespace Blast {
 
-static inline uint32_t floatToBits2D(float f) {
-    uint32_t u;
-    std::memcpy(&u, &f, sizeof(float));
-    return u;
-}
-
-inline float computeWeibullFactor2D(float x, float y, float V0, float weibull_modulus, float weibull_scale, float weibull_ref_volume = 0.0f) {
+inline float computeWeibullFactor2D(
+    float rx, float ry,
+    float A0,
+    float weibull_modulus,
+    float weibull_scale,
+    float weibull_ref_volume = 0.0f,
+    float weibull_corr_length = 0.0f,
+    float h_elem = 0.0f,
+    uint32_t seed = 42u
+) {
     if (weibull_modulus <= 0.001f) return 1.0f;
-    uint32_t ix = floatToBits2D(x);
-    uint32_t iy = floatToBits2D(y);
-    uint32_t seed = (ix * 73856093u) ^ (iy * 19349663u);
-    seed = (seed ^ 61u) ^ (seed >> 16);
-    seed *= 9u;
-    seed = seed ^ (seed >> 4);
-    seed *= 0x27d4eb2du;
-    seed = seed ^ (seed >> 15);
-    float u = std::clamp(static_cast<float>(seed & 0xFFFFu) / 65535.0f, 0.001f, 0.999f);
-    float m_w = weibull_modulus;
-    float eta_w = (weibull_scale > 0.001f) ? weibull_scale : 1.0f;
-    float gamma_mean = std::tgamma(1.0f + 1.0f / m_w);
-
-    // weibull_ref_volume <= 0.0: scale-free mean-preserving microstructural scatter (size_scale = 1.0, E[w] = eta_w).
-    // weibull_ref_volume >  0.0: Griffith weakest-link brittle area/volume scaling (V_ref / V0)^(1 / m_w).
-    float size_scale = 1.0f;
-    if (weibull_ref_volume > 1.0e-18f && V0 > 1.0e-18f) {
-        size_scale = std::pow(weibull_ref_volume / V0, 1.0f / m_w);
-    }
-
-    float w = (std::pow(-std::log(1.0f - u), 1.0f / m_w) / gamma_mean) * eta_w * size_scale;
-    return std::clamp(w, 0.10f, 3.0f);
+    const float l_corr = Blast::Materials::resolvePhysicalWeibullCorrLength(weibull_corr_length, 0.0f, 0.002f, 0.0f);
+    return Blast::Materials::computeSpatialWeibull2D(
+        rx, ry, A0, h_elem, weibull_modulus, weibull_scale, weibull_ref_volume, l_corr, seed);
 }
 
 enum class MPMMaterialModel {
@@ -186,7 +171,9 @@ struct MPMParticle2D {
     bool enable_heterogeneity{false}; // Enable spatial Weibull flaw scatter (false = homogeneous)
     float weibull_modulus{0.0f}; // Weibull modulus m_w (0.0 = homogeneous)
     float weibull_scale{1.0f};   // Weibull scale eta_w (1.0 = baseline)
-    float weibull_ref_volume{0.0f}; // Reference flaw area/volume V_ref (m^2): <= 0.0 = scale-free unit-mean scatter; > 0.0 = Griffith scaling
+    float weibull_ref_volume{0.0f}; // Reference flaw volume V_ref (m^3): <= 0.0 = scale-free RVE scatter; > 0.0 = Griffith scaling
+    float weibull_corr_length{0.0f}; // Physical correlation length l_corr (m)
+    uint32_t weibull_seed{42u};  // Deterministic PRNG seed
     float weibull_factor{1.0f};  // Pre-computed spatial Weibull strength multiplier (mean-normalized)
 
     // Directional Material Anisotropy & Orientation

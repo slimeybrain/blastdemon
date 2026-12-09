@@ -27,6 +27,8 @@ export interface MPMMaterialParams {
     weibull_modulus?: number;
     weibull_scale?: number;
     weibull_ref_volume?: number;
+    weibull_corr_length?: number;
+    weibull_seed?: number;
     T_melt: number;
     T_room: number;
     Cp: number;
@@ -435,29 +437,47 @@ export const MPM_MATERIAL_PARAM_INFO: Record<string, MPMMaterialParamInfo> = {
     'weibull_modulus': {
         key: 'weibull_modulus',
         label: 'Weibull Modulus (m_w)',
-        shortDesc: 'Flaw shape factor [MPM ONLY]',
+        shortDesc: 'Microstructural flaw shape factor (22-35 wrought metals, 15-20 carbide/cast, 6-12 ceramics/concrete)',
         unit: 'dim',
         section: 'failure',
-        solverScope: 'MPM',
-        tooltip: 'Dimensionless Weibull shape parameter m_w governing initial material flaw variability across MPM particles (3-15, default 0.0 disabled).'
+        solverScope: 'MPM+FEM',
+        tooltip: 'Dimensionless Weibull shape parameter m_w governing fracture/flaw variability across particles and elements (22-35 for wrought steels/alloys, 15-20 for high-hardness carbide steels, 6-12 for ceramics/concrete/rock).'
     },
     'weibull_scale': {
         key: 'weibull_scale',
         label: 'Weibull Scale (η_w)',
-        shortDesc: 'Flaw scale factor [MPM ONLY]',
+        shortDesc: 'Mean flaw strength scale factor',
         unit: 'dim',
         section: 'failure',
-        solverScope: 'MPM',
-        tooltip: 'Dimensionless Weibull scale parameter adjusting the mean initial flaw strength distribution across MPM particles.'
+        solverScope: 'MPM+FEM',
+        tooltip: 'Dimensionless Weibull scale parameter adjusting the mean fracture/strength multiplier (E[w] = eta_w when V_ref = 0).'
     },
     'weibull_ref_volume': {
         key: 'weibull_ref_volume',
         label: 'Weibull Reference Volume (V_ref)',
-        shortDesc: '0 = scale-free unit-mean scatter; > 0 = Griffith volume scaling (V_ref / V0)^(1/m_w)',
+        shortDesc: '0 = scale-free RVE ductile homogenization; > 0 = Griffith volume scaling (V_ref / V_link)^(1/m_w)',
         unit: 'm³',
         section: 'failure',
-        solverScope: 'MPM',
-        tooltip: 'Set to 0.0 (default for ductile metals) for scale-free unit-mean microstructural scatter (E[w] = eta_w, independent of mesh size). Set > 0.0 (m³) for brittle ceramics/rock/concrete Griffith weakest-link size scaling (V_ref / V0)^(1 / m_w).'
+        solverScope: 'MPM+FEM',
+        tooltip: 'Set to 0.0 (default for ductile metals/soils/foams) for scale-free unit-mean microstructural scatter with RVE homogenization on coarse meshes. Set > 0.0 (m³) for brittle ceramics (1e-6 m³), concrete (1e-3 m³), or rock (1e-4 m³) for mesh-regularized Griffith weakest-link size scaling.'
+    },
+    'weibull_corr_length': {
+        key: 'weibull_corr_length',
+        label: 'Weibull Correlation Length (l_corr)',
+        shortDesc: 'Physical microstructural correlation scale (mesh-independent)',
+        unit: 'm',
+        section: 'failure',
+        solverScope: 'MPM+FEM',
+        tooltip: 'Physical spatial correlation length of microstructural flaw clusters (e.g. 0.002 m = 2 mm for rolled armor steel, 0.030 m = 30 mm for concrete aggregate, 0.0015 m = 1.5 mm for ceramics), guaranteeing mesh-independent random fields under dx refinement.'
+    },
+    'weibull_seed': {
+        key: 'weibull_seed',
+        label: 'Weibull Random Seed',
+        shortDesc: 'Deterministic PRNG realization seed',
+        unit: 'dim',
+        section: 'failure',
+        solverScope: 'MPM+FEM',
+        tooltip: 'Integer realization seed for deterministic, reproducible spatial Weibull flaw fields across CPU and GPU runs (change seed for Monte Carlo V50 ensembles).'
     },
     'enable_strain_erosion': {
         key: 'enable_strain_erosion',
@@ -2659,7 +2679,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 200.0e9, poissons_ratio: 0.26, yield_stress: 250.0e6, hardening_modulus: 1.0e9, failure_strain: 0.25, tensile_failure_stress: 400.0e6,
         jc_A: 286.1e6, jc_B: 500.1e6, jc_n: 0.228, jc_C: 0.022, jc_m: 0.917, jc_d1: 0.4025, jc_d2: 1.107, jc_d3: -1.899, jc_d4: 0.0096, jc_d5: 0.30,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 32.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1793.0, T_room: 293.0, Cp: 486.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Smooth/Notched Tensile, Torsion & SHPB Dynamic Calibration (Seidt & Gilat 2007)',
@@ -2671,7 +2691,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 275.0e6, hardening_modulus: 900.0e6, failure_strain: 0.23, tensile_failure_stress: 430.0e6,
         jc_A: 295.0e6, jc_B: 477.0e6, jc_n: 0.245, jc_C: 0.017, jc_m: 0.95, jc_d1: 0.35, jc_d2: 1.42, jc_d3: -1.92, jc_d4: 0.0082, jc_d5: 0.42,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1773.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'EN 10025-2 S275JR Quasi-Static Tensile + SHPB & Notched Triaxiality Calibration',
@@ -2683,7 +2703,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 365.0e6, hardening_modulus: 1.0e9, failure_strain: 0.22, tensile_failure_stress: 510.0e6,
         jc_A: 365.0e6, jc_B: 510.0e6, jc_n: 0.265, jc_C: 0.015, jc_m: 0.94, jc_d1: 0.25, jc_d2: 1.68, jc_d3: -2.05, jc_d4: 0.0065, jc_d5: 0.48,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1773.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'JRC Hopkinson Bar (JRC-MHB) High-Rate Tensile & Notched Specimen Triaxiality Calibration',
@@ -2695,7 +2715,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 499.0e6, hardening_modulus: 1.1e9, failure_strain: 0.19, tensile_failure_stress: 600.0e6,
         jc_A: 499.0e6, jc_B: 382.0e6, jc_n: 0.458, jc_C: 0.0079, jc_m: 0.893, jc_d1: 0.636, jc_d2: 1.936, jc_d3: -2.969, jc_d4: -0.0140, jc_d5: 1.014,
         cs_C: 100.0, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0022,
         T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Smooth/Notched Tensile, SHPB & Elevated Temperature Calibration (S460 / Weldox 460E)',
@@ -2707,7 +2727,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7890.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 350.0e6, hardening_modulus: 800.0e6, failure_strain: 0.30, tensile_failure_stress: 450.0e6,
         jc_A: 350.0e6, jc_B: 275.0e6, jc_n: 0.36, jc_C: 0.022, jc_m: 1.00, jc_d1: -0.80, jc_d2: 2.10, jc_d3: -0.50, jc_d4: 0.002, jc_d5: 0.61,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 32.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1811.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Torsion, Hopkinson Bar & Notched Tensile Fracture Tests (Johnson & Cook 1983/1985)',
@@ -2719,7 +2739,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7870.0, youngs_modulus: 200.0e9, poissons_ratio: 0.29, yield_stress: 333.0e6, hardening_modulus: 900.0e6, failure_strain: 0.28, tensile_failure_stress: 420.0e6,
         jc_A: 333.0e6, jc_B: 427.0e6, jc_n: 0.31, jc_C: 0.0185, jc_m: 1.00, jc_d1: 0.24, jc_d2: 1.85, jc_d3: -1.58, jc_d4: 0.0042, jc_d5: 0.55,
         cs_C: 40.4, cs_P: 5.0,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1790.0, T_room: 293.0, Cp: 486.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Quasi-Static Tensile, Taylor Impact & High-Rate SHPB Calibration',
@@ -2730,7 +2750,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4150 Steel': {
         density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.285, yield_stress: 850.0e6, hardening_modulus: 1.25e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
         jc_A: 850.0e6, jc_B: 550.0e6, jc_n: 0.28, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1785.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Tensile & Split-Hopkinson Pressure Bar (SHPB) Dynamic Calibration',
@@ -2742,7 +2762,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4150': {
         density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.285, yield_stress: 850.0e6, hardening_modulus: 1.25e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
         jc_A: 850.0e6, jc_B: 550.0e6, jc_n: 0.28, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1785.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Tensile & Split-Hopkinson Pressure Bar (SHPB) Dynamic Calibration',
@@ -2755,7 +2775,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
@@ -2768,7 +2788,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
@@ -2781,7 +2801,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7830.0, youngs_modulus: 207.0e9, poissons_ratio: 0.29, yield_stress: 792.0e6, hardening_modulus: 1.2e9, failure_strain: 0.25, tensile_failure_stress: 1000.0e6,
         jc_A: 792.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.0, sg_n: 0.50, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Split-Hopkinson Pressure Bar (SHPB), Taylor Anvil & Torsion Hopkinson Tests',
@@ -2793,7 +2813,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Penetrator Nose / 55-58 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1725.0e6, hardening_modulus: 1.8e9, failure_strain: 0.09, tensile_failure_stress: 2025.0e6,
         jc_A: 1725.0e6, jc_B: 680.0e6, jc_n: 0.18, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.015, jc_d2: 1.50, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 22.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0018,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Hardness Armor Penetrator Nose Specification (55-58 HRC)',
@@ -2805,7 +2825,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Shell Base / 32-36 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 900.0e6, hardening_modulus: 1.2e9, failure_strain: 0.165, tensile_failure_stress: 1075.0e6,
         jc_A: 900.0e6, jc_B: 530.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.045, jc_d2: 3.20, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Shell Core & Base High-Toughness Heat Treatment (32-36 HRC)',
@@ -2817,7 +2837,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Annealed)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 470.0e6, hardening_modulus: 1.1e9, failure_strain: 0.22, tensile_failure_stress: 745.0e6,
         jc_A: 470.0e6, jc_B: 480.0e6, jc_n: 0.32, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.07, jc_d2: 3.80, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 32.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0022,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Spheroidize Annealed Tensile Test (815°C Furnace Cool)',
@@ -2829,7 +2849,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Normalized)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 860.0e6, hardening_modulus: 1.4e9, failure_strain: 0.12, tensile_failure_stress: 1280.0e6,
         jc_A: 860.0e6, jc_B: 580.0e6, jc_n: 0.24, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.035, jc_d2: 2.80, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 27.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Air Cool Normalized from 870°C',
@@ -2841,7 +2861,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 315°C / 48 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1520.0e6, hardening_modulus: 1.5e9, failure_strain: 0.10, tensile_failure_stress: 1750.0e6,
         jc_A: 1520.0e6, jc_B: 620.0e6, jc_n: 0.20, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.02, jc_d2: 2.00, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 24.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Strength Aircraft & Ordnance Temper (Oil Quenched & Tempered 315°C)',
@@ -2853,7 +2873,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 425°C / 42 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1320.0e6, hardening_modulus: 1.35e9, failure_strain: 0.12, tensile_failure_stress: 1450.0e6,
         jc_A: 1320.0e6, jc_B: 570.0e6, jc_n: 0.22, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.03, jc_d2: 2.50, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Intermediate Hardness Temper (Oil Quenched & Tempered 425°C)',
@@ -2865,7 +2885,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 540°C / 36 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 1100.0e6, hardening_modulus: 1.25e9, failure_strain: 0.15, tensile_failure_stress: 1200.0e6,
         jc_A: 1100.0e6, jc_B: 540.0e6, jc_n: 0.25, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.04, jc_d2: 3.00, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / Toughness Optimized Temper (Oil Quenched & Tempered 540°C)',
@@ -2877,7 +2897,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AISI 4340 (Q&T 650°C / 27 HRC)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 790.0e6, hardening_modulus: 1.15e9, failure_strain: 0.20, tensile_failure_stress: 950.0e6,
         jc_A: 790.0e6, jc_B: 510.0e6, jc_n: 0.26, jc_C: 0.014, jc_m: 1.03, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1793.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'ASTM E8 / High-Ductility Maximum Energy Absorption Temper (650°C)',
@@ -2889,7 +2909,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22 Steel': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2901,7 +2921,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22 Formula': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2913,7 +2933,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Krupp E22': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2925,7 +2945,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'E22 Steel': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2937,7 +2957,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'E22': {
         density: 7850.0, youngs_modulus: 208.0e9, poissons_ratio: 0.29, yield_stress: 820.0e6, hardening_modulus: 1.15e9, failure_strain: 0.18, tensile_failure_stress: 1000.0e6,
         jc_A: 820.0e6, jc_B: 520.0e6, jc_n: 0.27, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.05, jc_d2: 3.44, jc_d3: -2.12, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Wartime Firing Trials, Charpy V-Notch Impact & Brinell Hardness Mapping (265-309 HB)',
@@ -2949,7 +2969,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA (WWII AXS-488)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2961,7 +2981,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US RHA (WWII AXS-488)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2973,7 +2993,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA (WWII)': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2985,7 +3005,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US WWII RHA': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -2997,7 +3017,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AXS-488 Steel': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -3009,7 +3029,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AXS-488': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -3021,7 +3041,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'US Class 4 RHA': {
         density: 7850.0, youngs_modulus: 206.0e9, poissons_ratio: 0.29, yield_stress: 700.0e6, hardening_modulus: 1.10e9, failure_strain: 0.24, tensile_failure_stress: 860.0e6,
         jc_A: 700.0e6, jc_B: 460.0e6, jc_n: 0.28, jc_C: 0.014, jc_m: 1.00, jc_d1: 0.08, jc_d2: 3.80, jc_d3: -2.00, jc_d4: 0.003, jc_d5: 0.61,
-        weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1780.0, T_room: 293.0, Cp: 477.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Watertown Arsenal Laboratory WAL 710/542 / AXS-488 Ballistic Firing & Charpy Impact Calibration (220-265 HB / 240 HB Nominal)',
@@ -3033,7 +3053,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Q1N (HY-80 Naval Steel)': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 586.0e6, hardening_modulus: 1.1e9, failure_strain: 0.22, tensile_failure_stress: 710.0e6,
         jc_A: 586.0e6, jc_B: 575.0e6, jc_n: 0.24, jc_C: 0.0156, jc_m: 0.98, jc_d1: 0.16, jc_d2: 3.15, jc_d3: -2.05, jc_d4: 0.0018, jc_d5: 0.72,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0022,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Naval Submarine Pressure Hull Tensile, Charpy V-Notch & SHPB Dynamic Calibration',
@@ -3044,7 +3064,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'HY-100 Steel': {
         density: 7850.0, youngs_modulus: 205.0e9, poissons_ratio: 0.29, yield_stress: 724.0e6, hardening_modulus: 1.2e9, failure_strain: 0.20, tensile_failure_stress: 830.0e6,
         jc_A: 724.0e6, jc_B: 605.0e6, jc_n: 0.21, jc_C: 0.0145, jc_m: 0.92, jc_d1: 0.12, jc_d2: 2.95, jc_d3: -2.08, jc_d4: 0.0016, jc_d5: 0.68,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 30.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0022,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'SHPB Compression/Tension & Notched Fracture Calibration (MIL-S-16216J HY-100)',
@@ -3055,7 +3075,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'RHA (Rolled Homogeneous Armor)': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 940.0e6, hardening_modulus: 1.3e9, failure_strain: 0.18, tensile_failure_stress: 1100.0e6,
         jc_A: 940.0e6, jc_B: 675.0e6, jc_n: 0.235, jc_C: 0.0115, jc_m: 0.96, jc_d1: 0.065, jc_d2: 3.18, jc_d3: -2.18, jc_d4: 0.0018, jc_d5: 0.65,
-        weibull_modulus: 10.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'SHPB, Plate Impact Hugoniot & Ballistic Perforation Calibration (MIL-A-12560 RHA)',
@@ -3066,7 +3086,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AR550': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1500.0e6, hardening_modulus: 1.6e9, failure_strain: 0.92, tensile_failure_stress: 1800.0e6,
         jc_A: 1500.0e6, jc_B: 880.0e6, jc_n: 0.22, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.05, jc_d2: 1.90, jc_d3: -2.35, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 24.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
         provenance: 'hybrid',
@@ -3079,7 +3099,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AR550 Steel (Q&T 180°C / 550 HBW)': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1500.0e6, hardening_modulus: 1.6e9, failure_strain: 0.92, tensile_failure_stress: 1800.0e6,
         jc_A: 1500.0e6, jc_B: 880.0e6, jc_n: 0.22, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.05, jc_d2: 1.90, jc_d3: -2.35, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 24.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         sg_Y0: 1500.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
         provenance: 'hybrid',
@@ -3092,7 +3112,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AR550 (As-Quenched / 570 HBW)': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1620.0e6, hardening_modulus: 1.75e9, failure_strain: 0.73, tensile_failure_stress: 1950.0e6,
         jc_A: 1620.0e6, jc_B: 920.0e6, jc_n: 0.19, jc_C: 0.005, jc_m: 1.00, jc_d1: 0.03, jc_d2: 1.45, jc_d3: -2.20, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 21.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0018,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         sg_Y0: 1620.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
         provenance: 'hybrid',
@@ -3105,7 +3125,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'AR550 (Tempered 300°C / 500 HBW)': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 1350.0e6, hardening_modulus: 1.45e9, failure_strain: 1.15, tensile_failure_stress: 1620.0e6,
         jc_A: 1350.0e6, jc_B: 840.0e6, jc_n: 0.25, jc_C: 0.007, jc_m: 1.00, jc_d1: 0.065, jc_d2: 2.50, jc_d3: -2.50, jc_d4: 0.002, jc_d5: 0.61,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1773.0, T_room: 293.0, Cp: 470.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         sg_Y0: 1350.0e6, sg_Ymax: 2500.0e6, sg_beta: 2.5, sg_n: 0.45, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
         provenance: 'hybrid',
@@ -3118,7 +3138,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Armox 500T': {
         density: 7850.0, youngs_modulus: 201.0e9, poissons_ratio: 0.33, yield_stress: 1470.0e6, hardening_modulus: 1.5e9, failure_strain: 0.12, tensile_failure_stress: 1650.0e6,
         jc_A: 1470.0e6, jc_B: 702.0e6, jc_n: 0.199, jc_C: 0.00549, jc_m: 0.811, jc_d1: 0.068, jc_d2: 5.328, jc_d3: -2.554, jc_d4: -0.0044, jc_d5: 0.90,
-        weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 25.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Smooth/Notched Tensile, SHPB & 7.62 mm AP Ballistic Perforation Calibration',
@@ -3129,7 +3149,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Armox 600T': {
         density: 7850.0, youngs_modulus: 207.0e9, poissons_ratio: 0.33, yield_stress: 1580.0e6, hardening_modulus: 1.8e9, failure_strain: 0.08, tensile_failure_stress: 2000.0e6,
         jc_A: 1580.0e6, jc_B: 958.0e6, jc_n: 0.175, jc_C: 0.00877, jc_m: 0.72, jc_d1: 0.042, jc_d2: 2.65, jc_d3: -2.45, jc_d4: -0.0030, jc_d5: 0.75,
-        weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 22.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0018,
         T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'FOI-R-1068-SE Dynamic Tensile Calibration + High-Hardness Martensitic Triaxiality Fracture Fit',
@@ -3140,7 +3160,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Weldox 700E': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 819.0e6, hardening_modulus: 1.2e9, failure_strain: 0.16, tensile_failure_stress: 860.0e6,
         jc_A: 819.0e6, jc_B: 308.0e6, jc_n: 0.64, jc_C: 0.0098, jc_m: 1.00, jc_d1: 0.361, jc_d2: 4.768, jc_d3: -5.107, jc_d4: -0.0013, jc_d5: 1.333,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Smooth/Notched Tensile, SHPB, Elevated Temperature & 20 mm Projectile Perforation Calibration',
@@ -3151,7 +3171,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Weldox 900E': {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.33, yield_stress: 992.0e6, hardening_modulus: 1.4e9, failure_strain: 0.14, tensile_failure_stress: 1050.0e6,
         jc_A: 992.0e6, jc_B: 364.0e6, jc_n: 0.568, jc_C: 0.013, jc_m: 1.00, jc_d1: 0.294, jc_d2: 5.149, jc_d3: -5.583, jc_d4: 0.0023, jc_d5: 0.951,
-        weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 1800.0, T_room: 293.0, Cp: 452.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'Smooth/Notched Tensile, SHPB, Elevated Temperature & 20 mm Projectile Perforation Calibration',
@@ -3163,7 +3183,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7900.0, youngs_modulus: 193.0e9, poissons_ratio: 0.29, yield_stress: 310.0e6, hardening_modulus: 1.0e9, failure_strain: 0.40, tensile_failure_stress: 620.0e6,
         jc_A: 310.0e6, jc_B: 1000.0e6, jc_n: 0.65, jc_C: 0.070, jc_m: 1.00, jc_d1: 0.28, jc_d2: 2.45, jc_d3: -1.65, jc_d4: 0.004, jc_d5: 0.85,
         sg_Y0: 340.0e6, sg_Ymax: 2500.0e6, sg_beta: 43.0, sg_n: 0.35, sg_bp: 2.26e-11, sg_bT: 4.55e-4,
-        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 34.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1673.0, T_room: 293.0, Cp: 500.0, mg_gamma0: 1.93, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'SHPB Compression/Tension, Steinberg-Guinan High-Pressure Shock & Austenitic Ductile Fracture Calibration',
@@ -3174,7 +3194,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Stainless Steel 316L': {
         density: 7980.0, youngs_modulus: 193.0e9, poissons_ratio: 0.30, yield_stress: 305.0e6, hardening_modulus: 950.0e6, failure_strain: 0.45, tensile_failure_stress: 580.0e6,
         jc_A: 305.0e6, jc_B: 1161.0e6, jc_n: 0.61, jc_C: 0.010, jc_m: 0.517, jc_d1: 0.25, jc_d2: 4.38, jc_d3: -2.68, jc_d4: 0.003, jc_d5: 0.60,
-        weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 34.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025,
         T_melt: 1673.0, T_room: 293.0, Cp: 500.0, mg_gamma0: 1.93, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'SHPB High-Rate Viscoplasticity & Notched Tensile Triaxiality Fracture Calibration',
@@ -3185,7 +3205,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
     'Tool Steel D2': {
         density: 7700.0, youngs_modulus: 210.0e9, poissons_ratio: 0.28, yield_stress: 1620.0e6, hardening_modulus: 2.0e9, failure_strain: 0.10, tensile_failure_stress: 1900.0e6,
         jc_A: 1620.0e6, jc_B: 875.0e6, jc_n: 0.19, jc_C: 0.0085, jc_m: 0.92, jc_d1: 0.018, jc_d2: 1.35, jc_d3: -1.85, jc_d4: 0.0012, jc_d5: 0.45,
-        weibull_modulus: 7.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 16.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-7, weibull_corr_length: 0.0012,
         T_melt: 1690.0, T_room: 293.0, Cp: 460.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'High-Hardness Cold-Work Tool Steel Compression SHPB & Triaxiality Fracture Calibration',
@@ -3197,7 +3217,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7850.0, youngs_modulus: 210.0e9, poissons_ratio: 0.29, yield_stress: 2150.0e6, hardening_modulus: 2.2e9, failure_strain: 0.05, tensile_failure_stress: 2450.0e6,
         jc_A: 2150.0e6, jc_B: 850.0e6, jc_n: 0.15, jc_C: 0.007, jc_m: 1.00, jc_d1: 0.008, jc_d2: 0.45, jc_d3: -2.20, jc_d4: 0.0015, jc_d5: 0.55,
         sg_Y0: 2150.0e6, sg_Ymax: 3100.0e6, sg_beta: 2.0, sg_n: 0.40, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 18.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-7, weibull_corr_length: 0.0012,
         T_melt: 1740.0, T_room: 293.0, Cp: 465.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'hybrid',
         test_method: 'Oil-Quenched & Tempered High-Carbon Mn-Mo Steel (60-64 HRC / 610-650 HB) / 7.62x63 mm AP M2 Penetrator Core',
@@ -3210,7 +3230,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         density: 7810.0, youngs_modulus: 210.0e9, poissons_ratio: 0.30, yield_stress: 2100.0e6, hardening_modulus: 2.1e9, failure_strain: 0.045, tensile_failure_stress: 2400.0e6,
         jc_A: 2100.0e6, jc_B: 820.0e6, jc_n: 0.16, jc_C: 0.006, jc_m: 1.00, jc_d1: 0.006, jc_d2: 0.40, jc_d3: -2.20, jc_d4: 0.0015, jc_d5: 0.55,
         sg_Y0: 2100.0e6, sg_Ymax: 3050.0e6, sg_beta: 2.0, sg_n: 0.40, sg_bp: 2.06e-11, sg_bT: 3.15e-4,
-        weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 18.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-7, weibull_corr_length: 0.0012,
         T_melt: 1733.0, T_room: 293.0, Cp: 475.0, mg_gamma0: 1.81, mg_c0: 4570.0, mg_s: 1.49,
         provenance: 'experimental',
         test_method: 'High-Carbon Cr-Mo Bearing/Tool Steel (60-64 HRC / 610-650 HB) / SHPB & Ballistic Core Surrogate',
@@ -3224,7 +3244,7 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         jc_A: 324.0e6, jc_B: 114.0e6, jc_n: 0.42, jc_C: 0.002, jc_m: 1.34, jc_d1: -0.77, jc_d2: 1.45, jc_d3: -0.47, jc_d4: 0.0, jc_d5: 1.60,
         cs_C: 6500.0, cs_P: 4.0,
         sg_Y0: 290.0e6, sg_Ymax: 680.0e6, sg_beta: 125.0, sg_n: 0.10, sg_bp: 6.52e-11, sg_bT: 6.16e-4,
-        weibull_modulus: 8.0, weibull_scale: 1.0, weibull_ref_volume: 0.0,
+        weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020,
         T_melt: 925.0, T_room: 293.0, Cp: 896.0, mg_gamma0: 1.97, mg_c0: 5240.0, mg_s: 1.40,
         provenance: 'experimental',
         test_method: 'SHPB, Notched Tensile Triaxiality & Plate Impact Shock Hugoniot (Lesuer et al. 2001 / Steinberg 1980)',
@@ -5045,6 +5065,130 @@ function estimateCohesiveFractureEnergy(name: string, p: Record<string, any>): n
     return 1000.0;
 }
 
+interface WeibullPresetDefaults {
+    weibull_modulus: number;
+    weibull_scale: number;
+    weibull_ref_volume: number;
+    weibull_corr_length: number;
+}
+
+function estimateWeibullHeterogeneityDefaults(name: string, p: Record<string, any>): WeibullPresetDefaults | null {
+    const cat = String(p.category || '');
+    const nl = name.toLowerCase();
+
+    // Pure fluid / gas / detonation-product EOS presets do not undergo solid Weibull cleavage/fracture
+    if (cat === 'Ideal Gas Presets' ||
+        cat === 'JWL Detonation Gas Presets' ||
+        cat === 'Ideal Gas Blast Presets' ||
+        cat === 'Tait Water & Hydrodynamic Fluids' ||
+        nl.includes('water (hydrodynamic') ||
+        nl.includes('liquid water') ||
+        nl.includes('seawater') ||
+        nl.startsWith('nitromethane')) {
+        return null;
+    }
+
+    // 1. Technical Ceramics & Armor Glasses (ASTM C1161 / C1239 Griffith 1 cm^3 reference volume)
+    if (cat === 'Technical Ceramics & Armor Glasses' || nl.includes('tempered glass') || nl.includes('soda-lime') || nl.includes('fused silica')) {
+        if (nl.includes('glass') || nl.includes('silica')) {
+            return { weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0015 };
+        }
+        if (nl.includes('b4c') || nl.includes('boron carbide')) {
+            return { weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0012 };
+        }
+        if (nl.includes('sic') || nl.includes('silicon carbide')) {
+            return { weibull_modulus: 11.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0015 };
+        }
+        if (nl.includes('tib2') || nl.includes('diboride')) {
+            return { weibull_modulus: 11.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0015 };
+        }
+        return { weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0015 }; // Alumina 99.5%
+    }
+
+    // 2. Concrete & Masonry Strength Grades + RHT / K&C / CSCM / CDP Formulations (100 mm cube = 1.0e-3 m^3 Griffith reference)
+    if (cat === 'Concrete & Masonry Strength Grades' || cat === 'Concrete & Geomaterial Formulations' || nl.includes('concrete') || nl.includes('masonry')) {
+        if (nl.includes('uhpc') || nl.includes('ductal') || nl.includes('140') || nl.includes('c100')) {
+            return { weibull_modulus: 12.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0080 };
+        }
+        if (nl.includes('frc') || nl.includes('fiber-reinforced')) {
+            return { weibull_modulus: 10.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0200 };
+        }
+        if (nl.includes('c80') || nl.includes('c60') || nl.includes('c50') || nl.includes('high-strength') || nl.includes('high-performance')) {
+            return { weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0250 };
+        }
+        if (nl.includes('brick') || nl.includes('masonry') || nl.includes('aac') || nl.includes('aerated')) {
+            return { weibull_modulus: 6.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0400 };
+        }
+        if (nl.includes('c20') || nl.includes('low-strength')) {
+            return { weibull_modulus: 7.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0350 };
+        }
+        return { weibull_modulus: 8.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-3, weibull_corr_length: 0.0300 }; // C30/37 & C35/45
+    }
+
+    // 3. Soils, Intact Rocks & Ice
+    if (cat === 'Soils, Rocks & Geomaterial Strengths') {
+        if (nl.includes('granite')) return { weibull_modulus: 8.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0250 };
+        if (nl.includes('basalt'))  return { weibull_modulus: 9.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0200 };
+        if (nl.includes('limestone')) return { weibull_modulus: 9.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0200 };
+        if (nl.includes('sandstone')) return { weibull_modulus: 7.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0250 };
+        if (nl.includes('shale'))     return { weibull_modulus: 6.5, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0300 };
+        if (nl.includes('ice') || nl.includes('permafrost')) {
+            return { weibull_modulus: 6.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-4, weibull_corr_length: 0.0250 };
+        }
+        // Unconsolidated soils (clay, sand, gravel, mud): scale-free frictional continuum
+        return { weibull_modulus: 15.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0400 };
+    }
+
+    // 4. Crushable Foams & Cellular Absorbers
+    if (cat === 'Crushable Foams & Cellular Absorbers') {
+        if (nl.includes('honeycomb')) return { weibull_modulus: 18.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0050 };
+        return { weibull_modulus: 15.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0040 };
+    }
+
+    // 5. Polymers, Thermoplastics, Composites, Elastomers & Bio-Surrogates
+    if (cat === 'Polymers & High-Performance Thermoplastics' || cat === 'Hyperelastic Elastomers & Rubbers' || cat === 'Soft Materials, Bio-Surrogates & Composites') {
+        if (nl.includes('pmma') || nl.includes('acrylic') || nl.includes('plexiglas')) {
+            return { weibull_modulus: 10.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-6, weibull_corr_length: 0.0015 };
+        }
+        if (nl.includes('kevlar') || nl.includes('mmc') || nl.includes('al2o3') || nl.includes('al-ptfe')) {
+            return { weibull_modulus: 16.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020 };
+        }
+        return { weibull_modulus: 26.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025 };
+    }
+
+    // 6. Solid Unreacted & Reactive Explosives (PBX, Cast TNT/Comp B, ANFO)
+    if (cat === 'Energetic Solids & Unreacted Explosives' ||
+        cat === 'JWL Programmed Burn Presets' ||
+        cat === 'CREST Reactive Burn Presets' ||
+        cat === 'Lee-Tarver Ignition & Growth Presets') {
+        if (nl.includes('anfo') || nl.includes('ammonal') || nl.includes('emulsion') || nl.includes('water gel')) {
+            return { weibull_modulus: 10.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0040 };
+        }
+        if (nl.includes('c-4') || nl.includes('c-3') || nl.includes('pe-')) {
+            return { weibull_modulus: 18.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0025 };
+        }
+        if (nl.includes('pbx') || nl.includes('lx-') || nl.includes('edc')) {
+            return { weibull_modulus: 15.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020 };
+        }
+        return { weibull_modulus: 12.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0030 };
+    }
+
+    // 7. Light Alloys, Refractory Metals, Linear-Elastic Metals & Hill48 Rolled Armor
+    if (nl.includes('tungsten (pure)') || nl.includes('beryllium')) {
+        return { weibull_modulus: 16.0, weibull_scale: 1.0, weibull_ref_volume: 1.0e-7, weibull_corr_length: 0.0015 };
+    }
+    if (nl.includes('tungsten heavy') || nl.includes('depleted uranium') || nl.includes('bronze')) {
+        return { weibull_modulus: 22.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0018 };
+    }
+    if (nl.includes('7075') || nl.includes('2024') || nl.includes('ti-6al-4v')) {
+        return { weibull_modulus: 25.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020 };
+    }
+    if (nl.includes('copper') || nl.includes('brass') || nl.includes('tantalum') || nl.includes('1100') || nl.includes('lead') || nl.includes('nickel')) {
+        return { weibull_modulus: 32.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0022 };
+    }
+    return { weibull_modulus: 28.0, weibull_scale: 1.0, weibull_ref_volume: 0.0, weibull_corr_length: 0.0020 };
+}
+
 for (const [name, preset] of Object.entries(MPM_MATERIAL_PRESETS)) {
     const p = preset as Record<string, any>;
     if (p.enable_cohesive_splitting === undefined) {
@@ -5056,7 +5200,13 @@ for (const [name, preset] of Object.entries(MPM_MATERIAL_PRESETS)) {
     if (p.jc_d3 === undefined) p.jc_d3 = 0.0;
     if (p.jc_d4 === undefined) p.jc_d4 = 0.0;
     if (p.jc_d5 === undefined) p.jc_d5 = 0.0;
-    if (p.weibull_ref_volume === undefined) p.weibull_ref_volume = 0.0;
+    const wDef = estimateWeibullHeterogeneityDefaults(name, p);
+    if (wDef) {
+        if (p.weibull_modulus === undefined) p.weibull_modulus = wDef.weibull_modulus;
+        if (p.weibull_scale === undefined) p.weibull_scale = wDef.weibull_scale;
+        if (p.weibull_ref_volume === undefined) p.weibull_ref_volume = wDef.weibull_ref_volume;
+        if (p.weibull_corr_length === undefined) p.weibull_corr_length = wDef.weibull_corr_length;
+    }
     const isMetalCategory = p.category === 'Structural & Military Steels' || p.category === 'Light Alloys & Refractory Metals';
     if (isMetalCategory && (Math.abs(p.jc_d1) > 0.0 || Math.abs(p.jc_d2) > 0.0)) {
         const dRef = Math.max(0.02, p.jc_d1 + p.jc_d2 * Math.exp(p.jc_d3 / 3.0));

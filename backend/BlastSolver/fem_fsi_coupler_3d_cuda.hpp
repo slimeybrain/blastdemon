@@ -39,6 +39,7 @@ public:
     T getAccumulatedWork() const { return m_accumulated_work_fsi; }
 
     void setVacuumState(T rho_vac, T p_vac) { m_rho_vac = rho_vac; m_p_vac = p_vac; }
+    void setErosionVenting(bool enable) { m_erosion_venting = enable; }
     void setPressureIntegration(FSIPressureIntegration integ) { m_pressure_integ = integ; }
     void setMethod(FSIMethod3D method) { m_method = method; }
     void setUncoveringMethod(FSIUncoveringMethod uncov) { m_uncovering_method = uncov; }
@@ -61,6 +62,7 @@ private:
     int m_max_subcycles{16};
     T m_rho_vac{static_cast<T>(1.0e-6f)};
     T m_p_vac{static_cast<T>(1.0e-2f)};
+    bool m_erosion_venting{true};
 
     T m_sim_time{static_cast<T>(0.0f)};
     T m_last_dt{static_cast<T>(1.0e-6f)};
@@ -95,7 +97,8 @@ void launch_rasterize_fem_elements_to_geom_3d(
     int ntx, int nty,
     float dx, float dy, float dz,
     float xmin, float ymin, float zmin,
-    cudaStream_t stream = 0
+    cudaStream_t stream = 0,
+    bool erosion_venting = true
 );
 
 template <typename T>

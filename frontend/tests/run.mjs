@@ -12,6 +12,7 @@ const P = await imp('mpm-presets.js');
 const S = await imp('state-manager.js');
 const T = await imp('transfer-scheme.js');
 const A = await imp('material-preset-apply.js');
+const PS = await imp('particle-seeding.js');
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -181,6 +182,134 @@ for (const [file, max] of Object.entries(LEGACY_MAX)) {
 {
     const src = readFileSync(join(here, '..', 'src', 'mpm-presets.ts'), 'utf8');
     check('mpm-presets.ts has no transfer_scheme values', !/transfer_scheme\s*:\s*'/.test(src));
+}
+
+// 7. Particle lattice seeding resolution & defaults (Object > Domain > Solver Default)
+{
+    const Rdist = PS.resolveParticleDistribution;
+    const Rfill = PS.resolveBoundaryFilling;
+    const Rppc = PS.resolveParticlePpc;
+
+    // Default parameters alignment
+    check('MPMDomain3D defaults to Cartesian/Stairstepped/8',
+        S.NODE_DEFAULT_PARAMETERS.MPMDomain3D.particle_distribution === 'Cartesian' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMDomain3D.boundary_filling === 'Stairstepped' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMDomain3D.ppc === 8);
+    check('MPMObject3D defaults to Default/Default/0',
+        S.NODE_DEFAULT_PARAMETERS.MPMObject3D.particle_distribution === 'Default' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMObject3D.boundary_filling === 'Default' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMObject3D.ppc === 0);
+    check('MPMObject2D defaults to Default/Default/0',
+        S.NODE_DEFAULT_PARAMETERS.MPMObject2D.particle_distribution === 'Default' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMObject2D.boundary_filling === 'Default' &&
+        S.NODE_DEFAULT_PARAMETERS.MPMObject2D.ppc === 0);
+
+    // particle_distribution resolution
+    check('dist: object Default inherits domain BlueNoise', (() => {
+        const r = Rdist('Default', 'BlueNoise');
+        return r.distribution === 'BlueNoise' && r.source === 'domain';
+    })());
+    check('dist: object Cartesian explicitly overrides domain BlueNoise', (() => {
+        const r = Rdist('Cartesian', 'BlueNoise');
+        return r.distribution === 'Cartesian' && r.source === 'object';
+    })());
+    check('dist: undefined inherits domain Hexagonal', (() => {
+        const r = Rdist(undefined, 'Hexagonal');
+        return r.distribution === 'Hexagonal' && r.source === 'domain';
+    })());
+    check('dist: both Default falls back to solver default Cartesian', (() => {
+        const r = Rdist('Default', 'Default');
+        return r.distribution === 'Cartesian' && r.source === 'solver-default';
+    })());
+    check('dist: unknown throws', throws(() => Rdist('Bogus', 'Cartesian')));
+
+    // boundary_filling resolution
+    check('fill: object Default inherits domain Partial', (() => {
+        const r = Rfill('Default', 'Partial');
+        return r.filling === 'Partial' && r.source === 'domain';
+    })());
+    check('fill: object Stairstepped explicitly overrides domain Partial', (() => {
+        const r = Rfill('Stairstepped', 'Partial');
+        return r.filling === 'Stairstepped' && r.source === 'object';
+    })());
+    check('fill: both Default falls back to solver default Stairstepped', (() => {
+        const r = Rfill('Default', 'Default');
+        return r.filling === 'Stairstepped' && r.source === 'solver-default';
+    })());
+    check('fill: unknown throws', throws(() => Rfill('Bogus', 'Partial')));
+
+    // ppc resolution
+    check('ppc: object 0 inherits domain 27', (() => {
+        const r = Rppc(0, 27, false);
+        return r.ppc === 27 && r.source === 'domain';
+    })());
+    check('ppc: object Default/undefined inherits domain 64', (() => {
+        const r = Rppc('Default', 64, false);
+        return r.ppc === 64 && r.source === 'domain';
+    })());
+    check('ppc: object 8 explicitly overrides domain 27', (() => {
+        const r = Rppc(8, 27, false);
+        return r.ppc === 8 && r.source === 'object';
+    })());
+    check('ppc: both 0 falls back to solver default (8 for 3D, 4 for 2D)', (() => {
+        const r3 = Rppc(0, 0, false);
+        const r2 = Rppc(0, 0, true);
+        return r3.ppc === 8 && r3.source === 'solver-default' && r2.ppc === 4 && r2.source === 'solver-default';
+    })());
+
+    // Static guard: property-grid.ts must never treat all keys starting with 'n' (e.g. nonlocal_radius, nu) as integers
+    const pgSrc = readFileSync(join(here, '..', 'src', 'property-grid.ts'), 'utf8');
+    check('property-grid.ts does not use key.startsWith(\'n\') for isInt', !/isInt\s*=.*key\.startsWith\('n'\)/.test(pgSrc));
+    check('property-grid.ts includes smooth_plastic_strain in structuralKeys', /'smooth_plastic_strain'/.test(pgSrc));
+}
+
+// 8. Statistical Weibull heterogeneity defaults across entire preset database
+{
+    const PSCHEMA = await imp('param-schema.js');
+    check('NUMERIC_KEYS includes weibull_corr_length and weibull_seed',
+        PSCHEMA.NUMERIC_KEYS.includes('weibull_corr_length') && PSCHEMA.NUMERIC_KEYS.includes('weibull_seed'));
+    check('Material defaults include weibull_corr_length=0.002 and weibull_seed=42',
+        D.weibull_corr_length === 0.002 && D.weibull_seed === 42);
+
+    const fluidGasCategories = new Set([
+        'Ideal Gas Presets',
+        'JWL Detonation Gas Presets',
+        'Ideal Gas Blast Presets',
+        'Tait Water & Hydrodynamic Fluids'
+    ]);
+    for (const n of names) {
+        const p = P.MPM_MATERIAL_PRESETS[n];
+        const nl = n.toLowerCase();
+        const isFluidOrGas = fluidGasCategories.has(p.category) ||
+            nl.includes('water (hydrodynamic') ||
+            nl.includes('liquid water') ||
+            nl.includes('seawater') ||
+            nl.startsWith('nitromethane');
+        if (isFluidOrGas) {
+            check(`fluid/gas preset '${n}' omits solid weibull keys`,
+                p.weibull_modulus === undefined && p.weibull_corr_length === undefined);
+        } else {
+            check(`solid preset '${n}' has calibrated weibull heterogeneity defaults`,
+                typeof p.weibull_modulus === 'number' && p.weibull_modulus >= 3.0 && p.weibull_modulus <= 80.0 &&
+                p.weibull_scale === 1.0 &&
+                typeof p.weibull_ref_volume === 'number' && p.weibull_ref_volume >= 0.0 &&
+                typeof p.weibull_corr_length === 'number' && p.weibull_corr_length >= 1.0e-5 && p.weibull_corr_length <= 0.25,
+                `got m=${p.weibull_modulus}, scale=${p.weibull_scale}, Vref=${p.weibull_ref_volume}, lc=${p.weibull_corr_length}`);
+        }
+    }
+
+    const ar550Key = names.find(k => k.includes('AR550'));
+    check('AR550 preset uses metallurgical wrought armor Weibull defaults (m >= 20, Vref = 0, lc = 2.0 mm)', (() => {
+        if (!ar550Key) return false;
+        const p = P.MPM_MATERIAL_PRESETS[ar550Key];
+        return p.weibull_modulus >= 20.0 && p.weibull_ref_volume === 0.0 && Math.abs(p.weibull_corr_length - 0.002) < 1e-9;
+    })());
+
+    const b4cKey = names.find(k => k.includes('B4C') || k.includes('Boron Carbide'));
+    check('Ceramic preset uses Griffith reference volume (Vref > 0)', (() => {
+        if (!b4cKey) return false;
+        return P.MPM_MATERIAL_PRESETS[b4cKey].weibull_ref_volume > 0.0;
+    })());
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

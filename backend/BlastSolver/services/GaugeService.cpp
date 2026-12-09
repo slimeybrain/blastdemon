@@ -532,19 +532,7 @@ void init_gauges(const nlohmann::json& msg, bool reset_history) {
     }
     if (has_vtk) {
         global_enable_vtk = true;
-        bool is_initial = false;
-        if (global_solver_3d && global_step_3d.load() == 0) is_initial = true;
-        else if ((global_solver_2d || global_solver_2d_cuda) && global_step_2d.load() == 0) is_initial = true;
-        else if (global_solver && global_step_1d.load() == 0) is_initial = true;
-        else if (!global_fem_solvers_float.empty() || !global_fem_solvers_double.empty() ||
-                 !global_fem_solvers_cuda_float.empty() || !global_fem_solvers_cuda_double.empty()) is_initial = true;
-        else if (global_solver_mpm_3d || global_solver_mpm_3d_cuda) is_initial = true;
-        else if (global_step_1d.load() == 0 && global_step_2d.load() == 0 && global_step_3d.load() == 0 &&
-                 global_step_fsi_2d.load() == 0 && global_step_fsi_3d.load() == 0 && global_step_fem_fsi_3d.load() == 0) {
-            is_initial = true;
-        }
-
-        if (is_initial) {
+        if (reset_history) {
             write_vtk_outputs(0, 0.0);
             global_last_vtk_time_1d = 0.0;
             global_last_vtk_time_2d = 0.0;

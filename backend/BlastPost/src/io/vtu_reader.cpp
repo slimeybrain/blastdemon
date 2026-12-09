@@ -83,6 +83,8 @@ struct ParsedHeader {
   std::string xml_header;
   InternalArrayDesc points_desc;
   std::vector<InternalArrayDesc> point_data_descs;
+  std::vector<InternalArrayDesc> cell_descs;
+  std::vector<InternalArrayDesc> cell_data_descs;
 };
 
 ParsedHeader parse_vtu_header(const std::string& path) {
@@ -233,6 +235,8 @@ ParsedHeader parse_vtu_header(const std::string& path) {
   for (const auto& d : result.point_data_descs) {
     meta.point_data_arrays.push_back(d.info);
   }
+  result.cell_descs = parse_section_arrays("<Cells", "</Cells>");
+  result.cell_data_descs = parse_section_arrays("<CellData", "</CellData>");
 
   if (!found_appended) {
     result.xml_header = std::move(header_buf);
@@ -240,6 +244,12 @@ ParsedHeader parse_vtu_header(const std::string& path) {
     // Only retain header if any array is inline
     bool any_inline = (!pts_arrays.empty() && pts_arrays[0].info.format != "appended");
     for (const auto& d : result.point_data_descs) {
+      if (d.info.format != "appended") any_inline = true;
+    }
+    for (const auto& d : result.cell_descs) {
+      if (d.info.format != "appended") any_inline = true;
+    }
+    for (const auto& d : result.cell_data_descs) {
       if (d.info.format != "appended") any_inline = true;
     }
     if (any_inline) result.xml_header = std::move(header_buf);
@@ -701,6 +711,92 @@ PointCloud read_vtu_points(const std::string& path,
     throw std::runtime_error(err_msg);
   }
   return cloud;
+}
+
+VtuUnstructuredGrid read_vtu_unstructured_grid(const std::string& path, bool /*verbose*/) {
+  ParsedHeader ph = parse_vtu_header(path);
+  VtuUnstructuredGrid grid;
+  if (ph.meta.num_points == 0) return grid;
+
+  std::string appended_b64_cache;
+  if (ph.meta.appended_encoding != "raw" && ph.meta.appended_data_file_offset > 0) {
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    auto end_pos = static_cast<uint64_t>(ifs.tellg());
+    if (end_pos > ph.meta.appended_data_file_offset) {
+      size_t rem = static_cast<size_t>(end_pos - ph.meta.appended_data_file_offset);
+      appended_b64_cache.resize(rem);
+      ifs.seekg(static_cast<std::streamoff>(ph.meta.appended_data_file_offset), std::ios::beg);
+      ifs.read(appended_b64_cache.data(), static_cast<std::streamsize>(rem));
+      size_t close_tag = appended_b64_cache.rfind("</AppendedData>");
+      if (close_tag != std::string::npos) appended_b64_cache.resize(close_tag);
+    }
+  }
+
+  // 1. Points
+  {
+    auto pts_f = load_array_as_float(ph, ph.points_desc, ph.meta.num_points, appended_b64_cache);
+    grid.points.resize(ph.meta.num_points);
+    std::memcpy(static_cast<void*>(grid.points.data()), pts_f.data(), ph.meta.num_points * sizeof(Vec3f));
+  }
+
+  // 2. Cells (offsets, types, connectivity)
+  const InternalArrayDesc* conn_desc = nullptr;
+  const InternalArrayDesc* off_desc = nullptr;
+  const InternalArrayDesc* type_desc = nullptr;
+  for (const auto& d : ph.cell_descs) {
+    if (d.info.name == "connectivity") conn_desc = &d;
+    else if (d.info.name == "offsets") off_desc = &d;
+    else if (d.info.name == "types") type_desc = &d;
+  }
+
+  if (ph.meta.num_cells > 0 && off_desc && type_desc && conn_desc) {
+    auto off_f = load_array_as_float(ph, *off_desc, ph.meta.num_cells, appended_b64_cache);
+    grid.offsets.resize(ph.meta.num_cells);
+    for (size_t i = 0; i < ph.meta.num_cells; ++i) {
+      grid.offsets[i] = static_cast<int32_t>(std::llround(off_f[i]));
+    }
+    auto type_f = load_array_as_float(ph, *type_desc, ph.meta.num_cells, appended_b64_cache);
+    grid.types.resize(ph.meta.num_cells);
+    for (size_t i = 0; i < ph.meta.num_cells; ++i) {
+      grid.types[i] = static_cast<uint8_t>(std::llround(type_f[i]));
+    }
+    size_t conn_count = grid.offsets.empty() ? 0 : static_cast<size_t>(std::max(0, grid.offsets.back()));
+    if (conn_count > 0) {
+      auto conn_f = load_array_as_float(ph, *conn_desc, conn_count, appended_b64_cache);
+      grid.connectivity.resize(conn_count);
+      for (size_t i = 0; i < conn_count; ++i) {
+        grid.connectivity[i] = static_cast<int32_t>(std::llround(conn_f[i]));
+      }
+    }
+  }
+
+  // 3. PointData
+  grid.point_fields.resize(ph.point_data_descs.size());
+  for (size_t i = 0; i < ph.point_data_descs.size(); ++i) {
+    const auto& d = ph.point_data_descs[i];
+    FieldArray fa;
+    fa.name = d.info.name;
+    fa.num_components = d.info.num_components;
+    fa.original_type = d.info.type;
+    fa.values = load_array_as_float(ph, d, ph.meta.num_points, appended_b64_cache);
+    grid.point_fields[i] = std::move(fa);
+  }
+
+  // 4. CellData
+  if (ph.meta.num_cells > 0) {
+    grid.cell_fields.resize(ph.cell_data_descs.size());
+    for (size_t i = 0; i < ph.cell_data_descs.size(); ++i) {
+      const auto& d = ph.cell_data_descs[i];
+      FieldArray fa;
+      fa.name = d.info.name;
+      fa.num_components = d.info.num_components;
+      fa.original_type = d.info.type;
+      fa.values = load_array_as_float(ph, d, ph.meta.num_cells, appended_b64_cache);
+      grid.cell_fields[i] = std::move(fa);
+    }
+  }
+
+  return grid;
 }
 
 }  // namespace blastpost

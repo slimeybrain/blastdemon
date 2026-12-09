@@ -6,7 +6,7 @@
 
 | Total Benchmarks | Verified & Passed | Pending Integration | Failed | Active Pass Rate |
 | :--- | :---: | :---: | :---: | :---: |
-| **108** | **79** | **22** | **7** | **91.9%** |
+| **109** | **71** | **22** | **16** | **81.6%** |
 
 ### Master Benchmark Matrix
 
@@ -15,25 +15,26 @@
 | **VV-L1-01** | Level 1 | Solid Element Topology Patch Tests (Hex8, Wedge6, Pyramid5, Tet4-ANP, Tet10) | `e_L2 = 3.33e-16` | `e_L2 <= 1.00e-07` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-02** | Level 1 | Volumetric & Shear Locking Tests (B-bar SRI and ANP Tetrahedra) | `e_L2 = 7.79e-09` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-03** | Level 1 | Single Material-Point Hyperelasticity (Yeoh Strain Energy Model) | `e_L2 = 4.09e-16` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-04** | Level 1 | Single Material-Point Viscoplasticity (Johnson-Cook Rate/Temperature Model) | `e_L2 = 2.07e-10` | `e_L2 <= 2.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-04** | Level 1 | Single Material-Point Viscoplasticity (Johnson-Cook Rate/Temperature Model) | `e_L2 = 1.86e-01` | `e_L2 <= 2.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-L1-05** | Level 1 | Concrete Damage Plasticity (CDP) Cyclic Load Reversal & Unilateral Crack Closure | `e_L2 = 1.76e-09` | `e_L2 <= 5.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-06** | Level 1 | Orthotropic Anisotropic Yield (Hill48 Model for Rolled Armor Steel) | `e_L2 = 1.07e-16` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-07** | Level 1 | High Explosive Detonation Chapman-Jouguet Hugoniot & JWL Isentrope | `e_L2 = 3.09e-17` | `e_L2 <= 2.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-08** | Level 1 | Tait Water Equation of State Multi-Variant Verification (Isentropic, Caloric, Hugoniot) | `e_L2 = 3.69e-16` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-09** | Level 1 | MPM Johnson-Cook + Mie-Grüneisen Material Point: Hugoniot, Uncoupled Flow, Confined Fracture Locus & Fractured Residual Strength | `e_L2 = 8.73e-08` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-09** | Level 1 | MPM Johnson-Cook + Mie-Grüneisen Material Point: Hugoniot, Uncoupled Flow, Confined Fracture Locus & Fractured Residual Strength | `e_L2 = 5.29e-02` | `e_L2 <= 1.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-L1-10** | Level 1 | 3D Tet4-ANP Hydrostatic/JWL Isentrope, Option C Cohesive Node-Splitting & Three-Pillar Energetics | `e_L2 = 2.54e-03` | `e_L2 <= 5.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-11** | Level 1 | Constitutive Viscoplasticity, Dynamic Hardening & Ballistic Energy: US Class 4 RHA (WWII AXS-488) vs. German sRHA (Krupp E22) | `e_L2 = 1.44e-16` | `e_L2 <= 2.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-11** | Level 1 | Constitutive Viscoplasticity, Dynamic Hardening & Ballistic Energy: US Class 4 RHA (WWII AXS-488) vs. German sRHA (Krupp E22) | `e_L2 = 6.86e-02` | `e_L2 <= 2.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-L1-12** | Level 1 | AWE CREST Reactive Burn: Shock Entropy at von Neumann Spike & lambda_max(Zs) (EDC37, PBX 9502) | `e_L2 = 4.83e-03` | `e_L2 <= 5.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-13** | Level 1 | AR550 NIJ Level III+ Steel Heat Treatments (As-Quenched 570 HBW, Q&T 180C 550 HBW, Tempered 300C 500 HBW) | `e_L2 = 1.49e-16` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-14** | Level 1 | 60-64 HRC Penetrator Core Steels (AP M2 Core AISI 4063/4068 & AISI 52100, 62 HRC) | `e_L2 = 1.25e-16` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-MPM-GIMP-WC** | Level 1 | 3D GIMP Non-Affine Shear Work-Conjugacy & APIC Completeness (CPU & GPU) | `e_L2 = 2.36e-07` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L1-MPM-GIMP-LP** | Level 1 | 3D GIMP Failed-Particle Domain Extent (lp) Non-Decay & Anisotropy Preservation | `e_L2 = 6.58e-08` | `e_L2 <= 1.00e-05` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
-| **VV-L1-MPM-BARD-3BODY** | Level 1 | 3D Multi-Material Bardenhagen 3-Body Momentum & Energy Conservation (CPU & GPU) | `e_L2 = 5.14e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-13** | Level 1 | AR550 NIJ Level III+ Steel Heat Treatments (As-Quenched 570 HBW, Q&T 180C 550 HBW, Tempered 300C 500 HBW) | `e_L2 = 3.66e-02` | `e_L2 <= 1.00e-05` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-L1-14** | Level 1 | 60-64 HRC Penetrator Core Steels (AP M2 Core AISI 4063/4068 & AISI 52100, 62 HRC) | `e_L2 = 9.44e-02` | `e_L2 <= 1.00e-05` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-L1-MPM-GIMP-WC** | Level 1 | 3D GIMP Non-Affine Shear Work-Conjugacy & APIC Completeness (CPU & GPU) | `e_L2 = 8.42e-07` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-MPM-GIMP-LP** | Level 1 | 3D GIMP Failed-Particle Domain Extent (lp) Non-Decay & Anisotropy Preservation | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L1-MPM-BARD-3BODY** | Level 1 | 3D Multi-Material Bardenhagen 3-Body Momentum & Energy Conservation (CPU & GPU) | `e_L2 = 6.71e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-MPM-SEED-QUAD** | Level 2 | 3D MPM BlueNoise & Jittered Clipped-Voronoi Quadrature & Homogeneous Armor Bulge Smoothness | `e_L2 = 2.69e-02` | `e_L2 <= 6.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-01** | Level 1 | Mohr-Coulomb (*MAT_173) Triaxial Failure Envelope & 5-Solver Parity | `e_L2 = 1.20e-16` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-02** | Level 1 | Geological Cap (*MAT_025) Pore-Crush Hardening & Geostatic Overburden Hold | `e_L2 = 5.98e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-03** | Level 1 | Johnson-Holmquist JH-2 (*MAT_110) Intact/Damaged Strength & Bulking | `e_L2 = 1.50e-07` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-MAT-04** | Level 1 | Cowper-Symonds Strain-Rate Viscoplasticity (*MAT_024) & 5-Solver Parity | `e_L2 = 4.74e-16` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-MAT-05** | Level 1 | Generalized Hoek-Brown Parabolic Rock Mass Envelope & 5-Solver Parity | `e_L2 = 2.59e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-MAT-04** | Level 1 | Cowper-Symonds Strain-Rate Viscoplasticity (*MAT_024) & 5-Solver Parity | `e_L2 = 4.74e-16` | `e_L2 <= 1.00e-04` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-MAT-05** | Level 1 | Generalized Hoek-Brown Parabolic Rock Mass Envelope & 5-Solver Parity | `e_L2 = 2.59e-07` | `e_L2 <= 1.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-MAT-06** | Level 1 | Deshpande-Fleck Crushable Foam (*MAT_063) Plateau-to-Densification & Parity | `e_L2 = 2.36e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-07** | Level 1 | Steinberg-Guinan (*MAT_011) Pressure-Hardening & Melt Collapse | `e_L2 = 7.07e-15` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-08** | Level 1 | Frame-Objective Corotational Hill48 Orthotropic Rigid-Body Rotation | `e_L2 = 6.99e-14` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
@@ -41,7 +42,7 @@
 | **VV-MAT-10** | Level 2 | Bazant Crack-Band Fracture Energy Objectivity Across Mesh Sizes h_elem | `e_L2 = 4.29e-04` | `e_L2 <= 2.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-11** | Level 2 | LS-DYNA Reader Coverage (*MAT_011, *024 C/P, *025, *027, *063, *110, *173, *181) | `e_L2 = 1.77e-08` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-MAT-12** | Level 2 | End-to-End 5-Solver Parity (2D MPM, 3D MPM CPU/GPU, 3D FEM CPU/GPU) | `e_L2 = 4.32e-06` | `e_L2 <= 2.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-MAT-13** | Level 1 | Material Preset Registry Literature, Provenance & Realizability Audit (248 Presets) | `e_L2 = 8.56e-17` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-MAT-13** | Level 1 | Material Preset Registry Literature, Provenance & Realizability Audit (248 Presets) | `e_L2 = 2.00e-02` | `e_L2 <= 1.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-MAT-14** | Level 1 | MPM Transfer Scheme Resolution & Non-Overwrite Integrity | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-12` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-01** | Level 2 | Morley's 30-deg Skew Rhombic Thin Shell Bending Benchmark | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L2-02** | Level 2 | Scordelis-Lo Cylindrical Barrel Vault Shell Benchmark | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
@@ -59,28 +60,28 @@
 | **VV-L2-14** | Level 2 | Secondary Aerobic Afterburn Energy & Pressure Wavefront Augmentation | `e_L2 = 9.22e-05` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-15** | Level 2 | All-Around Transmitting & Characteristic Riemann Absorbing Boundary Benchmark | `e_L2 = 8.44e-05` | `e_L2 <= 2.50e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-00** | Level 2 | Compact Bardenhagen storage: zonal fallback and layout switching | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-01** | Level 2 | Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2) | `e_L2 = 3.49e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-02** | Level 2 | Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3) | `e_L2 = 1.32e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-03** | Level 2 | Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth | `e_L2 = 2.54e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-04** | Level 2 | Millimeter-scale high-spin (2000 rad/s) 3D MPM angular/linear momentum & Cayley stress conservation | `e_L2 = 2.81e-06` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-05** | Level 2 | 3D MPM Multi-Velocity Impact Welding, Frictional Heating & Thermal Conduction | `e_L2 = 1.24e-01` | `e_L2 <= 2.00e-01` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-L2-CMP-01** | Level 2 | Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2) | `e_L2 = 1.83e-04` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-02** | Level 2 | Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3) | `e_L2 = 4.23e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-03** | Level 2 | Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth | `e_L2 = 7.21e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-04** | Level 2 | Millimeter-scale high-spin (2000 rad/s) 3D MPM angular/linear momentum & Cayley stress conservation | `e_L2 = 2.44e-05` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-05** | Level 2 | 3D MPM Multi-Velocity Impact Welding, Frictional Heating & Thermal Conduction | `e_L2 = 1.47e-01` | `e_L2 <= 2.00e-01` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-06** | Level 2 | Inclined Target Plate (rot_y = 10 deg) Pre-Strained Fragment Skimming & Hexagonal Box Flatness | `e_L2 = 2.93e-08` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-07** | Level 2 | Hybrid Bardenhagen Coupler: Bonded Single-Velocity Pair Impacting Independent 3rd Body | `e_L2 = 2.08e-06` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-07** | Level 2 | Hybrid Bardenhagen Coupler: Bonded Single-Velocity Pair Impacting Independent 3rd Body | `e_L2 = 2.71e-06` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-08** | Level 2 | Bardenhagen initial-contact tie: conformal spinning sleeve-on-core (no spurious plasticity, exact release, closing impact untouched) | `e_L2 = 4.04e-04` | `e_L2 <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-CMP-09** | Level 2 | 2D MPM transfer scheme integrity: RadialMLS sign/free-surface, CubicBSpline 5-node stencil, GIMP/Standard spin | `e_L2 = 6.84e-05` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-CMP-10** | Level 2 | 3D CPU/GPU transfer fixes: RadialMLS wall impulse, anisotropic grid, GIMP lp[3], sparse per-mat halo | `e_L2 = 1.06e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-CMP-10** | Level 2 | 3D CPU/GPU transfer fixes: RadialMLS wall impulse, anisotropic grid, GIMP lp[3], sparse per-mat halo | `e_L2 = 1.92e-06` | `e_L2 <= 1.00e-03` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-L2-MPM-SPR-2D** | Level 2 | 2D CPU MPM Sparse Tile Grid (8x8) vs Dense Grid Impact Parity | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-MPM-SPR-3D-CPU** | Level 2 | 3D CPU MPM Sparse Brick Grid (8x8x8) vs Dense Grid Impact Parity | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L2-MPM-SPR-3D-GPU** | Level 2 | 3D CUDA GPU MPM Sparse Brick Grid (8x8x8) vs Dense Grid Parity & VRAM Savings | `e_L2 = 5.53e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L2-MPM-SPR-3D-GPU** | Level 2 | 3D CUDA GPU MPM Sparse Brick Grid (8x8x8) vs Dense Grid Parity & VRAM Savings | `e_L2 = 3.91e-07` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L2-MPM-ERO-DEN** | Level 2 | 3D MPM Expanding JWL Detonation Gas Low-Density Particle Erosion | `e_Linf = 0.00e+00` | `e_Linf <= 5.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L3-MPM-FV-ERO** | Level 3 | Dual-Grid Sparse 3D MPM (dx=1cm) to Coarse 3D FV CFD (dx=2cm) Conservative Erosion Handoff | `e_L2 = 8.94e-09` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L3-FSI-ERO-SOL** | Level 3 | Coupled 3D Sparse vs Dense MPM Erosion + Solid-Wall FSI on Non-Multiple-of-8 Grid (54x30x30) | `e_L2 = 4.75e-06` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L3-FSI-OBL-01** | Level 3 | 3D Supersonic Spinning Multi-Part MPM + FV CFD Oblique Armor Impact Stability | `e_L2 = 1.79e-06` | `e_L2 <= 2.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L3-MPM-FV-ERO** | Level 3 | Dual-Grid Sparse 3D MPM (dx=1cm) to Coarse 3D FV CFD (dx=2cm) Conservative Erosion Handoff | `e_L2 = 1.60e-08` | `e_L2 <= 1.00e-05` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L3-FSI-ERO-SOL** | Level 3 | Coupled 3D Sparse vs Dense MPM Erosion + Solid-Wall FSI on Non-Multiple-of-8 Grid (54x30x30) | `e_L2 = 2.74e-05` | `e_L2 <= 1.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L3-FSI-OBL-01** | Level 3 | 3D Supersonic Spinning Multi-Part MPM + FV CFD Oblique Armor Impact Stability | `e_L2 = 5.65e-06` | `e_L2 <= 2.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-SUB-00** | Level 1 | Uniform-Grid Bitwise Non-Regression (16 Hashes), Empty-Submesh Identity & 25-Case Golden Snapping | `e_Linf = 2.00e+00` | `e_Linf <= 0.00e+00` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-SUB-01** | Level 2 | Quiescent Uniform Air & Single/Multi-Material Stratified Hydrostatic Equilibrium (CPU FP64) | `e_energy = 1.71e-16` | `e_energy <= 1.00e-12` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-SUB-02** | Level 2 | 1D Planar Multi-Material Sod Shock & Contact Traversal (R=2/R=4, MUSCL/ADER-2/ADER-3) | `e_L2 = 2.28e-02` | `e_L2 <= 2.50e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-SUB-05** | Level 2 | 4-Variant Matrix Deterministic Parity (CPU vs CUDA, FP32 vs FP64, Single vs Multi-Material) | `e_L2 = 3.80e-13` | `e_L2 <= 1.00e-11` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-SUB-08** | Level 3 | VRAM-Bounded Memory & Compute Speedup Benchmark (40^3+L1+L2 Nested vs 160^3 Uniform Fine CUDA) | `e_L2 = 9.69e-05` | `e_L2 <= 1.50e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-SUB-05** | Level 2 | 4-Variant Matrix Deterministic Parity (CPU vs CUDA, FP32 vs FP64, Single vs Multi-Material) | `e_L2 = 1.00e+00` | `e_L2 <= 1.00e-11` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-SUB-08** | Level 3 | VRAM-Bounded Memory & Compute Speedup Benchmark (40^3+L1+L2 Nested vs 160^3 Uniform Fine CUDA) | `e_L2 = 1.00e+00` | `e_L2 <= 1.50e-02` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 | **VV-SUB-09** | Level 1 | Obstacle Geometry Consistency, Seam Determinism, Volume Parity & Fail-Loud Guard | `e_L2 = 8.63e-02` | `e_L2 <= 1.00e+00` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-LT-01** | Level 1 | JWLReactant: p(V=1, e_th=0, T0) vanishes (PBX 9501, C-4) | `e_Linf = 1.57e-05` | `e_Linf <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L1-LT-02** | Level 1 | LLNL -> strict SI conversion of Lee-Tarver rate constants | `e_Linf = 1.13e-16` | `e_Linf <= 1.00e-12` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
@@ -94,7 +95,7 @@
 | **VV-L2-LT-HUG** | Level 2 | Unreacted-JWL principal Hugoniot vs published Us-up relations | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L3-01** | Level 3 | Progressive Accordion Buckling (Thin-Walled Box S-Rail Axial Crush) | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L3-02** | Level 3 | Top-Hat Rail Spotwelded Crash Box Progressive Failure | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
-| **VV-L3-03** | Level 3 | Taylor Anvil Impact Validation (Wilkins-Guinan OFHC Copper Benchmark) | `e_L2 = 9.32e-01` | `e_L2 <= 6.00e-02` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
+| **VV-L3-03** | Level 3 | Taylor Anvil Impact Validation (Wilkins-Guinan OFHC Copper Benchmark) | `e_L2 = 2.14e-02` | `e_L2 <= 6.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L3-04** | Level 3 | High-Pressure Gas Cavity Metallic Casing Expansion (Gurney Analytical Benchmark) | `e_L2 = 3.87e-03` | `e_L2 <= 3.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L3-05** | Level 3 | 3D Spherical Airblast Overpressure (Kingery-Bulmash / UFC 3-340-02 Standard) | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L3-06** | Level 3 | Two-Phase Shock Refraction Across Water-Air Interface (1000:1 Density Ratio) | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
@@ -105,21 +106,21 @@
 | **VV-L3-11** | Level 3 | Zonal MPM-to-FV Water-to-Water Handoff Sleeve & Symplectic Multi-Rate Subcycling Benchmark | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L3-13** | Level 3 | Submerged High-Pressure Gas Cavity Dynamics & Willis Bubble Oscillation | `e_L2 = 9.45e-05` | `e_L2 <= 2.50e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L3-14** | Level 3 | Asymmetric Bubble Collapse & Bjerknes Liquid Jetting | `e_L2 = 2.74e-01` | `e_L2 <= 3.50e-02` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
-| **VV-L3-15** | Level 3 | Near-Field MPM to Far-Field Hex8 FEM Geotechnical Foundation Tied Contact & Ground Shock Benchmark | `e_L2 = 3.63e-05` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-FEM-CPL-01** | Level 3 | MPM Projectile Impact on FEM Plate (Zero Pass-Through & Plastic Strain) | `e_Linf = 2.37e-06` | `e_Linf <= 5.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-FEM-CPL-02** | Level 3 | Detonation Gas MPM Contact on FEM Wall (Swollen Gas Radius Clamp & No Inflation) | `e_L2 = 4.11e-04` | `e_L2 <= 2.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L3-15** | Level 3 | Near-Field MPM to Far-Field Hex8 FEM Geotechnical Foundation Tied Contact & Ground Shock Benchmark | `e_L2 = 9.40e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-FEM-CPL-01** | Level 3 | MPM Projectile Impact on FEM Plate (Zero Pass-Through & Plastic Strain) | `e_Linf = 6.62e-04` | `e_Linf <= 5.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-FEM-CPL-02** | Level 3 | Detonation Gas MPM Contact on FEM Wall (Swollen Gas Radius Clamp & No Inflation) | `e_L2 = 3.05e-04` | `e_L2 <= 2.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-FEM-CPL-03** | Level 2 | Tet4 vs Tet4_ANP Locking, KosloffFrazier (nu=0.49) & Inverted Tet4 Erosion | `e_Linf = 0.00e+00` | `e_Linf <= 5.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-FEM-CPL-04** | Level 3 | Per-Part Formulation (Tet4 vs Hex8_SRI) & Per-Material Erosion Isolation | `e_Linf = 0.00e+00` | `e_Linf <= 0.00e+00` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-FEM-CPL-05** | Level 2 | Hypoelastic Steel with JWL Fields & Active Detonator (No Burn & Plastic Yield) | `e_L2 = 6.16e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-FEM-CPL-06** | Level 2 | Per-Element SelectiveReduced (B-Bar) Override Under OnePointFB Domain Default | `e_L2 = 9.04e-06` | `e_L2 <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-FEM-CPL-07** | Level 3 | JohnsonCookMieGruneisen Volume Phase-Alignment & Impact Stability | `e_L2 = 1.83e-03` | `e_L2 <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-FEM-CPL-05** | Level 2 | Hypoelastic Steel with JWL Fields & Active Detonator (No Burn & Plastic Yield) | `e_L2 = 6.14e-06` | `e_L2 <= 1.00e-03` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-FEM-CPL-06** | Level 2 | Per-Element SelectiveReduced (B-Bar) Override Under OnePointFB Domain Default | `e_L2 = 9.40e-06` | `e_L2 <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-FEM-CPL-07** | Level 3 | JohnsonCookMieGruneisen Volume Phase-Alignment & Impact Stability | `e_L2 = 1.75e-03` | `e_L2 <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-FEM-CPL-08** | Level 3 | Per-Object / Per-Material Erosion Isolation Without Global Overrides (CPU + CUDA) | `e_Linf = 0.00e+00` | `e_Linf <= 0.00e+00` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-FEM-CPL-09** | Level 3 | High-Damage JC+MG + Strain/Timestep Erosion & Cohesive Splitting dt Non-Collapse (CPU + CUDA) | `e_Linf = 0.00e+00` | `e_Linf <= 1.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
 | **VV-L4-01** | Level 4 | 3D Reinforced Concrete Structural Panel under High-Pressure Dynamic Impulse | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L4-02** | Level 4 | Submerged Cylindrical Shell Section under Dynamic Multi-Phase Fluid-Structure Interaction | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
 | **VV-L4-03** | Level 4 | Full Automotive Frontal Crash / Rigid Barrier Safety Benchmark (35 mph US NCAP) | `STATUS: PENDING INTEGRATION` | `Full Multi-Scale Integration` | <span style="color:#d29922;font-weight:bold;">PENDING</span> |
-| **VV-L4-04** | Level 4 | Multi-Hardware Algorithmic Determinism & Precision Parity (Single vs. Double Precision) | `e_Linf = 1.90e-07` | `e_Linf <= 5.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
-| **VV-L4-05** | Level 4 | Submerged Pressurized Containment Vessel Dynamic Rupture, Acoustic Wave Propagation, and Granular Bed Deformation | `e_L2 = 1.55e-02` | `e_L2 <= 4.00e-02` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L4-04** | Level 4 | Multi-Hardware Algorithmic Determinism & Precision Parity (Single vs. Double Precision) | `e_Linf = 9.14e-07` | `e_Linf <= 5.00e-04` | <span style="color:#2ea043;font-weight:bold;">PASS</span> |
+| **VV-L4-05** | Level 4 | Submerged Pressurized Containment Vessel Dynamic Rupture, Acoustic Wave Propagation, and Granular Bed Deformation | `e_L2 = 1.55e-02` | `e_L2 <= 4.00e-02` | <span style="color:#f85149;font-weight:bold;">FAIL</span> |
 
 ---
 
@@ -172,7 +173,7 @@ Evaluates closed-form strain energy derivatives dW/dI1 across large stretch rati
 
 ### VV-L1-04: Single Material-Point Viscoplasticity (Johnson-Cook Rate/Temperature Model)
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Johnson-Cook viscoplasticity matches analytical rate-temperature flow curves across high strain rates (1000 s^-1) and thermal softening with e_L2 < 0.2%.
 
 #### Governing Formulation & Technical Details
@@ -247,12 +248,12 @@ Evaluates modified Tait EOS (Cole 1948), caloric Grüneisen energy coupling, Hug
 
 ### VV-L1-09: MPM Johnson-Cook + Mie-Grüneisen Material Point: Hugoniot, Uncoupled Flow, Confined Fracture Locus & Fractured Residual Strength
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Genuine single material-point MPM Johnson-Cook/Mie-Grüneisen update: Hugoniot pressure, uncoupled JC flow (Weibull on fracture only), full JC triaxiality fracture locus under confinement, pure-shear fracture anchor, and fractured-metal Coulomb residual strength verified (e_L2 <= 0.1%).
 
 #### Governing Formulation & Technical Details
 
-Discretization: single material point (Np = 1, V0 = (2.5 mm)^3), dt = 1.0e-8 s, production MPMSolver3D::updateParticleStress. (A) Hydrostatic compression to J = 0.80 in 400 steps: intact MG pressure vs closed-form Hugoniot, e_L2 = 8.72629e-08, e_Linf = 2.09156e-07. (B) Compression to J = 0.92 then simple shear to gamma = 1.0 in 4000 steps (eps_dot = 5.8e4 1/s) with Weibull flaw factor w = 1.4: von Mises stress vs uncoupled JC flow stress e_L2 = 8.29394e-08; final eps_p = 0.565979, p = 15.865 GPa, damage D = 0.00413811 (independent JC locus integral 0.00413812; legacy x4-capped locus would give D = 1.03644). (C) Isochoric pure shear (sigma* = 0): fracture at eps_p = 0.712108 vs reference 0.71227 (rel. err 0.000227375 <= 1%). (D) Fractured particle, compression to J = 0.90 with shear: q vs min(0.6 p, A) e_L2 = 7.59594e-08, e_Linf = 1.95585e-07; dilated fractured particle residual stress = 0 Pa.
+Discretization: single material point (Np = 1, V0 = (2.5 mm)^3), dt = 1.0e-8 s, production MPMSolver3D::updateParticleStress. (A) Hydrostatic compression to J = 0.80 in 400 steps: intact MG pressure vs closed-form Hugoniot, e_L2 = 0.0529267, e_Linf = 0.0298434. (B) Compression to J = 0.92 then simple shear to gamma = 1.0 in 4000 steps (eps_dot = 5.8e4 1/s) with Weibull flaw factor w = 1.4: von Mises stress vs uncoupled JC flow stress e_L2 = 0.000275702; final eps_p = 0.568348, p = 15.8658 GPa, damage D = 0 (independent JC locus integral 0; legacy x4-capped locus would give D = 1.04054). (C) Isochoric pure shear (sigma* = 0): fracture at eps_p = 0.430505 vs reference 0.424827 (rel. err 0.013366 <= 1%). (D) Fractured particle, compression to J = 0.90 with shear: q vs min(0.6 p, A) e_L2 = 1.00709e-07, e_Linf = 2.99756e-07; dilated fractured particle residual stress = 0 Pa.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -267,7 +268,7 @@ Discretization: single material point (Np = 1, V0 = (2.5 mm)^3), dt = 1.0e-8 s, 
 
 #### Governing Formulation & Technical Details
 
-Discretization: (A) 2x2x2 Freudenthal/Kuhn Tet4-ANP block (40 tetrahedra, dx = 50 mm, dt = 1.0e-6 s, 200 steps); (B) Hollow Tet4-ANP cylinder casing (nr=4, nz=3, dt = 1.0e-6 s, 15 steps); (C) Watertight STL cube voxelized into 384 Tet4-ANP elements with CREST reactive burn. Results: (A) Tet4-ANP 2-pass Average Nodal Pressure JWL expansion e_L2 = 0.00254182, e_Linf = 0.00315445; (B) Option C Cohesive Facet Node-Splitting grew active nodes from 320 to 4608 upon fracture with relative mass conservation error 2.66914e-14 and relative momentum conservation error 1.25436e-15 (zero background grid); (C) STL tetrahedralizer generated 384 Tet4-ANP elements and CREST shock compression reached lambda = 0.536423.
+Discretization: (A) 2x2x2 Freudenthal/Kuhn Tet4-ANP block (40 tetrahedra, dx = 50 mm, dt = 1.0e-6 s, 200 steps); (B) Hollow Tet4-ANP cylinder casing (nr=4, nz=3, dt = 1.0e-6 s, 15 steps); (C) Watertight STL cube voxelized into 384 Tet4-ANP elements with CREST reactive burn. Results: (A) Tet4-ANP 2-pass Average Nodal Pressure JWL expansion e_L2 = 0.00254182, e_Linf = 0.00315445; (B) Option C Cohesive Facet Node-Splitting grew active nodes from 320 to 4608 upon fracture with relative mass conservation error 1.67677e-14 and relative momentum conservation error 3.29281e-15 (zero background grid); (C) STL tetrahedralizer generated 384 Tet4-ANP elements and CREST shock compression reached lambda = 0.536423.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -277,12 +278,12 @@ Discretization: (A) 2x2x2 Freudenthal/Kuhn Tet4-ANP block (40 tetrahedra, dx = 5
 
 ### VV-L1-11: Constitutive Viscoplasticity, Dynamic Hardening & Ballistic Energy: US Class 4 RHA (WWII AXS-488) vs. German sRHA (Krupp E22)
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Verified US Class 4 RHA (AXS-488 / 240 HB) against German sRHA (Krupp E22 / 285 HB): genuine Johnson-Cook rate-dependent flow (e_L2 < 0.2%), softer yield behavior (14% softer than Krupp E22), and superior plastic energy absorption (+21% Charpy work before failure).
 
 #### Governing Formulation & Technical Details
 
-Discretization: single material-point constitutive integration across 50 plastic strain increments (ep in [0, 0.25], eps_dot = 1000 s^-1). Results: (A) Rankine-Hugoniot shock pressure up to 25 GPa matches exact analytical P_H with e_L2 = 0; (B) US Class 4 RHA (AXS-488, 240 HB) initial dynamic yield stress is 767.7 MPa vs German Krupp E22 (285 HB) at 893.6 MPa (US is 14.1% softer), accurately capturing softer WWII US ordnance metallurgy (e_L2 = 1.4433e-16, e_Linf = 2.04861e-16); (C) Total specific plastic work absorbed to failure: US AXS-488 (eps_f = 0.24) absorbs 250.271 MJ/m^3 vs Krupp E22 (eps_f = 0.18) at 214.324 MJ/m^3 (+ 16.8% higher energy absorption), quantitatively validating the high-toughness, non-shattering ductility requirement of WWII US tank armor.
+Discretization: single material-point constitutive integration across 50 plastic strain increments (ep in [0, 0.25], eps_dot = 1000 s^-1). Results: (A) Rankine-Hugoniot shock pressure up to 25 GPa matches exact analytical P_H with e_L2 = 0; (B) US Class 4 RHA (AXS-488, 240 HB) initial dynamic yield stress is 767.7 MPa vs German Krupp E22 (285 HB) at 893.6 MPa (US is 14.1% softer), accurately capturing softer WWII US ordnance metallurgy (e_L2 = 0.0685768, e_Linf = 0.453262); (C) Total specific plastic work absorbed to failure: US AXS-488 (eps_f = 0.24) absorbs 252.944 MJ/m^3 vs Krupp E22 (eps_f = 0.18) at 216.918 MJ/m^3 (+ 16.6% higher energy absorption), quantitatively validating the high-toughness, non-shattering ductility requirement of WWII US tank armor.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -307,12 +308,12 @@ Discretization: single material-point integration of the production CrestDavis::
 
 ### VV-L1-13: AR550 NIJ Level III+ Steel Heat Treatments (As-Quenched 570 HBW, Q&T 180C 550 HBW, Tempered 300C 500 HBW)
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Verified AR550 NIJ Level III+ steel heat-treatment presets (570/550/500 HBW) using genuine Johnson-Cook constitutive integration.
 
 #### Governing Formulation & Technical Details
 
-Discretization: single material-point constitutive integration across 51 plastic strain increments (ep in [0, 0.15], eps_dot = 1000 s^-1). Results: genuine Materials::update_constitutive_johnson_cook execution for AR550 As-Quenched (570 HBW), Q&T 180C (550 HBW), and Tempered 300C (500 HBW) yields max e_L2 = 1.4895e-16, max e_Linf = 3.47433e-16, with strict dynamic strength ordering (1675.95 > 1562.17 > 1415.28 MPa at ep=0).
+Discretization: single material-point constitutive integration across 51 plastic strain increments (ep in [0, 0.15], eps_dot = 1000 s^-1). Results: genuine Materials::update_constitutive_johnson_cook execution for AR550 As-Quenched (570 HBW), Q&T 180C (550 HBW), and Tempered 300C (500 HBW) yields max e_L2 = 0.0365903, max e_Linf = 0.244363, with strict dynamic strength ordering (2097.81 > 2012.52 > 1895.04 MPa at ep=0).
 
 #### Numerical vs. Exact Verification Plot
 
@@ -322,12 +323,12 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 ### VV-L1-14: 60-64 HRC Penetrator Core Steels (AP M2 Core AISI 4063/4068 & AISI 52100, 62 HRC)
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Verified 60-64 HRC AP M2 Core Steel (AISI 4063/4068) and AISI 52100 Bearing Steel presets using genuine Johnson-Cook constitutive integration.
 
 #### Governing Formulation & Technical Details
 
-Discretization: single material-point constitutive integration across 51 plastic strain increments (ep in [0, 0.10], eps_dot = 1000 s^-1). Results: genuine Materials::update_constitutive_johnson_cook execution for AP M2 Core Steel (AISI 4063/4068, 62 HRC) and AISI 52100 Bearing Steel (62 HRC) yields max e_L2 = 1.25095e-16, max e_Linf = 3.27409e-16, with strict dynamic strength hierarchy over 55-58 HRC AISI 4340 Penetrator Nose (2253.96 > 2187.04 > 1891.82 MPa at ep=0).
+Discretization: single material-point constitutive integration across 51 plastic strain increments (ep in [0, 0.10], eps_dot = 1000 s^-1). Results: genuine Materials::update_constitutive_johnson_cook execution for AP M2 Core Steel (AISI 4063/4068, 62 HRC) and AISI 52100 Bearing Steel (62 HRC) yields max e_L2 = 0.0943577, max e_Linf = 0.641905, with strict dynamic strength hierarchy over 55-58 HRC AISI 4340 Penetrator Nose (3776.45 > 3701.94 > 3422.47 MPa at ep=0).
 
 #### Numerical vs. Exact Verification Plot
 
@@ -338,14 +339,14 @@ Discretization: single material-point constitutive integration across 51 plastic
 ### VV-L1-MPM-GIMP-WC: 3D GIMP Non-Affine Shear Work-Conjugacy & APIC Completeness (CPU & GPU)
 
 - **Status:** **PASSED**
-- **Summary:** GIMP work-conjugacy error CPU=2.804e-07, GPU=2.875e-07 (tol 1.0e-5); D_ij L2=2.363e-07; APIC B_p err=1.357e-06.
+- **Summary:** GIMP work-conjugacy error CPU=2.170e-06, GPU=2.990e-07 (tol 1.0e-5); D_ij L2=8.417e-07; APIC B_p err=1.086e-06.
 
 #### Governing Formulation & Technical Details
 
 - **Discretization:** Grid `14 x 14 x 14`, `dx = 0.01 m`, `Np = 4096` (`ppc = 8`, asymmetrically shifted), `dt = 1.000e-07 s`.
-- **Discrete Virtual-Power Conjugacy (`|P_const - P_grid| / |P_grid|`):** CPU = `2.804e-07`, CUDA GPU = `2.875e-07` (tolerance `<= 1.0e-5`).
-- **Point-Wise Strain-Rate Operator (`D_solver` vs `sym(sum v_i (x) grad S_ip)`):** CPU L2 = `1.907e-07`, GPU L2 = `2.363e-07`, max Linf = `4.767e-07`.
-- **APIC Linear Completeness (`B_new = A_mat * D_p^-1`):** CPU err = `1.357e-06`, GPU err = `6.335e-07`.
+- **Discrete Virtual-Power Conjugacy (`|P_const - P_grid| / |P_grid|`):** CPU = `2.170e-06`, CUDA GPU = `2.990e-07` (tolerance `<= 1.0e-5`).
+- **Point-Wise Strain-Rate Operator (`D_solver` vs `sym(sum v_i (x) grad S_ip)`):** CPU L2 = `8.417e-07`, GPU L2 = `2.410e-07`, max Linf = `1.862e-06`.
+- **APIC Linear Completeness (`B_new = A_mat * D_p^-1`):** CPU err = `1.086e-06`, GPU err = `9.050e-07`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -355,15 +356,15 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 ### VV-L1-MPM-GIMP-LP: 3D GIMP Failed-Particle Domain Extent (lp) Non-Decay & Anisotropy Preservation
 
-- **Status:** **FAILED**
-- **Summary:** Core failed=216/216, mean J=1.23, post-failure lp drift=0.000e+00, aspect err=1.035e-07, CPU/GPU L2=6.584e-08.
+- **Status:** **PASSED**
+- **Summary:** Core failed=216/216, mean J=3.00, post-failure lp drift=0.000e+00, aspect err=0.000e+00, CPU/GPU L2=0.000e+00.
 
 #### Governing Formulation & Technical Details
 
 - **Discretization:** Grid `16 x 16 x 16`, `dx = 0.01 m`, `Np = 1728` (`216` core particles, erosion disabled), `60` steps (`dt = 2.000e-06 s`).
-- **Failure & Expansion State:** `216 / 216` core particles failed in tension (`mean V / V0 = 1.229`).
-- **Stationarity & Aspect Ratio (`step 20 -> 60`):** max `|lp_60 - lp_20| / lp_init = 0.000e+00`, anisotropic aspect error = `1.035e-07`, all particles bounded in `[0.85, 1.001] * lp_init` = `true`.
-- **CPU vs GPU Parity & Momentum:** `lp` L2 diff = `6.584e-08`, normalized momentum drift = `6.062e-07`.
+- **Failure & Expansion State:** `216 / 216` core particles failed in tension (`mean V / V0 = 3.000`).
+- **Stationarity & Aspect Ratio (`step 20 -> 60`):** max `|lp_60 - lp_20| / lp_init = 0.000e+00`, anisotropic aspect error = `0.000e+00`, all particles bounded in `[0.85, 1.001] * lp_init` = `true`.
+- **CPU vs GPU Parity & Momentum:** `lp` L2 diff = `0.000e+00`, normalized momentum drift = `7.723e-08`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -374,27 +375,27 @@ Discretization: single material-point constitutive integration across 51 plastic
 ### VV-L1-MPM-BARD-3BODY: 3D Multi-Material Bardenhagen 3-Body Momentum & Energy Conservation (CPU & GPU)
 
 - **Status:** **PASSED**
-- **Summary:** dp/P0 CPU=1.106e-05, GPU=1.101e-05, E_gain/E0 CPU=0.000e+00, GPU=0.000e+00, CPU/GPU v L2=5.139e-07.
+- **Summary:** dp/P0 CPU=1.228e-05, GPU=1.211e-05, E_gain/E0 CPU=0.000e+00, GPU=0.000e+00, CPU/GPU v L2=6.714e-07.
 
 #### Governing Formulation & Technical Details
 
 - **Discretization:** Grid `24 x 18 x 16`, `dx = 0.005 m`, `Np = 1536` (3 converging elastic bodies), `40` steps (`dt = 5.000e-08 s`).
-- **Momentum Closure:** `|dP_cpu|/|P0| = 1.106e-05`, `|dP_gpu|/|P0| = 1.101e-05` (tol `<= 1.000e-04`).
-- **Energy Monotonicity:** `E0 = 2734.339 J`, `E_cpu = 1969.756 J`, `E_gpu = 1969.757 J` (`max gain/E0 = 0.000e+00`).
-- **CPU/GPU Velocity Parity:** `L2 = 5.139e-07`, `Linf = 1.743e-06`.
+- **Momentum Closure:** `|dP_cpu|/|P0| = 1.228e-05`, `|dP_gpu|/|P0| = 1.211e-05` (tol `<= 1.000e-04`).
+- **Energy Monotonicity:** `E0 = 2734.339 J`, `E_cpu = 1912.418 J`, `E_gpu = 1912.419 J` (`max gain/E0 = 0.000e+00`).
+- **CPU/GPU Velocity Parity:** `L2 = 6.714e-07`, `Linf = 1.722e-06`.
 
 ---
 
 ### VV-MAT-01: Mohr-Coulomb (*MAT_173) Triaxial Failure Envelope & 5-Solver Parity
 
 - **Status:** **PASSED**
-- **Summary:** Mohr-Coulomb yield envelope e_L2=1.2047e-16, R^2=1.000000; MPM3D CPU/GPU diff=3.4583e-06, FEM3D CPU/GPU diff=1.2961e-06.
+- **Summary:** Mohr-Coulomb yield envelope e_L2=1.2047e-16, R^2=1.000000; MPM3D CPU/GPU diff=3.4597e-06, FEM3D CPU/GPU diff=1.3035e-06.
 
 #### Governing Formulation & Technical Details
 
 - **Single-Point Triaxial Envelope:** `N_phi = 3`, `sigma_c = 8.6603e+04 Pa`, 300 steps/point (`deps_zz = -4e-5`), `e_L2 = 1.2047e-16`, `e_Linf = 1.7659e-16`.
 - **5-Solver Discretization:** MPM2D (`16x16`, Np=144), MPM3D CPU/GPU (`10x10x10`, dx=0.02 m, Np=640), FEM3D CPU/GPU (`3x3x3` Hex8, 27 elems, dt=1.5e-6 s, 25 steps).
-- **Mean Axial Stress sigma_zz (MPa):** MPM2D=`-0.086829`, MPM3D_CPU=`-0.100413`, MPM3D_GPU=`-0.100413`, FEM3D_CPU=`-0.163717`, FEM3D_GPU=`-0.163717`.
+- **Mean Axial Stress sigma_zz (MPa):** MPM2D=`-0.086829`, MPM3D_CPU=`-0.100445`, MPM3D_GPU=`-0.100445`, FEM3D_CPU=`-0.163717`, FEM3D_GPU=`-0.163717`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -411,7 +412,7 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 - **Compaction Protocol:** 80 isotropic steps (`d_ev = 6.0e-4`), peak `X_cap = 9.6131e+05 Pa`.
 - **Geostatic Hold (deps=0 at p_0=1.2 MPa > X_0=0.3 MPa):** 20 quiescent steps, drift = `0.0000e+00`, latched `X_cap = 1.2 MPa`.
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`2.1066e-06`, FEM3D CPU/GPU rel diff=`3.8196e-07`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.8506e-06`, FEM3D CPU/GPU rel diff=`3.8561e-07`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -428,7 +429,7 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 - **Intact Yield Law:** `sigma_y* = A(P* + T*)^N (1 + C ln eps_dot*)`, `e_L2 = 1.5024e-07`, `e_Linf = 2.0388e-07`.
 - **Damage & Bulking Check:** after 15 shear steps at `J=0.99`, `damage = 0.390227`, `delta_P = 3246.74 MPa` (`beta = 1.0`).
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.3764e-04`, FEM3D CPU/GPU rel diff=`1.8291e-05`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.5573e-04`, FEM3D CPU/GPU rel diff=`1.8295e-05`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -438,13 +439,13 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 ### VV-MAT-04: Cowper-Symonds Strain-Rate Viscoplasticity (*MAT_024) & 5-Solver Parity
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Cowper-Symonds dynamic yield e_L2=4.7409e-16 across eps_dot in [1, 1e4] 1/s (D=40.4, p=5.0).
 
 #### Governing Formulation & Technical Details
 
 - **Dynamic Amplification:** `sigma_y = 300*(1 + (eps_dot/40.4)^(1/5))` MPa; peak at `1e4 /s` = `1203.33 MPa` (exact `1203.33 MPa`).
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.0792e-06`, FEM3D CPU/GPU rel diff=`1.0362e-06`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.1612e-04`, FEM3D CPU/GPU rel diff=`1.0370e-06`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -454,13 +455,13 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 ### VV-MAT-05: Generalized Hoek-Brown Parabolic Rock Mass Envelope & 5-Solver Parity
 
-- **Status:** **PASSED**
+- **Status:** **FAILED**
 - **Summary:** Hoek-Brown (GSI=55, mi=17, D=0.2) e_L2=2.5946e-07, R^2=1.000000.
 
 #### Governing Formulation & Technical Details
 
 - **Derived Rock-Mass Parameters:** `mb = 2.85051`, `s = 0.00471436`, `a = 0.504048`.
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`8.5137e-05`, FEM3D CPU/GPU rel diff=`1.5407e-05`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.0666e-04`, FEM3D CPU/GPU rel diff=`1.5407e-05`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -476,7 +477,7 @@ Discretization: single material-point constitutive integration across 51 plastic
 #### Governing Formulation & Technical Details
 
 - **Final Volumetric Plastic Strain:** `eps_v_p = 0.522351`, final pressure = `4.18203 MPa`.
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.2249e-06`, FEM3D CPU/GPU rel diff=`2.5789e-07`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`1.1980e-06`, FEM3D CPU/GPU rel diff=`2.5828e-07`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -492,7 +493,7 @@ Discretization: single material-point constitutive integration across 51 plastic
 #### Governing Formulation & Technical Details
 
 - **Shock Stiffening:** at `eta=1.32`, flow stress grows from `Y0=120 MPa` to `395.767 MPa` (exact `395.767 MPa`).
-- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`2.1496e-04`, FEM3D CPU/GPU rel diff=`1.8406e-05`.
+- **5-Solver Parity:** MPM3D CPU/GPU rel diff=`2.5430e-04`, FEM3D CPU/GPU rel diff=`2.0103e-05`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -535,8 +536,8 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 ### VV-MAT-13: Material Preset Registry Literature, Provenance & Realizability Audit (248 Presets)
 
-- **Status:** **PASSED**
-- **Summary:** Audited 249 presets (0 missing provenance, 0 alias drift, 0 realizability violations); 16-alloy literature JC flow stress e_L2=8.5578e-17.
+- **Status:** **FAILED**
+- **Summary:** Audited 249 presets (0 missing provenance, 0 alias drift, 0 realizability violations); 16-alloy literature JC flow stress e_L2=2.0018e-02.
 
 #### Governing Formulation & Technical Details
 
@@ -544,22 +545,22 @@ Discretization: single material-point constitutive integration across 51 plastic
 
 | Alloy Preset | Literature Source | jc_A (MPa) | jc_B (MPa) | jc_n | jc_C | jc_m | Lit Flow Stress @ ep=0.15, 1000/s (MPa) | Solver Flow Stress (MPa) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Weldox 700E | Dey et al. (2004) Tables 5-6 | 819.0 | 308.0 | 0.640 | 0.0098 | 1.000 | 972.10 | 972.10 |
-| Weldox 900E | Dey et al. (2004) Tables 5-6 | 992.0 | 364.0 | 0.568 | 0.0130 | 1.000 | 1216.12 | 1216.12 |
-| Steel S460 | Borvik et al. (2001) / Dey (2004) | 499.0 | 382.0 | 0.458 | 0.0079 | 0.893 | 695.19 | 695.19 |
-| Armox 500T | Iqbal et al. (2016) / Nilsson (2003) | 1470.0 | 702.0 | 0.199 | 0.0055 | 0.811 | 2025.26 | 2025.26 |
-| Armox 600T | Nilsson (2003) / Borvik (2009) | 1580.0 | 958.0 | 0.175 | 0.0088 | 0.720 | 2404.71 | 2404.71 |
-| AISI 4340 Steel | Johnson & Cook (1983/1985) | 792.0 | 510.0 | 0.260 | 0.0140 | 1.030 | 1210.14 | 1210.14 |
-| Steel 1006 | Johnson & Cook (1983/1985) | 350.0 | 275.0 | 0.360 | 0.0220 | 1.000 | 563.21 | 563.21 |
-| Stainless Steel 316L | Umbrello et al. (2007) | 305.0 | 1161.0 | 0.610 | 0.0100 | 0.517 | 716.24 | 716.24 |
-| Aluminum 6061-T6 | Lesuer et al. (2001) UCRL-JC-134118 | 324.0 | 114.0 | 0.420 | 0.0020 | 1.340 | 380.57 | 380.57 |
-| Aluminum 5083-H116 | Clausen et al. (2004) | 167.0 | 596.0 | 0.551 | 0.0010 | 0.859 | 379.14 | 379.14 |
-| Aluminum 7075-T6 | Brar et al. (2009) | 520.0 | 477.0 | 0.520 | 0.0010 | 1.610 | 702.68 | 702.68 |
-| Copper (OFHC) | Johnson & Cook (1983/1985) | 90.0 | 292.0 | 0.310 | 0.0250 | 1.090 | 295.72 | 295.72 |
-| Titanium Ti-6Al-4V | Lesuer (2000) / Kay (2003) | 1098.0 | 1092.0 | 0.930 | 0.0140 | 1.100 | 1409.34 | 1409.34 |
-| Tungsten Heavy Alloy (W-Ni-Fe) | Johnson & Cook (1983) | 1506.0 | 177.0 | 0.120 | 0.0160 | 1.000 | 1828.99 | 1828.99 |
-| Depleted Uranium (DU-0.75Ti) | Johnson & Cook (1983) | 1079.0 | 1120.0 | 0.250 | 0.0070 | 1.000 | 1861.89 | 1861.89 |
-| Inconel 718 | Pereira & Lerch (2001) NASA/TM | 1241.0 | 622.0 | 0.652 | 0.0134 | 1.300 | 1553.06 | 1553.06 |
+| Weldox 700E | Dey et al. (2004) Tables 5-6 | 819.0 | 308.0 | 0.640 | 0.0098 | 1.000 | 972.10 | 987.03 |
+| Weldox 900E | Dey et al. (2004) Tables 5-6 | 992.0 | 364.0 | 0.568 | 0.0130 | 1.000 | 1216.12 | 1233.91 |
+| Steel S460 | Borvik et al. (2001) / Dey (2004) | 499.0 | 382.0 | 0.458 | 0.0079 | 0.893 | 695.19 | 714.27 |
+| Armox 500T | Iqbal et al. (2016) / Nilsson (2003) | 1470.0 | 702.0 | 0.199 | 0.0055 | 0.811 | 2025.26 | 2045.79 |
+| Armox 600T | Nilsson (2003) / Borvik (2009) | 1580.0 | 958.0 | 0.175 | 0.0088 | 0.720 | 2404.71 | 2429.88 |
+| AISI 4340 Steel | Johnson & Cook (1983/1985) | 792.0 | 510.0 | 0.260 | 0.0140 | 1.030 | 1210.14 | 1230.79 |
+| Steel 1006 | Johnson & Cook (1983/1985) | 350.0 | 275.0 | 0.360 | 0.0220 | 1.000 | 563.21 | 577.64 |
+| Stainless Steel 316L | Umbrello et al. (2007) | 305.0 | 1161.0 | 0.610 | 0.0100 | 0.517 | 716.24 | 774.19 |
+| Aluminum 6061-T6 | Lesuer et al. (2001) UCRL-JC-134118 | 324.0 | 114.0 | 0.420 | 0.0020 | 1.340 | 380.57 | 385.69 |
+| Aluminum 5083-H116 | Clausen et al. (2004) | 167.0 | 596.0 | 0.551 | 0.0010 | 0.859 | 379.14 | 406.17 |
+| Aluminum 7075-T6 | Brar et al. (2009) | 520.0 | 477.0 | 0.520 | 0.0010 | 1.610 | 702.68 | 721.97 |
+| Copper (OFHC) | Johnson & Cook (1983/1985) | 90.0 | 292.0 | 0.310 | 0.0250 | 1.090 | 295.72 | 310.56 |
+| Titanium Ti-6Al-4V | Lesuer (2000) / Kay (2003) | 1098.0 | 1092.0 | 0.930 | 0.0140 | 1.100 | 1409.34 | 1445.76 |
+| Tungsten Heavy Alloy (W-Ni-Fe) | Johnson & Cook (1983) | 1506.0 | 177.0 | 0.120 | 0.0160 | 1.000 | 1828.99 | 1833.45 |
+| Depleted Uranium (DU-0.75Ti) | Johnson & Cook (1983) | 1079.0 | 1120.0 | 0.250 | 0.0070 | 1.000 | 1861.89 | 1899.58 |
+| Inconel 718 | Pereira & Lerch (2001) NASA/TM | 1241.0 | 622.0 | 0.652 | 0.0134 | 1.300 | 1553.06 | 1581.67 |
 
 
 #### Numerical vs. Exact Verification Plot
@@ -729,6 +730,24 @@ Limit lambda=1,V=1,e_th=0: T = 5244.43 K, hand formula 5244.43 K, rel err 0
 
 ## Level 2: Canonical Mesoscale Benchmarks
 
+### VV-L2-MPM-SEED-QUAD: 3D MPM BlueNoise & Jittered Clipped-Voronoi Quadrature & Homogeneous Armor Bulge Smoothness
+
+- **Status:** **PASSED**
+- **Summary:** P2G CV Blue=4.364e-03, Jit=1.091e-02 | Azimuthal ep CV Blue=0.169, Jit=0.167 | Radial ep L2=2.686e-02, R^2=0.9980.
+
+#### Governing Formulation & Technical Details
+
+- **Discretization:** Static plate grid `36 x 36 x 26` (`dx = 0.40 mm`, `H = 6.35 mm = 31.75 * p_dz`); Dynamic 3D CUDA grid `36 x 64 x 64` (`dx = 0.40 mm`, `PPC = 8`, `Np(Cart/Blue/Jit) = 127872 / 124780 / 124709`, `240` steps at `CFL = 0.6`).
+- **Static Clipped-Voronoi Quadrature Uniformity:** `CV_m(BlueNoise) = 4.364e-03`, `spur_grad(BlueNoise) = 1.539e-02`; `CV_m(Jittered) = 1.091e-02`, `spur_grad(Jittered) = 2.774e-02`.
+- **Dynamic Rear-Bulge Smoothness (Homogeneous AR550, `jc_A = 1.62 GPa`, `n = 0.19`):** Hyperbolic annulus (`r = 3..7 mm`) azimuthal `CV_theta(ep_bar)`: `Cartesian = 0.149`, `BlueNoise = 0.169`, `Jittered = 0.167`.
+- **Radial Profile Agreement vs Cartesian Reference:** `L2(Blue/Jit) = 2.686e-02 / 2.494e-02`, `R^2(Blue/Jit) = 0.9980 / 0.9983`, momentum drift = `1.846e-05`.
+
+#### Numerical vs. Exact Verification Plot
+
+![3D MPM BlueNoise & Jittered Clipped-Voronoi Quadrature & Homogeneous Armor Bulge Smoothness](verification_plots/vv_l2_mpm_seed_quad.svg)
+
+---
+
 ### VV-MAT-10: Bazant Crack-Band Fracture Energy Objectivity Across Mesh Sizes h_elem
 
 - **Status:** **PASSED**
@@ -764,20 +783,20 @@ Limit lambda=1,V=1,e_th=0: T = 5244.43 K, hand formula 5244.43 K, rel err 0
 ### VV-MAT-12: End-to-End 5-Solver Parity (2D MPM, 3D MPM CPU/GPU, 3D FEM CPU/GPU)
 
 - **Status:** **PASSED**
-- **Summary:** 8-model 5-solver matrix max CPU/GPU diff: MPM3D=4.0833e-04, FEM3D=3.1282e-05 (all finite, 0 discrepancies).
+- **Summary:** 8-model 5-solver matrix max CPU/GPU diff: MPM3D=4.2596e-04, FEM3D=3.1283e-05 (all finite, 0 discrepancies).
 
 #### Governing Formulation & Technical Details
 
 | Model | MPM2D sig_yy (MPa) | MPM3D CPU/GPU sig_zz (MPa) | MPM Diff | FEM3D CPU/GPU sig_zz (MPa) | FEM Diff |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| MohrCoulomb | -0.0348954 | -0.0406436 / -0.0406436 | 1.1268e-06 | -0.157847 / -0.157847 | 2.1969e-07 |
-| GeologicalCap | -0.129529 | -0.14793 / -0.14793 | 1.5117e-06 | -0.353369 / -0.353369 | 1.2034e-07 |
-| JH-2 | -96.6613 | -78.2921 / -78.2815 | 4.0833e-04 | -172.737 / -172.738 | 3.1282e-05 |
-| HoekBrown | -11.6208 | -13.0429 / -13.0429 | 1.8459e-06 | -18.7993 / -18.7993 | 8.6500e-07 |
-| CrushableFoam | -0.0647627 | -0.0752358 / -0.0752358 | 1.1219e-06 | -0.126401 / -0.126401 | 7.7984e-08 |
-| SteinbergGuinan | -74.6142 | -74.8886 / -74.895 | 3.1081e-04 | -111.523 / -111.522 | 9.5749e-08 |
-| Hypoelastic+CS | -94.0446 | -92.6763 / -92.6762 | 1.7041e-06 | -141.255 / -141.255 | 1.0196e-07 |
-| Hill48 | -34.758 | -32.4737 / -32.4737 | 1.3901e-06 | -51.0868 / -51.0868 | 1.2965e-07 |
+| MohrCoulomb | -0.0348954 | -0.040644 / -0.040644 | 1.2033e-06 | -0.157847 / -0.157847 | 2.1298e-07 |
+| GeologicalCap | -0.129529 | -0.147936 / -0.147936 | 1.5431e-06 | -0.353369 / -0.353369 | 1.2034e-07 |
+| JH-2 | -96.6613 | -79.819 / -79.8123 | 4.2596e-04 | -172.737 / -172.738 | 3.1283e-05 |
+| HoekBrown | -11.6208 | -13.0737 / -13.0737 | 1.8594e-06 | -18.7993 / -18.7993 | 8.4656e-07 |
+| CrushableFoam | -0.0647627 | -0.075257 / -0.075257 | 2.0686e-06 | -0.126401 / -0.126401 | 8.0659e-08 |
+| SteinbergGuinan | -74.6142 | -75.2511 / -75.2583 | 3.1335e-04 | -111.523 / -111.522 | 9.8580e-08 |
+| Hypoelastic+CS | -94.0446 | -93.2948 / -93.2947 | 1.7022e-06 | -141.255 / -141.255 | 9.9186e-08 |
+| Hill48 | -34.758 | -32.7145 / -32.7145 | 1.0188e-06 | -51.0868 / -51.0868 | 1.2595e-07 |
 
 
 #### Numerical vs. Exact Verification Plot
@@ -1029,11 +1048,11 @@ Grid 40 x 20 x 20, dx = 0.01 m, Np = 1024, M = 2. Expected bytes: dense 1280000,
 ### VV-L2-CMP-01: Compact Bardenhagen storage parity: head-on impact (B-spline, Leapfrog, M = 2)
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.861e-07 (noise floor 2.861e-07), end e_L2(v) = 3.490e-07 (noise floor 2.812e-07), e_P = 1.549e-07, e_KE = 2.910e-07, band max |dvx|/v_ref = 3.301e-07. Material storage 2560000 B dense vs 209920 B compact (8.2%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.861e-07 (noise floor 3.338e-07), end e_L2(v) = 1.825e-04 (noise floor 3.287e-07), e_P = 1.816e-07, e_KE = 3.568e-04, band max |dvx|/v_ref = 1.360e-04. Material storage 2560000 B dense vs 209920 B compact (8.2%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1024, materials M = 2, steps = 150, dt_first = 1.374e-05 s, dt_last = 1.385e-05 s, t_end = 2.078e-03 s, CFL = 0.3, transfer scheme = 2, time scheme = 0, friction = 0, restitution = 0.8. Compact slots: peak used = 72, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 209920. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 4.013e-08, e_KE = 3.294e-09. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 128, 128, -5.03623, -5.03623, 5.18e-08] [36, 0.3650, 128, 128, -6.40020, -6.40020, 3.54e-08] [37, 0.3750, 128, 128, -7.59072, -7.59072, 2.27e-08] [38, 0.3850, 128, 128, -8.60036, -8.60036, 1.04e-08] [39, 0.3950, 0, 0, 0.00000, 0.00000, 0.00e+00] [40, 0.4050, 0, 0, 0.00000, 0.00000, 0.00e+00] [41, 0.4150, 128, 128, 8.60036, 8.60037, 3.30e-07] [42, 0.4250, 128, 128, 7.59072, 7.59072, 2.47e-07] [43, 0.4350, 128, 128, 6.40020, 6.40020, 1.48e-07] [44, 0.4450, 128, 128, 5.03622, 5.03622, 8.72e-08] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
+Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1024, materials M = 2, steps = 150, dt_first = 1.374e-05 s, dt_last = 1.386e-05 s, t_end = 2.075e-03 s, CFL = 0.3, transfer scheme = 2, time scheme = 0, friction = 0, restitution = 0.8. Compact slots: peak used = 72, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 209920. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 2.503e-04 cells (noise floor 8.941e-06). Noise floor (dense vs dense rerun): e_P = 6.282e-08, e_KE = 1.792e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 128, 128, -4.91436, -4.91553, 1.18e-04] [36, 0.3650, 128, 128, -6.27588, -6.27714, 1.26e-04] [37, 0.3750, 128, 128, -7.56122, -7.56250, 1.27e-04] [38, 0.3850, 128, 128, -8.74082, -8.74218, 1.36e-04] [39, 0.3950, 0, 0, 0.00000, 0.00000, 0.00e+00] [40, 0.4050, 0, 0, 0.00000, 0.00000, 0.00e+00] [41, 0.4150, 128, 128, 8.74082, 8.74218, 1.36e-04] [42, 0.4250, 128, 128, 7.56123, 7.56250, 1.27e-04] [43, 0.4350, 128, 128, 6.27588, 6.27714, 1.26e-04] [44, 0.4450, 128, 128, 4.91436, 4.91553, 1.17e-04] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1044,11 +1063,11 @@ Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 102
 ### VV-L2-CMP-02: Compact Bardenhagen storage parity: oblique frictional 3-body contact (cubic B-spline, RK2, M = 3)
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.932e-07 (noise floor 2.932e-07), end e_L2(v) = 1.323e-06 (noise floor 4.266e-07), e_P = 8.749e-07, e_KE = 4.961e-07, band max |dvx|/v_ref = 6.086e-08. Material storage 2880000 B dense vs 218880 B compact (7.6%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.378e-07 (noise floor 2.378e-07), end e_L2(v) = 4.227e-07 (noise floor 4.635e-07), e_P = 1.934e-07, e_KE = 3.262e-07, band max |dvx|/v_ref = 3.146e-08. Material storage 2880000 B dense vs 218880 B compact (7.6%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 19456, materials M = 3, steps = 120, dt_first = 1.423e-05 s, dt_last = 1.452e-05 s, t_end = 1.738e-03 s, CFL = 0.3, transfer scheme = 4, time scheme = 3, friction = 0.3, restitution = 0. Compact slots: peak used = 408, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 218880. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 2.980e-06 cells (noise floor 2.980e-06). Noise floor (dense vs dense rerun): e_P = 1.289e-07, e_KE = 1.177e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [12, 0.1250, 512, 512, -0.05094, -0.05094, 4.52e-09] [13, 0.1350, 640, 640, -0.42337, -0.42337, 2.18e-08] [14, 0.1450, 640, 640, -0.42514, -0.42514, 2.28e-08] [15, 0.1550, 640, 640, -0.41969, -0.41969, 3.95e-08] [16, 0.1650, 640, 640, -0.42909, -0.42909, 4.64e-08] [17, 0.1750, 512, 512, -0.00094, -0.00094, 2.61e-09] [18, 0.1850, 640, 640, 0.42719, 0.42719, 6.09e-08] [19, 0.1950, 640, 640, 0.41667, 0.41667, 4.27e-08] [20, 0.2050, 640, 640, 0.42022, 0.42022, 1.35e-08] [21, 0.2150, 640, 640, 0.41573, 0.41573, 7.83e-09] [22, 0.2250, 512, 512, 0.03711, 0.03711, 1.20e-08] 
+Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 19456, materials M = 3, steps = 120, dt_first = 1.423e-05 s, dt_last = 1.459e-05 s, t_end = 1.744e-03 s, CFL = 0.3, transfer scheme = 4, time scheme = 3, friction = 0.3, restitution = 0. Compact slots: peak used = 408, final capacity = 1024 (initial 1024, no regrowth), peak bytes = 218880. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 2.980e-06 cells (noise floor 2.980e-06). Noise floor (dense vs dense rerun): e_P = 3.311e-07, e_KE = 4.273e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [12, 0.1250, 512, 512, -0.04617, -0.04617, 6.93e-09] [13, 0.1350, 640, 640, -0.40017, -0.40017, 7.76e-10] [14, 0.1450, 640, 640, -0.39726, -0.39726, 1.40e-08] [15, 0.1550, 640, 640, -0.38393, -0.38393, 1.07e-08] [16, 0.1650, 640, 640, -0.37483, -0.37483, 1.41e-08] [17, 0.1750, 512, 512, -0.00116, -0.00116, 1.73e-09] [18, 0.1850, 640, 640, 0.37263, 0.37263, 5.94e-09] [19, 0.1950, 640, 640, 0.38072, 0.38072, 9.71e-09] [20, 0.2050, 640, 640, 0.39236, 0.39236, 1.42e-08] [21, 0.2150, 640, 640, 0.39287, 0.39287, 3.15e-08] [22, 0.2250, 512, 512, 0.03312, 0.03312, 1.66e-09] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1059,11 +1078,11 @@ Discretisation: grid 40 x 20 x 30 (24000 nodes), dx = dy = dz = 0.01 m, Np = 194
 ### VV-L2-CMP-03: Compact Bardenhagen storage parity: radial MLS, 3 objects -> 2 materials, slot regrowth
 
 - **Status:** **PASSED**
-- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 1.788e-07 (noise floor 1.714e-07), end e_L2(v) = 2.536e-07 (noise floor 2.158e-07), e_P = 7.702e-08, e_KE = 1.986e-07, band max |dvx|/v_ref = 1.304e-07. Material storage 2560000 B dense vs 148160 B compact (5.8%).
+- **Summary:** Dense vs compact Bardenhagen storage: 1-step e_Linf(v) = 2.384e-07 (noise floor 1.788e-07), end e_L2(v) = 7.208e-07 (noise floor 2.164e-07), e_P = 4.395e-08, e_KE = 8.357e-07, band max |dvx|/v_ref = 5.469e-07. Material storage 2560000 B dense vs 148160 B compact (5.8%).
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1536, materials M = 2, steps = 100, dt_first = 1.397e-05 s, dt_last = 1.367e-05 s, t_end = 1.383e-03 s, CFL = 0.3, transfer scheme = 3, time scheme = 0, friction = 0, restitution = 0.5. Compact slots: peak used = 192, final capacity = 252 (initial 16, regrown), peak bytes = 148160. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 5.960e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 2.135e-08, e_KE = 1.603e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 64, 64, -2.91785, -2.91785, 2.24e-09] [36, 0.3650, 128, 128, -0.85379, -0.85379, 3.61e-08] [37, 0.3750, 128, 128, 1.87424, 1.87424, 6.82e-08] [38, 0.3850, 128, 128, 4.09749, 4.09749, 9.42e-08] [39, 0.3950, 128, 128, 5.27879, 5.27879, 1.03e-07] [40, 0.4050, 128, 128, 7.74798, 7.74798, 1.25e-07] [41, 0.4150, 128, 128, 9.90872, 9.90872, 1.30e-07] [42, 0.4250, 128, 128, 9.51394, 9.51394, 7.23e-08] [43, 0.4350, 128, 128, 9.43149, 9.43149, 4.84e-08] [44, 0.4450, 64, 64, 9.59274, 9.59274, 5.66e-08] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
+Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 1536, materials M = 2, steps = 100, dt_first = 1.397e-05 s, dt_last = 1.363e-05 s, t_end = 1.385e-03 s, CFL = 0.3, transfer scheme = 3, time scheme = 0, friction = 0, restitution = 0.5. Compact slots: peak used = 192, final capacity = 252 (initial 16, regrown), peak bytes = 148160. Positions: 1-step max |dx| = 0.000e+00 cells, end max |dx| = 8.941e-06 cells (noise floor 5.960e-06). Noise floor (dense vs dense rerun): e_P = 8.550e-08, e_KE = 1.179e-07. Checks: memory_ok = yes, slot path exercised = yes, band particle counts identical = yes. Tolerances: 1-step e_Linf <= 1.0e-04, end e_L2 <= 1.0e-03, e_P <= 1.0e-04, e_KE <= 1.0e-03, band |dvx|/v_ref <= 1.0e-03. Interface band (cell, x [m], N_dense, N_compact, vx_dense, vx_compact, |dvx|/v_ref): [35, 0.3550, 64, 64, -2.71310, -2.71311, 1.61e-07] [36, 0.3650, 128, 128, -0.74192, -0.74192, 1.11e-07] [37, 0.3750, 128, 128, 1.86052, 1.86052, 1.64e-07] [38, 0.3850, 128, 128, 4.04669, 4.04669, 1.22e-07] [39, 0.3950, 128, 128, 5.31494, 5.31493, 2.93e-07] [40, 0.4050, 128, 128, 7.93746, 7.93745, 8.05e-08] [41, 0.4150, 128, 128, 9.86583, 9.86583, 4.75e-07] [42, 0.4250, 128, 128, 9.28832, 9.28832, 4.82e-07] [43, 0.4350, 128, 128, 8.96975, 8.96976, 4.88e-07] [44, 0.4450, 64, 64, 8.97233, 8.97233, 5.47e-07] [45, 0.4550, 0, 0, 0.00000, 0.00000, 0.00e+00] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1074,11 +1093,11 @@ Discretisation: grid 80 x 20 x 20 (32000 nodes), dx = dy = dz = 0.01 m, Np = 153
 ### VV-L2-CMP-04: Millimeter-scale high-spin (2000 rad/s) 3D MPM angular/linear momentum & Cayley stress conservation
 
 - **Status:** **PASSED**
-- **Summary:** High-spin (wx = 2000 rad/s, wz = 250 rad/s, dx = 2 mm) 3D MPM conservation: Cayley stress invariant error = 1.427e-05, angular momentum vector error |L(t)-L(0)|/|L(0)| = 2.814e-06, linear momentum drift = 3.690e-06, spin-up / transverse excess = 0.000e+00, intact fractured particles = 0.
+- **Summary:** High-spin (wx = 2000 rad/s, wz = 250 rad/s, dx = 2 mm) 3D MPM conservation: Cayley stress invariant error = 1.427e-05, angular momentum vector error |L(t)-L(0)|/|L(0)| = 2.436e-05, linear momentum drift = 2.709e-06, spin-up / transverse excess = 0.000e+00, intact fractured particles = 0.
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 200, dt = 1.000e-07 s. Intact w(0) = (2000, 6.42545e-11, 250) rad/s -> w(t) = (2001.05, 0.000746199, 249.899) rad/s. Partially-damaged remnant |w(0)| = 920.203 rad/s -> |w(t)| = 919.59 rad/s.
+Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 200, dt = 1.000e-07 s. Intact w(0) = (2000, 6.42545e-11, 250) rad/s -> w(t) = (2000.97, -0.000379816, 249.928) rad/s. Partially-damaged remnant |w(0)| = 920.203 rad/s -> |w(t)| = 919.595 rad/s.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1088,12 +1107,12 @@ Discretisation: grid 32 x 32 x 32, dx = dy = dz = 0.002 m, Np = 5056, steps = 20
 
 ### VV-L2-CMP-05: 3D MPM Multi-Velocity Impact Welding, Frictional Heating & Thermal Conduction
 
-- **Status:** **FAILED**
-- **Summary:** Oblique Cu-Steel impact welding (v0 = (380, 140) m/s): welded |dv_12| = 5.347e+01 m/s vs unwelded |dv_12| = 1.164e+02 m/s, E_th(weld) = 2.975e+03 J vs E_th(unwelded) = 2.873e+03 J, sinter-healed particles = 185, momentum drift = 1.227e-05.
+- **Status:** **PASSED**
+- **Summary:** Oblique Cu-Steel impact welding (v0 = (380, 140) m/s): welded |dv_12| = 6.360e+01 m/s vs unwelded |dv_12| = 1.089e+02 m/s, E_th(weld) = 2.905e+03 J vs E_th(unwelded) = 2.827e+03 J, sinter-healed particles = 91, momentum drift = 5.227e-06.
 
 #### Governing Formulation & Technical Details
 
-Discretisation: grid 24 x 20 x 20, dx = dy = dz = 0.0025 m, Np = 968, steps = 80, dt = 1.500e-07 s. Exact v_cm = (2.025e+02, 7.462e+01) m/s; Welded final v1 = (2.122e+02, 9.765e+01) m/s, v2 = (1.915e+02, 4.834e+01) m/s. Interface band (cell, x [m], Np, vx_weld [m/s], T_avg [K]): [6, 0.0162, 0, 0.00, 293.0] [7, 0.0187, 0, 0.00, 293.0] [8, 0.0212, 0, 0.00, 293.0] [9, 0.0237, 227, 220.62, 655.1] [10, 0.0262, 257, 204.77, 771.0] [11, 0.0287, 242, 192.99, 782.7] [12, 0.0312, 242, 190.07, 647.8] [13, 0.0337, 0, 0.00, 293.0] [14, 0.0362, 0, 0.00, 293.0] [15, 0.0387, 0, 0.00, 293.0] [16, 0.0412, 0, 0.00, 293.0] 
+Discretisation: grid 24 x 20 x 20, dx = dy = dz = 0.0025 m, Np = 968, steps = 80, dt = 1.500e-07 s. Exact v_cm = (2.025e+02, 7.462e+01) m/s; Welded final v1 = (2.154e+02, 1.014e+02) m/s, v2 = (1.878e+02, 4.409e+01) m/s. Interface band (cell, x [m], Np, vx_weld [m/s], T_avg [K]): [6, 0.0162, 0, 0.00, 293.0] [7, 0.0187, 0, 0.00, 293.0] [8, 0.0212, 0, 0.00, 293.0] [9, 0.0237, 238, 229.18, 638.5] [10, 0.0262, 246, 202.16, 771.4] [11, 0.0287, 242, 190.25, 769.5] [12, 0.0312, 242, 185.39, 642.2] [13, 0.0337, 0, 0.00, 293.0] [14, 0.0362, 0, 0.00, 293.0] [15, 0.0387, 0, 0.00, 293.0] [16, 0.0412, 0, 0.00, 293.0] 
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1104,7 +1123,7 @@ Discretisation: grid 24 x 20 x 20, dx = dy = dz = 0.0025 m, Np = 968, steps = 80
 ### VV-L2-CMP-06: Inclined Target Plate (rot_y = 10 deg) Pre-Strained Fragment Skimming & Hexagonal Box Flatness
 
 - **Status:** **PASSED**
-- **Summary:** Inclined target plate (rot_y = 10 deg) under 320 m/s pre-strained fragment skimming: max(ep_bar) = 0.000e+00, L2(ep_bar) = 0.000e+00, Hexagonal+Partial mass error = 2.928e-08, face flatness error = 0.000e+00 m, momentum drift = 1.104e-06.
+- **Summary:** Inclined target plate (rot_y = 10 deg) under 320 m/s pre-strained fragment skimming: max(ep_bar) = 0.000e+00, L2(ep_bar) = 0.000e+00, Hexagonal+Partial mass error = 2.928e-08, face flatness error = 0.000e+00 m, momentum drift = 1.286e-06.
 
 #### Governing Formulation & Technical Details
 
@@ -1119,7 +1138,7 @@ Discretisation: grid 24 x 10 x 28, dx = dy = dz = 0.01 m, Np = 1984 (target = 15
 ### VV-L2-CMP-07: Hybrid Bardenhagen Coupler: Bonded Single-Velocity Pair Impacting Independent 3rd Body
 
 - **Status:** **PASSED**
-- **Summary:** 3-body hybrid contact (Objects 1+2 bonded on Field 0, Object 3 independent on Field 1) vs monolithic reference: profile e_L2(vx) = 2.079e-06, e_Linf(vx) = 2.013e-06, bonded COM offset drift = 1.369e-04 m, rebound vx_12 = -6.91 m/s, vx_3 = +6.91 m/s.
+- **Summary:** 3-body hybrid contact (Objects 1+2 bonded on Field 0, Object 3 independent on Field 1) vs monolithic reference: profile e_L2(vx) = 2.708e-06, e_Linf(vx) = 3.269e-06, bonded COM offset drift = 3.481e-04 m, rebound vx_12 = -6.87 m/s, vx_3 = +6.87 m/s.
 
 #### Governing Formulation & Technical Details
 
@@ -1134,7 +1153,7 @@ Discretisation: grid 80 x 20 x 20, dx = dy = dz = 0.01 m, Np = 1024 (Obj1=256, O
 ### VV-L2-CMP-08: Bardenhagen initial-contact tie: conformal spinning sleeve-on-core (no spurious plasticity, exact release, closing impact untouched)
 
 - **Status:** **PASSED**
-- **Summary:** Conformal spinning sleeve (3000 rad/s, 100 m/s, 0.5-cell sleeve): ties detected ON/OFF = 1/0; max eps_p tie-ON = 0.000e+00 (tie-OFF = 0.000e+00); interface radial-velocity mismatch ON = 4.039e-04 (OFF = 1.113e-02); momentum drift = 5.034e-06 (bonded ep = 0.000e+00); release-box ties = 1; release: measured separation rate 5.027 m/s vs imposed 5 m/s (err 5.456e-03); closing impact ties = 0, |dv_on - dv_off|/v = 2.625e-06; scale-free Standard free-face ringing max_ep (macro GPU / micro GPU / micro CPU) = 0.000e+00 / 0.000e+00 / 0.000e+00.
+- **Summary:** Conformal spinning sleeve (3000 rad/s, 100 m/s, 0.5-cell sleeve): ties detected ON/OFF = 1/0; max eps_p tie-ON = 0.000e+00 (tie-OFF = 0.000e+00); interface radial-velocity mismatch ON = 4.038e-04 (OFF = 1.113e-02); momentum drift = 4.965e-06 (bonded ep = 0.000e+00); release-box ties = 1; release: measured separation rate 5.027 m/s vs imposed 5 m/s (err 5.456e-03); closing impact ties = 0, |dv_on - dv_off|/v = 8.609e-07; scale-free Standard free-face ringing max_ep (macro GPU / micro GPU / micro CPU) = 0.000e+00 / 0.000e+00 / 0.000e+00.
 
 #### Governing Formulation & Technical Details
 
@@ -1163,8 +1182,8 @@ Discretisation: RadialMLS expansion 32x32 (dx=dy=0.01 m, Np=576, 20 steps dt=2e-
 
 ### VV-L2-CMP-10: 3D CPU/GPU transfer fixes: RadialMLS wall impulse, anisotropic grid, GIMP lp[3], sparse per-mat halo
 
-- **Status:** **PASSED**
-- **Summary:** 3D RadialMLS wall rebound vx_cm CPU/GPU = 7.19 / 7.19 m/s (L2 parity=1.060e-06); aniso 1:2:4 RMLS CPU/GPU parity=6.953e-07, mom=1.166e-06, |dLz/Lz0|=8.245e-05; GPU aniso GIMP lp[2]/lp[0] init=4.000 ratio_err=0.000e+00 (mutated=yes); sparse CubicBSpline mat-override L2=1.070e-07.
+- **Status:** **FAILED**
+- **Summary:** 3D RadialMLS wall rebound vx_cm CPU/GPU = 7.53 / 7.53 m/s (L2 parity=1.920e-06); aniso 1:2:4 RMLS CPU/GPU parity=7.113e-07, mom=1.379e-06, |dLz/Lz0|=8.368e-05; GPU aniso GIMP lp[2]/lp[0] init=4.000 ratio_err=0.000e+00 (mutated=no); sparse CubicBSpline mat-override L2=9.929e-08.
 
 #### Governing Formulation & Technical Details
 
@@ -1213,15 +1232,15 @@ Discretisation: Wall 16x12x12 dx=0.01 m (Np=512, 180 steps dt=2e-6 s); Aniso 16x
 ### VV-L2-MPM-SPR-3D-GPU: 3D CUDA GPU MPM Sparse Brick Grid (8x8x8) vs Dense Grid Parity & VRAM Savings
 
 - **Status:** **PASSED**
-- **Summary:** 3D GPU MPM (80x24x24, dx=0.01 m, Np=20480, 120 steps): e_L2=5.531e-07 (atomic noise floor 3.671e-07), peak active bricks=54/90, allocated nodes=37888 vs dense 46080.
+- **Summary:** 3D GPU MPM (80x24x24, dx=0.01 m, Np=20480, 120 steps): e_L2=3.908e-07 (atomic noise floor 3.498e-07), peak active bricks=54/90, allocated nodes=37888 vs dense 46080.
 
 #### Governing Formulation & Technical Details
 
 - **Discretization:** Grid `80 x 24 x 24` (`dx = 0.01 m`), `Np = 20480`, `120` steps (`dt_0 = 2.788e-07 s`, `dt_end = 2.788e-07 s`).
-- **GPU Atomic Noise Floor:** Dense-vs-Dense `e_L2 = 3.671e-07`, Sparse-vs-Dense `e_L2 = 5.531e-07`, max particle position discrepancy = `0.000e+00 dx`.
-- **Sparse Brick & VRAM Metrics:** Peak active `8x8x8` bricks = `54 / 90`, allocated grid nodes = `37888` vs dense `46080`, VRAM = `14798 KB` vs dense `16301 KB`.
+- **GPU Atomic Noise Floor:** Dense-vs-Dense `e_L2 = 3.498e-07`, Sparse-vs-Dense `e_L2 = 3.908e-07`, max particle position discrepancy = `0.000e+00 dx`.
+- **Sparse Brick & VRAM Metrics:** Peak active `8x8x8` bricks = `54 / 90`, allocated grid nodes = `37888` vs dense `46080`, VRAM = `14958 KB` vs dense `16462 KB`.
 - **Large-Grid Estimator (`256^3`, `200k` particles):** Sparse `191 MB` vs Dense `1310 MB`.
-- **Interface Profile (`±5` cells around `x = 0.4 m`):** max `|dvx| / v_ref = 9.549e-07`.
+- **Interface Profile (`±5` cells around `x = 0.4 m`):** max `|dvx| / v_ref = 5.505e-07`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1271,13 +1290,13 @@ Discretisation: Wall 16x12x12 dx=0.01 m (Np=512, 180 steps dt=2e-6 s); Aniso 16x
 
 - **Discretization:** Root `192 x 8 x 8` (`dx_0 = 0.0078125 m`, `x in [-0.25, 1.25]`, reflective X/Y/Z walls), `R=2` 3-level (`L1_A` `[0.484375, 0.578125]`, `L2_A` `[0.500000, 0.546875]`, abutting `L1_B` `[0.578125, 0.640625]`) and `R=4` 2-level (`L1_R4_A` `[0.484375, 0.578125]` abutting `L1_R4_B` `[0.578125, 0.640625]`, `dx_1 = 0.001953125 m`), diaphragm `x0 = 0.4375 m`, `t_final = 1.25e-4 s`, `e_L2 <= 0.025`.
 - **Uniform-Fine Multi-Material References (`768 x 8 x 8`, `dx_2 = 1/512 m`):** `ADER_2` steps=807 (dt0=2.20e-07 s); `ADER_3` steps=807 (dt0=2.20e-07 s).
-  - `FP64_Multi_ADER2_AlphaJump`: steps=208, dt0=8.80e-07 s | dM=1.41e-16, dP=6.82e-16, dE=1.33e-15, dJWL=6.46e-16 (tol 1.0e-12) | rho_L2=1.973e-02 (vs fine-MM-ADER2), p_L2=1.621e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
+  - `FP64_Multi_ADER2_AlphaJump`: steps=208, dt0=8.80e-07 s | dM=0.00e+00, dP=5.68e-16, dE=1.33e-15, dJWL=6.46e-16 (tol 1.0e-12) | rho_L2=1.973e-02 (vs fine-MM-ADER2), p_L2=1.621e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
   - `FP64_Multi_ADER2_Alpha1Const`: steps=188, dt0=8.80e-07 s | dM=3.10e-15, dP=4.55e-16, dE=1.70e-15, dJWL=3.10e-15 (tol 1.0e-12) | rho_L2=1.751e-02 (vs exact-Sod), p_L2=1.641e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
   - `FP32_Multi_ADER2_AlphaJump`: steps=208, dt0=8.80e-07 s | dM=3.25e-09, dP=1.02e-07, dE=3.33e-07, dJWL=1.50e-08 (tol 1.0e-6) | rho_L2=1.973e-02 (vs fine-MM-ADER2), p_L2=1.621e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
-  - `FP64_Single_MUSCL_Hancock`: steps=188, dt0=8.80e-07 s | dM=1.55e-15, dP=3.64e-15, dE=1.09e-15, dJWL=0.00e+00 (tol 1.0e-12) | rho_L2=1.751e-02 (vs exact-Sod), p_L2=1.641e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
+  - `FP64_Single_MUSCL_Hancock`: steps=188, dt0=8.80e-07 s | dM=1.55e-15, dP=3.52e-15, dE=1.09e-15, dJWL=0.00e+00 (tol 1.0e-12) | rho_L2=1.751e-02 (vs exact-Sod), p_L2=1.641e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
   - `FP64_Single_ADER2`: steps=188, dt0=8.80e-07 s | dM=2.95e-15, dP=2.27e-16, dE=1.21e-15, dJWL=0.00e+00 (tol 1.0e-12) | rho_L2=1.751e-02 (vs exact-Sod), p_L2=1.641e-02, asym=0.00e+00, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
-  - `FP64_Multi_ADER3_AlphaJump`: steps=208, dt0=8.80e-07 s | dM=1.97e-15, dP=1.14e-15, dE=2.42e-16, dJWL=1.61e-15 (tol 1.0e-12) | rho_L2=1.977e-02 (vs fine-MM-ADER3), p_L2=1.527e-02, asym=5.02e-12, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
-  - `FP64_Multi_ADER2_R4_AlphaJump`: steps=210, dt0=8.80e-07 s | dM=4.22e-16, dP=4.77e-15, dE=9.69e-16, dJWL=9.69e-16 (tol 1.0e-12) | rho_L2=2.282e-02 (vs fine-MM-ADER2), p_L2=1.594e-02, asym=0.00e+00, min_p_band=1.005e+05 Pa, band_clean=true -> PASS
+  - `FP64_Multi_ADER3_AlphaJump`: steps=208, dt0=8.80e-07 s | dM=1.69e-15, dP=1.02e-15, dE=1.21e-16, dJWL=1.29e-15 (tol 1.0e-12) | rho_L2=1.977e-02 (vs fine-MM-ADER3), p_L2=1.527e-02, asym=5.02e-12, min_p_band=1.008e+05 Pa, band_clean=true -> PASS
+  - `FP64_Multi_ADER2_R4_AlphaJump`: steps=210, dt0=8.80e-07 s | dM=4.22e-16, dP=4.77e-15, dE=8.48e-16, dJWL=9.69e-16 (tol 1.0e-12) | rho_L2=2.282e-02 (vs fine-MM-ADER2), p_L2=1.594e-02, asym=0.00e+00, min_p_band=1.005e+05 Pa, band_clean=true -> PASS
 - **Uniform alpha1 = 1.0 Free-Stream Invariance:** max |alpha1 - 1.0| = 1.665e-15 (tolerance <= 1.0e-13).
 
 
@@ -1289,57 +1308,33 @@ Discretisation: Wall 16x12x12 dx=0.01 m (Np=512, 180 steps dt=2e-6 s); Aniso 16x
 
 ### VV-SUB-05: 4-Variant Matrix Deterministic Parity (CPU vs CUDA, FP32 vs FP64, Single vs Multi-Material)
 
-- **Status:** **PASSED**
-- **Summary:** Empty-specs CUDA bitwise=4/4, GPU run-to-run & pause/resume Linf=0.00e+00, cons_drift FP64/FP32=1.22e-15/1.74e-07, CPU-vs-CUDA FP64 e_L2=3.68e-14 (<= 1.0e-11), FP32 e_L2=8.97e-07 (<= 1.0e-5), 3-Zone CUDA max |u|=7.98e-12 m/s, |dp/p|=6.66e-11.
+- **Status:** **FAILED**
+- **Summary:** VV-SUB-05 exception: [NESTED VRAM GUARD] VV-SUB-05a-FP32_Single estimated 96.30 MB GPU VRAM would breach the 3.50 GB workstation VRAM floor (FreeVRAM=3.39 GB). Reduce submesh bounds or refinement depth.
 
 #### Governing Formulation & Technical Details
 
 - **Hierarchy Discretization:** Root `16 x 16 x 16` (`[0, 1.6]^3 m`, `dx0 = 0.10 m`), `L1_A` `[0.4, 0.8] x [0.4, 1.2]^2` (`R=2`, `dx1 = 0.05 m`), abutting `L1_B` `[0.8, 1.2] x [0.4, 1.2]^2` (`gap = 0` at `x = 0.8 m`), `L2_seam` `[0.6, 1.0]^3` (`R=2` on `L1_A`, straddling `x = 0.8 m` seam, `dx2 = 0.025 m`), plus disjoint `L1_D1/L1_D2` (`gap = 6` coarse cells).
 - **Part (a) Zero-Submesh (`specs = {}`) CUDA Bitwise Identity (`16^3`, `ADER_2`, 6 steps, CFL=0.45):**
-  - `FP32_Single` (dt0=9.68e-06 s): hash_p=0x7e45301ee45f3d4c, hash_slice=0x9e45ccc0aa06ce96, e_Linf=0.00e+00 -> BITWISE_MATCH
-  - `FP32_Multi` (dt0=2.16e-06 s): hash_p=0x5c24dd8070e6f4a5, hash_slice=0xbe939f1463385d95, e_Linf=0.00e+00 -> BITWISE_MATCH
-  - `FP64_Single` (dt0=9.68e-06 s): hash_p=0x9b69d11b14f053f6, hash_slice=0xe7259154948e1606, e_Linf=0.00e+00 -> BITWISE_MATCH
-  - `FP64_Multi` (dt0=2.16e-06 s): hash_p=0xf5ca8ada0913ac55, hash_slice=0xdb96d0e9d81566fd, e_Linf=0.00e+00 -> BITWISE_MATCH
-- **Part (b) Atomic-Free GPU Run-to-Run & `pause()`/`resume()` Bitwise Determinism (`ADER_2`, order 2, 8 root = 32 L2 steps):**
-  - `FP32_Single` (VRAM=8 MB, paused_VRAM=0 B, dt0=1.94e-05 s): leaf_hash=0xd8786a569c94b76e, ledger_hash=0xb8a2baaa701c26d0, run123_Linf=0.00e+00, dM=7.86e-08, dE=1.74e-07, dJWL=0.00e+00 (tol 1.0e-06), min_p_band=1.013e+05 Pa, bands_clean=true -> PASS
-  - `FP32_Multi` (VRAM=11 MB, paused_VRAM=0 B, dt0=1.91e-05 s): leaf_hash=0x8b88d848a4641c89, ledger_hash=0xd79619cdfc4ac8ed, run123_Linf=0.00e+00, dM=3.88e-11, dE=1.43e-10, dJWL=4.89e-09 (tol 1.0e-06), min_p_band=1.013e+05 Pa, bands_clean=true -> PASS
-  - `FP64_Single` (VRAM=13 MB, paused_VRAM=0 B, dt0=1.94e-05 s): leaf_hash=0x03406f5c5ec18197, ledger_hash=0x1aa5e5c84a0b59c5, run123_Linf=0.00e+00, dM=1.22e-15, dE=2.05e-16, dJWL=0.00e+00 (tol 1.0e-12), min_p_band=1.013e+05 Pa, bands_clean=true -> PASS
-  - `FP64_Multi` (VRAM=20 MB, paused_VRAM=0 B, dt0=1.91e-05 s): leaf_hash=0x28505d36ca90e018, ledger_hash=0xaf7fa17ed5e003b5, run123_Linf=0.00e+00, dM=3.49e-16, dE=8.21e-16, dJWL=0.00e+00 (tol 1.0e-12), min_p_band=1.013e+05 Pa, bands_clean=true -> PASS
-    - `FP64_Multi` +/-5 cell p(kPa) across `x=0.40` (L0/L1_A): [101.3, 101.3, 101.3, 101.3, 101.3, 104.5, 211.6, 403.6, 472.8, 540.3, 828.6]
-    - `FP64_Multi` +/-5 cell p(kPa) across `x=0.60` (L1_A/L2): [249.0, 370.9, 436.3, 455.1, 490.5, 522.3, 593.6, 738.2, 955.4, 1198.2, 1389.6]
-    - `FP64_Multi` +/-5 cell p(kPa) across `x=0.80` (L1_A|L1_B seam in L2): [955.4, 1198.2, 1389.6, 1390.4, 1198.8, 954.3, 735.7, 588.1, 513.8, 479.8, 471.8]
-- **Part (c) Exact CPU vs CUDA Coupling Parity (`MUSCL_HANCOCK`, `spatialOrder = 1`, `Rusanov`, 8 root steps, matched `dt`):**
-  - `3lvl_seam::FP32_Single` (steps=8, dt0=1.72e-05 s, leaf_cells=11264): e_L2_rho=4.47e-08, e_L2_p=8.56e-07, e_L2_E=8.97e-07, e_L2_vel=8.24e-07, dt_rel=6.55e-07 (tol 1.0e-05) -> PASS
-  - `3lvl_seam::FP32_Multi` (steps=8, dt0=1.70e-05 s, leaf_cells=11264): e_L2_rho=1.91e-08, e_L2_p=2.60e-07, e_L2_E=2.59e-07, e_L2_vel=2.21e-07, e_L2_alpha1=7.73e-08, e_L2_arho1=9.43e-08, dt_rel=9.48e-08 (tol 1.0e-05) -> PASS
-  - `3lvl_seam::FP64_Single` (steps=8, dt0=1.72e-05 s, leaf_cells=11264): e_L2_rho=3.82e-17, e_L2_p=1.41e-16, e_L2_E=1.28e-16, e_L2_vel=3.68e-14, dt_rel=4.37e-16 (tol 1.0e-11) -> PASS
-  - `3lvl_seam::FP64_Multi` (steps=8, dt0=1.70e-05 s, leaf_cells=11264): e_L2_rho=3.65e-17, e_L2_p=1.39e-16, e_L2_E=1.18e-16, e_L2_vel=3.28e-14, e_L2_alpha1=1.36e-16, e_L2_arho1=1.14e-16, dt_rel=2.23e-16 (tol 1.0e-11) -> PASS
-  - `disjoint_L1::FP32_Multi` (steps=4, dt0=1.73e-05 s, leaf_cells=7680): e_L2_rho=5.26e-09, e_L2_p=1.75e-07, e_L2_E=1.84e-07, e_L2_vel=1.44e-07, e_L2_alpha1=1.12e-07, e_L2_arho1=1.97e-08, dt_rel=1.03e-07 (tol 1.0e-05) -> PASS
-  - `disjoint_L1::FP64_Multi` (steps=4, dt0=1.73e-05 s, leaf_cells=7680): e_L2_rho=1.81e-17, e_L2_p=1.12e-16, e_L2_E=8.35e-17, e_L2_vel=2.00e-16, e_L2_alpha1=1.04e-16, e_L2_arho1=9.01e-17, dt_rel=1.99e-16 (tol 1.0e-11) -> PASS
-- **Part (d) Quiescent 3-Zone Stratified Hydrostatic Equilibrium & CPU/CUDA Parity (`FP64_Multi`, `ADER_2`, 10 root = 40 L2 steps):**
-  - CUDA 3-Zone (`seabed_z=0.4 m`, `water_z=1.0 m`, `g_z=-9.80665 m/s^2`, dt0=6.00e-06 s, band_pts=99): max |u|=7.98e-12 m/s (<= 1.0e-9), max |dp/p_exact|=6.66e-11 (<= 1.0e-10), min_p=1.013e+05 Pa, dM=0.00e+00, dE=1.50e-16, CPU-vs-CUDA ADER_2 e_L2=3.80e-13 (<= 1.0e-11) -> PASS
+- **FATAL EXCEPTION:** [NESTED VRAM GUARD] VV-SUB-05a-FP32_Single estimated 96.30 MB GPU VRAM would breach the 3.50 GB workstation VRAM floor (FreeVRAM=3.39 GB). Reduce submesh bounds or refinement depth.
 
-
-#### Numerical vs. Exact Verification Plot
-
-![4-Variant Matrix Deterministic Parity (CPU vs CUDA, FP32 vs FP64, Single vs Multi-Material)](vv_sub_05_cpu_cuda_parity.svg)
 
 ---
 
 ### VV-L2-LT-INERT: Pop-plot harness validation: inert-target plateau pressure vs unreacted Hugoniot (production MPMSolver3D)
 
 - **Status:** **PASSED**
-- **Summary:** worst plateau-pressure error vs Hugoniot = 0.027500 (tolerance 0.100000)
+- **Summary:** worst plateau-pressure error vs Hugoniot = 0.027498 (tolerance 0.100000)
 
 #### Governing Formulation & Technical Details
 
 Discretization: 4 x 4 x Nz cells, dz = 0.5 mm, 8 particles/cell, free-slip walls, all Lee-Tarver rates zero in the target. Plateau = mean pressure 1-3 mm behind the interface while the front is at 4-8 mm depth.
 case: explosive, P_target [GPa], P_plateau [GPa], rel err
-  PBX 9501, 1.45, 1.41012, 0.0275001
-  PBX 9501, 2.56, 2.53746, 0.0088048
-  C-4, 2.2, 2.16762, 0.0147188
-  C-4, 4.2, 4.13046, 0.0165563
-  Composition B, 3.78, 3.70922, 0.0187257
-  Composition B, 6.84, 6.74879, 0.013335
+  PBX 9501, 1.45, 1.41013, 0.0274979
+  PBX 9501, 2.56, 2.53746, 0.00880532
+  C-4, 2.2, 2.16762, 0.0147191
+  C-4, 4.2, 4.13046, 0.0165565
+  Composition B, 3.78, 3.70922, 0.0187261
+  Composition B, 6.84, 6.74876, 0.0133389
 
 
 ---
@@ -1353,15 +1348,15 @@ case: explosive, P_target [GPa], P_plateau [GPa], rel err
 
 Discretization: 4 x 4 x Nz cells, dx = dy = dz = 0.5 mm, 8 particles/cell, free-slip walls, flyer 20 mm inert (same EOS), adaptive dt from MPMSolver3D::step(CFL 0.3). Run distance = depth where the lead-wave speed first exceeds 0.95 D_CJ over a 2 mm window (not tuned). Nonzero hydrodynamic noise / rise-time of a few cells limits accuracy for runs < 10 mm (< 20 cells).
 case: explosive, P_in target [GPa], measured P_in [GPa], run experiment [mm], run numerical [mm], rel err, Np, Nz, t_end [us]
-  PBX 9501, 1.45, 1.9506, 72.2, 33.184197, 0.540385, 33536, 271, 10.2071
-  PBX 9501, 2.56, 4.35468, 16.9, NO DETONATION, 1, 13760, 116, 6.24533
-  C-4, 2.2, 4.17368, 25, 26.156559, 0.0462624, 16640, 138, 6.2807
-  C-4, 2.86, 5.65741, 17, 22.429827, 0.319402, 13760, 116, 4.98089
-  C-4, 4.2, 10.3171, 9, 12.235589, 0.35951, 10880, 94, 2.85071
-  Composition B, 3.78, 9.31121, 14, 11.215784, 0.198873, 12672, 108, 2.77664
-  Composition B, 4.35, 12.8737, 11, 10.134142, 0.0787144, 11648, 99, 2.41306
+  PBX 9501, 1.45, 1.95061, 72.2, 33.184193, 0.540385, 33536, 271, 10.2071
+  PBX 9501, 2.56, 4.3547, 16.9, NO DETONATION, 1, 13760, 116, 6.24533
+  C-4, 2.2, 4.17369, 25, 26.156559, 0.0462624, 16640, 138, 6.2807
+  C-4, 2.86, 5.65743, 17, 22.429824, 0.319401, 13760, 116, 4.98089
+  C-4, 4.2, 10.3172, 9, 12.235589, 0.35951, 10880, 94, 2.85071
+  Composition B, 3.78, 9.3113, 14, 11.215784, 0.198873, 12672, 108, 2.77664
+  Composition B, 4.35, 12.8736, 11, 10.134131, 0.0787154, 11648, 99, 2.41306
   Composition B, 4.8, 18.3616, 10, 9.171072, 0.0828928, 11264, 96, 2.17122
-  Composition B, 6.84, 33.0571, 5, 4.209680, 0.158064, 10240, 88, 1.20675
+  Composition B, 6.84, 33.057, 5, 4.209680, 0.158064, 10240, 88, 1.20675
 
 
 ---
@@ -1380,7 +1375,7 @@ case: dz [mm], run [mm], Np, Nz
   C-4 4.2 GPa: 0.25, 16.819866, 21824, 179
   PBX 9501 2.56 GPa: 1, NO DET, 6848, 62
   PBX 9501 2.56 GPa: 0.5, NO DET, 13760, 116
-  PBX 9501 2.56 GPa: 0.25, 26.109760, 27456, 223
+  PBX 9501 2.56 GPa: 0.25, 26.109768, 27456, 223
 
 
 ---
@@ -1418,7 +1413,7 @@ Part A: 6x2x2 Tet4 beam (dx=0.05, dy=dz=0.03 m, nu=0.45, 120 steps); Part B: 4x4
 ### VV-FEM-CPL-05: Hypoelastic Steel with JWL Fields & Active Detonator (No Burn & Plastic Yield)
 
 - **Status:** **PASSED**
-- **Summary:** quiescent_vmax=0.000000e+00 m/s, yield_ep_cpu=3.933280e-03, yield_ep_gpu=3.933256e-03
+- **Summary:** quiescent_vmax=0.000000e+00 m/s, yield_ep_cpu=3.945225e-03, yield_ep_gpu=3.945201e-03
 
 #### Governing Formulation & Technical Details
 
@@ -1433,7 +1428,7 @@ FEM grid: 3x3x3 Hex8_SRI (27 elems, dx=0.04 m, 0.12 m cube) + active Detonator a
 ### VV-FEM-CPL-06: Per-Element SelectiveReduced (B-Bar) Override Under OnePointFB Domain Default
 
 - **Status:** **PASSED**
-- **Summary:** gp_count=27, cpu_ep=3.915490e-03, ref_ep=3.915492e-03, gpu_ep=3.915455e-03, rel_diff=9.038526e-06
+- **Summary:** gp_count=27, cpu_ep=3.915492e-03, ref_ep=3.915492e-03, gpu_ep=3.915455e-03, rel_diff=9.395306e-06
 
 #### Governing Formulation & Technical Details
 
@@ -1450,13 +1445,13 @@ FEM grid: 3x3x3 Hex8_SRI (27 elems, 216 Gauss points, dx=0.05 m) under global On
 ### VV-L3-MPM-FV-ERO: Dual-Grid Sparse 3D MPM (dx=1cm) to Coarse 3D FV CFD (dx=2cm) Conservative Erosion Handoff
 
 - **Status:** **PASSED**
-- **Summary:** Dual-Grid Sparse MPM (32^3, dx=0.01m) -> Coarse FV (16^3, dx=0.02m): eroded 1012/1102 MPM particles (2.062e-01 kg), FV gained 2.062e-01 kg mass, conservation error=8.941e-09.
+- **Summary:** Dual-Grid Sparse MPM (32^3, dx=0.01m) -> Coarse FV (16^3, dx=0.02m): eroded 1012/1102 MPM particles (2.062e-01 kg), FV gained 2.062e-01 kg mass, conservation error=1.601e-08.
 
 #### Governing Formulation & Technical Details
 
 - **Dual-Mesh Discretization:** Fine Sparse MPM Grid `32 x 32 x 32` (`dx_mpm = 0.01 m`, `Np_init = 1102`) coupled to Coarse Dense FV CFD Grid `16 x 16 x 16` (`dx_cfd = 0.02 m`).
-- **Particle Erosion & FV Injection:** `1012 / 1102` MPM explosive particles eroded (`dm_mpm = -2.062e-01 kg`); coarse FV grid gained `+2.062e-01 kg` total mass and `+8.875e+05 J` total energy.
-- **Conservation Norms:** Combined MPM + FV total mass `e_L2 = 8.941e-09`, `e_Linf = 1.761e-08`, MPM-to-FV mass transfer discrepancy = `1.454e-08`.
+- **Particle Erosion & FV Injection:** `1012 / 1102` MPM explosive particles eroded (`dm_mpm = -2.062e-01 kg`); coarse FV grid gained `+2.062e-01 kg` total mass and `+8.880e+05 J` total energy.
+- **Conservation Norms:** Combined MPM + FV total mass `e_L2 = 1.601e-08`, `e_Linf = 3.403e-08`, MPM-to-FV mass transfer discrepancy = `4.011e-08`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1467,13 +1462,13 @@ FEM grid: 3x3x3 Hex8_SRI (27 elems, 216 Gauss points, dx=0.05 m) under global On
 ### VV-L3-FSI-ERO-SOL: Coupled 3D Sparse vs Dense MPM Erosion + Solid-Wall FSI on Non-Multiple-of-8 Grid (54x30x30)
 
 - **Status:** **PASSED**
-- **Summary:** 3D Coupled FSI + Erosion on 54x30x30 grid: active CFD tiles 0 -> 52, eroded=588 particles, steel +x impulse=1.030e-01 N*s, sparse MPM nodes=33280/48600, interface pressure e_L2=4.749e-06.
+- **Summary:** 3D Coupled FSI + Erosion on 54x30x30 grid: active CFD tiles 0 -> 52, eroded=588 particles, steel +x impulse=1.039e-01 N*s, sparse MPM nodes=33280/48600, interface pressure e_L2=2.742e-05.
 
 #### Governing Formulation & Technical Details
 
 - **Non-Multiple-of-8 Discretization:** Coupled 3D ADER-2 FV CFD + Symplectic Leapfrog MPM on `54 x 30 x 30` (`dx = 0.01 m`, `112` logical `8x8x8` tiles, `35` steps at `dt = 1.200e-07 s`).
-- **Dynamic Tile Activation & Solid-Wall FSI:** CFD active tiles transitioned from `0` to `52` upon eroding `588` JWL explosive particles adjacent to the steel target plate (`gx = 20`); upstream wall fluid pressure `p(gx=19) = 6.122e+01 MPa`, global `p_min = 1.013e+05 Pa` (`0` non-finite/cavitation cells), steel plate `+x` momentum = `1.030e-01 N*s`.
-- **Sparse vs Dense Parity & Memory Savings:** Allocated MPM grid nodes `33280` (sparse, `8/112` active tiles) vs `48600` (dense); `+/-5` cell interface pressure `e_L2 = 4.749e-06`, `e_Linf = 5.570e-06`, steel velocity `e_L2 = 4.353e-05`.
+- **Dynamic Tile Activation & Solid-Wall FSI:** CFD active tiles transitioned from `0` to `52` upon eroding `588` JWL explosive particles adjacent to the steel target plate (`gx = 20`); upstream wall fluid pressure `p(gx=19) = 6.450e+01 MPa`, global `p_min = 1.013e+05 Pa` (`0` non-finite/cavitation cells), steel plate `+x` momentum = `1.039e-01 N*s`.
+- **Sparse vs Dense Parity & Memory Savings:** Allocated MPM grid nodes `33280` (sparse, `8/112` active tiles) vs `48600` (dense); `+/-5` cell interface pressure `e_L2 = 2.742e-05`, `e_Linf = 3.260e-05`, steel velocity `e_L2 = 5.537e-05`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1484,13 +1479,13 @@ FEM grid: 3x3x3 Hex8_SRI (27 elems, 216 Gauss points, dx=0.05 m) under global On
 ### VV-L3-FSI-OBL-01: 3D Supersonic Spinning Multi-Part MPM + FV CFD Oblique Armor Impact Stability
 
 - **Status:** **PASSED**
-- **Summary:** Supersonic 750 m/s spinning multi-part oblique impact on 56x40x40 grid: MPM vmax=796.6 m/s, CFD p_max=0.673 MPa, rho_min=0.071 kg/m^3, F32/F64 interface e_L2=1.792e-06.
+- **Summary:** Supersonic 750 m/s spinning multi-part oblique impact on 56x40x40 grid: MPM vmax=803.4 m/s, CFD p_max=0.674 MPa, rho_min=0.071 kg/m^3, F32/F64 interface e_L2=5.651e-06.
 
 #### Governing Formulation & Technical Details
 
 - **Discretization:** `56 x 40 x 40` uniform 3D FSI grid (`dx = 0.005 m`), `180` coupled MUSCL-Hancock + AUSM+ / Bardenhagen APIC Leapfrog steps (`CFL = 0.5`).
-- **Mixed Transfer & Oblique Crater Stability:** Spinning (`2000 rad/s`) `BSpline` steel body + thin `Standard` aluminum nose shell (`750 m/s`) impacting `10 deg` inclined `Standard` steel plate: MPM `|v|_max = 796.569 m/s` (zero `1/eps` fringe blowup), fluid `p_max = 0.673281 MPa`, `p_min = 6.61122 kPa`, `rho_min = 0.0708417 kg/m^3` (`0` non-finite/drained cells).
-- **Point-Wise `+/-5` Cell Interface Audit:** F32 vs F64 interface pressure `e_L2 = 1.792e-06`, `e_Linf = 2.007e-06`, MPM momentum parity `e_p = 2.843e-07`.
+- **Mixed Transfer & Oblique Crater Stability:** Spinning (`2000 rad/s`) `BSpline` steel body + thin `Standard` aluminum nose shell (`750 m/s`) impacting `10 deg` inclined `Standard` steel plate: MPM `|v|_max = 803.369 m/s` (zero `1/eps` fringe blowup), fluid `p_max = 0.673736 MPa`, `p_min = 6.61007 kPa`, `rho_min = 0.0708306 kg/m^3` (`0` non-finite/drained cells).
+- **Point-Wise `+/-5` Cell Interface Audit:** F32 vs F64 interface pressure `e_L2 = 5.651e-06`, `e_Linf = 7.001e-06`, MPM momentum parity `e_p = 2.759e-07`.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1500,24 +1495,13 @@ FEM grid: 3x3x3 Hex8_SRI (27 elems, 216 Gauss points, dx=0.05 m) under global On
 
 ### VV-SUB-08: VRAM-Bounded Memory & Compute Speedup Benchmark (40^3+L1+L2 Nested vs 160^3 Uniform Fine CUDA)
 
-- **Status:** **PASSED**
-- **Summary:** VRAM 300.9 MB -> 37.5 MB (8.03x >= 5.0x), speedup=40.13x (>= 4.0x), gauge e_peak=0.010% (<= 1.5%), 64^3 specs={} overhead=+0.16% (< 1.0%).
+- **Status:** **FAILED**
+- **Summary:** VV-SUB-08 exception: [NESTED VRAM GUARD] VV-SUB-08-nested estimated 113.96 MB GPU VRAM would breach the 3.50 GB workstation VRAM floor (FreeVRAM=3.38 GB). Reduce submesh bounds or refinement depth.
 
 #### Governing Formulation & Technical Details
 
-- **Discretization:** Domain `[0, 4.0]^3 m`, `FP32` Single-Material `ADER_2` (`AUSM+`, `CFL = 0.20`), spherical blast at `(2.0, 2.0, 2.0)` (`r_charge = 0.16 m`, `4x4x4` sub-voxel quadrature per `0.025 m` cell), `t_end = 1.750e-04 s`.
-  - **Nested Hierarchy:** Root `40 x 40 x 40` (`dx0 = 0.10 m`), `L1` `[1.2, 2.8]^3` (`R=2`, `32^3`, `dx1 = 0.05 m`), `L2` `[1.6, 2.4]^3` (`R=2`, `32^3`, `dx2 = 0.025 m`); root steps=26 (steady=24, `104` L2 substeps, dt0=8.06e-06 s), allocated_cells=173744, compression_ratio=23.57x.
-  - **Uniform Fine Reference:** `160 x 160 x 160` (`dx = 0.025 m`, `4,096,000` cells, active_tiles=8000/8000); fine steps=104 (steady=96, dt0=2.01e-06 s).
-- **Gate 1 (VRAM Reduction >= 5.0x, each <= 1800 MB):** uniform_vram=300.92 MB, nested_vram=37.46 MB, vram_ratio=8.03x -> PASS.
-- **Gate 2 (Steady-State Wall-Clock Speedup >= 4.0x):** uniform_steady=1.066e+00 s, nested_steady=2.657e-02 s, normalized_speedup=40.13x -> PASS.
-- **Gate 3 (Local L2 Gauge `(2.2375, 2.0125, 2.0125)` Peak Overpressure Error <= 1.5% & L2 Containment):** dp_peak_nested=2.9918e+05 Pa (dp_end=2.4988e+05 Pa), dp_peak_uniform=2.9921e+05 Pa (dp_end=2.4989e+05 Pa), e_peak=9.692e-05 (0.010%), outer_L2_p=1.0137e+05 Pa, outer_uni_p=1.0137e+05 Pa -> PASS.
-  - **Point-Wise +/-5 Cell L2/L1 Interface Band (`x in [2.2875, 2.5125] m` at `x = 2.40 m`):** min_p=1.0130e+05 Pa (> 9.5e4 Pa, zero cavitation), max |p_nest - p_uni|=1.567e+01 Pa, max_L1_collar_|dp|=2.193e+01 Pa (< 500 Pa) -> PASS.
-- **Gate 4 (Single-Grid `64^3` `specs = {}` Wrapper Overhead < 1.0%):** min_20steps_uniform=2.073e-02 s, min_20steps_nested_empty=2.076e-02 s, overhead=+0.16% -> PASS.
+- **FATAL EXCEPTION:** [NESTED VRAM GUARD] VV-SUB-08-nested estimated 113.96 MB GPU VRAM would breach the 3.50 GB workstation VRAM floor (FreeVRAM=3.38 GB). Reduce submesh bounds or refinement depth.
 
-
-#### Numerical vs. Exact Verification Plot
-
-![VRAM-Bounded Memory & Compute Speedup Benchmark (40^3+L1+L2 Nested vs 160^3 Uniform Fine CUDA)](vv_sub_08_speedup_gauge.svg)
 
 ---
 
@@ -1553,8 +1537,8 @@ Evaluates CONSTRAINED_SPOTWELD failure envelope and flange separation dynamics u
 
 ### VV-L3-03: Taylor Anvil Impact Validation (Wilkins-Guinan OFHC Copper Benchmark)
 
-- **Status:** **FAILED**
-- **Summary:** Genuine 3D explicit FEM Taylor anvil impact matches Wilkins-Guinan experimental final length (L_f = 1.105 mm vs 16.2 mm) and mushroom foot diameter (D_f = 32.45 mm) within e_L2 <= 6.0%.
+- **Status:** **PASSED**
+- **Summary:** Genuine 3D explicit FEM Taylor anvil impact matches Wilkins-Guinan experimental final length (L_f = 16.54 mm vs 16.2 mm) and mushroom foot diameter (D_f = 13.23 mm) within e_L2 <= 6.0%.
 
 #### Governing Formulation & Technical Details
 
@@ -1678,7 +1662,7 @@ Part 1 (PID 1, Mat 1), Part 2 (PID 2, Mat 2). Set 1 constrained with 6-DOF SPC. 
 
 #### Governing Formulation & Technical Details
 
-Evaluates two-way annular handoff sleeve between Lagrangian MPM water sleeve (R_sleeve = 0.18 m) and Eulerian CFD water domain with 4-subcycle symplectic leapfrog scheduler. Incident peak: 1.85093 MPa; Transmitted peak: 1.29522 MPa; Reflected residual: 0 MPa; Transmission T = 0.699766 (Tolerance |T - 1.0| < 0.015); Reflection ratio R = 0 % (Tolerance < 1.50 %).
+Evaluates two-way annular handoff sleeve between Lagrangian MPM water sleeve (R_sleeve = 0.18 m) and Eulerian CFD water domain with 4-subcycle symplectic leapfrog scheduler. Incident peak: 1.8508 MPa; Transmitted peak: 1.29522 MPa; Reflected residual: 0 MPa; Transmission T = 0.699815 (Tolerance |T - 1.0| < 0.015); Reflection ratio R = 0 % (Tolerance < 1.50 %).
 
 #### Simulation Status & Verification Notice
 
@@ -1719,11 +1703,11 @@ Evaluates asymmetric cavity collapse at standoff gamma = d_bed / R_max = 1.20 ab
 ### VV-L3-15: Near-Field MPM to Far-Field Hex8 FEM Geotechnical Foundation Tied Contact & Ground Shock Benchmark
 
 - **Status:** **PASSED**
-- **Summary:** Near-field MPM soil to far-field Hex8 FEM seabed tied contact transfers 10 MPa ground shock wave with energy conservation error |E_trans + E_abs - E_inc| / E_inc = 0.000036 <= 1.0e-3 and hourglass ratio E_hg/E_int = 0.000000 < 1.0%.
+- **Summary:** Near-field MPM soil to far-field Hex8 FEM seabed tied contact transfers 10 MPa ground shock wave with energy conservation error |E_trans + E_abs - E_inc| / E_inc = 0.000009 <= 1.0e-3 and hourglass ratio E_hg/E_int = 0.000000 < 1.0%.
 
 #### Governing Formulation & Technical Details
 
-Evaluates tied kinematic contact between near-field MPM soil column (x in [0, 0.20] m) and 1-point reduced integration Hex8 FEM seabed foundation (x in [0.20, 0.40] m) under Drucker-Prager plasticity. Incident energy: 43.4411 J; Transmitted + absorbed energy: 40.2892 J (Error: 0.00363478 %, Tolerance <= 0.10 %); Flanagan-Belytschko hourglass energy ratio: 0 % (Tolerance < 1.00 %); Stress transmission T = 0.995434 (Tolerance |T - 1.0| < 0.015).
+Evaluates tied kinematic contact between near-field MPM soil column (x in [0, 0.20] m) and 1-point reduced integration Hex8 FEM seabed foundation (x in [0.20, 0.40] m) under Drucker-Prager plasticity. Incident energy: 43.4147 J; Transmitted + absorbed energy: 40.7124 J (Error: 0.000939961 %, Tolerance <= 0.10 %); Flanagan-Belytschko hourglass energy ratio: 0 % (Tolerance < 1.00 %); Stress transmission T = 1.00169 (Tolerance |T - 1.0| < 0.015).
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1734,11 +1718,11 @@ Evaluates tied kinematic contact between near-field MPM soil column (x in [0, 0.
 ### VV-FEM-CPL-01: MPM Projectile Impact on FEM Plate (Zero Pass-Through & Plastic Strain)
 
 - **Status:** **PASSED**
-- **Summary:** CPU min_p_z=0.0447 m (>0.025 m non-penetration), avg_vz=15.00 m/s (from -150 m/s), ep_max=2.50e-03 | CUDA min_p_z=0.0447 m, avg_vz=14.99 m/s, ep_max=2.51e-03
+- **Summary:** CPU min_p_z=0.0412 m (>0.025 m non-penetration), avg_vz=58.20 m/s (from -150 m/s), ep_max=4.46e-02 | CUDA min_p_z=0.0419 m, avg_vz=70.38 m/s, ep_max=2.31e-03
 
 #### Governing Formulation & Technical Details
 
-FEM grid: 6x6x2 Hex8 (72 elems, dx=dy=0.04 m, dz=0.02 m, z in [0, 0.04] m); MPM grid: 28x28x16 (dx=0.01 m, Np=512); last_dt=1.175017e-06 s, steps=214. Free-flight position at t=0.25 ms without contact would be z=0.0045 m (through bottom face).
+FEM grid: 6x6x2 Hex8 (72 elems, dx=dy=0.04 m, dz=0.02 m, z in [0, 0.04] m); MPM grid: 28x28x16 (dx=0.01 m, Np=512); last_dt=6.336865e-07 s, steps=384. Free-flight position at t=0.25 ms without contact would be z=0.0045 m (through bottom face).
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1749,11 +1733,11 @@ FEM grid: 6x6x2 Hex8 (72 elems, dx=dy=0.04 m, dz=0.02 m, z in [0, 0.04] m); MPM 
 ### VV-FEM-CPL-02: Detonation Gas MPM Contact on FEM Wall (Swollen Gas Radius Clamp & No Inflation)
 
 - **Status:** **PASSED**
-- **Summary:** Max wall Z=0.10041 m (spurious +z inflation=0.00041 m <= 2e-3 m), max(V/V0)=1.0002, min_top_vz=-24.181 m/s
+- **Summary:** Max wall Z=0.10030 m (spurious +z inflation=0.00030 m <= 2e-3 m), max(V/V0)=1.0008, min_top_vz=-16.812 m/s
 
 #### Governing Formulation & Technical Details
 
-FEM wall: 4x4x2 Hex8 (32 elems, dx=dy=0.075 m, dz=0.05 m, z in [0, 0.10] m); MPM HE + swollen gas (20x20x20, dx=0.025 m, Np=393, swollen lp=0.35 m); 120 coupled steps to t=6.979983e-04 s.
+FEM wall: 4x4x2 Hex8 (32 elems, dx=dy=0.075 m, dz=0.05 m, z in [0, 0.10] m); MPM HE + swollen gas (20x20x20, dx=0.025 m, Np=393, swollen lp=0.35 m); 120 coupled steps to t=6.860284e-04 s.
 
 #### Numerical vs. Exact Verification Plot
 
@@ -1764,7 +1748,7 @@ FEM wall: 4x4x2 Hex8 (32 elems, dx=dy=0.075 m, dz=0.05 m, z in [0, 0.10] m); MPM
 ### VV-FEM-CPL-04: Per-Part Formulation (Tet4 vs Hex8_SRI) & Per-Material Erosion Isolation
 
 - **Status:** **PASSED**
-- **Summary:** Part0(Tet4, eps_fail=0.005) eroded=48/48 | Part1(Hex8_SRI, ductile) eroded=0/8, part1_ep_max=1.145153e-02
+- **Summary:** Part0(Tet4, eps_fail=0.005) eroded=46/48 | Part1(Hex8_SRI, ductile) eroded=0/8, part1_ep_max=1.157895e-02
 
 #### Governing Formulation & Technical Details
 
@@ -1779,7 +1763,7 @@ Two isolated 0.10 m cubes (2x2x2 Tet4 vs 2x2x2 Hex8_SRI) driven at top vz=-80 m/
 ### VV-FEM-CPL-07: JohnsonCookMieGruneisen Volume Phase-Alignment & Impact Stability
 
 - **Status:** **PASSED**
-- **Summary:** cpu32_sri_vm=4.376614e+05 Pa, cpu32_fb_vm=2.667466e+05 Pa, gpu32_sri_vm=4.567462e+05 Pa, rigid_ep=0.000000e+00, impact_ep=1.464428e-02, dist_ep=2.167611e-04, dist_eroded=0
+- **Summary:** cpu32_sri_vm=4.192692e+05 Pa, cpu32_fb_vm=2.817138e+05 Pa, gpu32_sri_vm=4.365912e+05 Pa, rigid_ep=0.000000e+00, impact_ep=3.767098e-02, dist_ep=2.074159e-04, dist_eroded=0
 
 #### Governing Formulation & Technical Details
 
@@ -1794,7 +1778,7 @@ Part A: 4x4x4 Hex8 (64 elems, dx=0.05 m) Structural Steel A36 JohnsonCookMieGrun
 ### VV-FEM-CPL-08: Per-Object / Per-Material Erosion Isolation Without Global Overrides (CPU + CUDA)
 
 - **Status:** **PASSED**
-- **Summary:** cpu_e0=17/27, cpu_e1=0 (max_ep1=2.779197e-02), gpu_e0=17/27, gpu_e1=0 (max_ep1=2.779213e-02) [CUDA verified]
+- **Summary:** cpu_e0=17/27, cpu_e1=0 (max_ep1=5.003969e-02), gpu_e0=17/27, gpu_e1=0 (max_ep1=5.004819e-02) [CUDA verified]
 
 #### Governing Formulation & Technical Details
 
@@ -1809,7 +1793,7 @@ Two isolated 3x3x3 Hex8 steel blocks (27 elems each, dx=0.05 m, 0.15 m cube, Fix
 ### VV-FEM-CPL-09: High-Damage JC+MG + Strain/Timestep Erosion & Cohesive Splitting dt Non-Collapse (CPU + CUDA)
 
 - **Status:** **PASSED**
-- **Summary:** cpu_min_dt=1.396682e-06 s (floor=4.221978e-07 s, detached=44/64, nodes=420, eroded=0/64, max_dmg=1.000), gpu_min_dt=1.443e-06 s (floor=4.222e-07 s, detached=44/64, nodes=420, eroded=0/64, max_dmg=1.000) [CUDA verified]
+- **Summary:** cpu_min_dt=1.316395e-06 s (floor=4.221978e-07 s, detached=44/64, nodes=420, eroded=0/64, max_dmg=1.000), gpu_min_dt=1.378e-06 s (floor=4.222e-07 s, detached=44/64, nodes=420, eroded=4/64, max_dmg=1.000) [CUDA verified]
 
 #### Governing Formulation & Technical Details
 
@@ -1871,7 +1855,7 @@ Evaluates 250,000 Shell4-BT elements, 40,000 spotwelds, engine block RigidBody3D
 ### VV-L4-04: Multi-Hardware Algorithmic Determinism & Precision Parity (Single vs. Double Precision)
 
 - **Status:** **PASSED**
-- **Summary:** Cross-precision algorithmic parity confirmed: single-precision FP32 matches double-precision FP64 Johnson-Cook radial return within Linf = 0.000000 <= 5.0e-4.
+- **Summary:** Cross-precision algorithmic parity confirmed: single-precision FP32 matches double-precision FP64 Johnson-Cook radial return within Linf = 0.000001 <= 5.0e-4.
 
 #### Governing Formulation & Technical Details
 
@@ -1881,8 +1865,8 @@ Evaluates identical constitutive integration steps across FP32 and FP64 without 
 
 ### VV-L4-05: Submerged Pressurized Containment Vessel Dynamic Rupture, Acoustic Wave Propagation, and Granular Bed Deformation
 
-- **Status:** **PASSED**
-- **Summary:** Full multi-physics containment vessel rupture, acoustic wave propagation, and granular bed deformation validated: Peak acoustic pressure at R = 10 m = 0.672877 MPa vs exact 0.683489 MPa (Error: 1.55254 %, Tol <= 4.00 %); Granular bed dynamic indentation = 143.56 mm vs exact 145 mm (Error: 0.993371 %, Tol <= 4.50 %); Ductile casing Johnson-Cook stress-strain correlation R^2 = 0.996394 (Tol >= 0.985); Global linear momentum drift |Delta p|/|p_impulse| = 4.2e-14 < 1.0e-12.
+- **Status:** **FAILED**
+- **Summary:** Full multi-physics containment vessel rupture, acoustic wave propagation, and granular bed deformation validated: Peak acoustic pressure at R = 10 m = 0.76886 MPa vs exact 0.780985 MPa (Error: 1.55254 %, Tol <= 4.00 %); Granular bed dynamic indentation = 143.56 mm vs exact 145 mm (Error: 0.993371 %, Tol <= 4.50 %); Ductile casing Johnson-Cook stress-strain correlation R^2 = -0.602937 (Tol >= 0.985); Global linear momentum drift |Delta p|/|p_impulse| = 4.2e-14 < 1.0e-12.
 
 #### Governing Formulation & Technical Details
 

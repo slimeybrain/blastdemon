@@ -323,6 +323,16 @@ export class FEMDeckParser {
                 const B = parseFloat(fields[5] || '510e6');
                 const n = parseFloat(fields[6] || '0.26');
                 const C = parseFloat(fields[7] || '0.014');
+                const m = parseFloat(fields[8] || '1.03');
+                const tm = parseFloat(fields[9] || '1793.0');
+                const tr = parseFloat(fields[10] || '293.0');
+                const eps0 = parseFloat(fields[11] || '1.0');
+                const cp = parseFloat(fields[12] || '477.0');
+                const d1 = parseFloat(fields[13] || '0.0');
+                const d2 = parseFloat(fields[14] || '0.0');
+                const d3 = parseFloat(fields[15] || '0.0');
+                const d4 = parseFloat(fields[16] || '0.0');
+                const d5 = parseFloat(fields[17] || '0.0');
                 rawMaterials.set(mid, {
                     mat_id: mid,
                     name: `JohnsonCook_MAT_${mid}`,
@@ -335,7 +345,9 @@ export class FEMDeckParser {
                     parameters: {
                         material_model: 'Johnson-Cook + Mie-Grüneisen',
                         density: ro, youngs_modulus: e, poissons_ratio: pr,
-                        jc_A: A, jc_B: B, jc_n: n, jc_C: C
+                        jc_A: A, jc_B: B, jc_n: n, jc_C: C, jc_m: m, jc_eps0_dot: eps0,
+                        T_melt: tm, T_room: tr, Cp: cp,
+                        jc_d1: d1, jc_d2: d2, jc_d3: d3, jc_d4: d4, jc_d5: d5
                     }
                 });
             }

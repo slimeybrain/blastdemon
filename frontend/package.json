@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "audit-model": "node tools/audit-model.mjs",
+    "audit:params": "node tools/audit-params.mjs",
     "test": "tsc --outDir .test-build --incremental false && node tests/run.mjs"
   },
   "devDependencies": {

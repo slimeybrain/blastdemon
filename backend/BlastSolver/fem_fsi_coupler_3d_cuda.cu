@@ -32,13 +32,14 @@ __global__ void kernel_rasterize_fem_elements_to_geom_3d(
     int nx, int ny, int nz,
     int ntx, int nty,
     float dx, float dy, float dz,
-    float xmin, float ymin, float zmin
+    float xmin, float ymin, float zmin,
+    bool erosion_venting = true
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= num_elements) return;
 
     const FEMElement3D<T>& elem = d_elements[idx];
-    if (elem.is_eroded) return;
+    if (erosion_venting && elem.is_eroded) return;
 
     const bool is_tet = isTet4Element(elem);
     const int nn = is_tet ? 4 : 8;
@@ -558,14 +559,15 @@ void launch_rasterize_fem_elements_to_geom_3d(
     int ntx, int nty,
     float dx, float dy, float dz,
     float xmin, float ymin, float zmin,
-    cudaStream_t stream
+    cudaStream_t stream,
+    bool erosion_venting
 ) {
     if (!d_nodes || !d_elements || num_elements <= 0) return;
     int threads = 256;
     int blocks = (num_elements + threads - 1) / threads;
     kernel_rasterize_fem_elements_to_geom_3d<T><<<blocks, threads, 0, stream>>>(
         d_nodes, d_elements, num_elements, d_geom, d_solid_vel,
-        nx, ny, nz, ntx, nty, dx, dy, dz, xmin, ymin, zmin
+        nx, ny, nz, ntx, nty, dx, dy, dz, xmin, ymin, zmin, erosion_venting
     );
 }
 
@@ -663,7 +665,7 @@ void FEMFSICoupler3DCUDA<T>::primeInitialGeometry() {
     // Delegate to the CFD solver's full FSI coupling stub, which allocates
     // d_geom, zeroes it, rasterizes surface facets, and records the uncovering
     // mask (but skips extrapolation because has_prev_mask is false at t=0).
-    m_fv_solver->coupleFSIWithFEMGPU(m_fem_solver);
+    m_fv_solver->coupleFSIWithFEMGPU(m_fem_solver, m_erosion_venting);
 
     // Synchronise so the host-side setGauges() cudaMemcpy sees valid data.
     cudaDeviceSynchronize();
@@ -702,7 +704,7 @@ void FEMFSICoupler3DCUDA<T>::executeGPUCoupling(T dt) {
     }
 
     // 3. Rasterize moving boundary facets and MPM debris into CFD geometry tiles and integrate fluid pressure
-    m_fv_solver->coupleFSIWithFEMGPU(m_fem_solver);
+    m_fv_solver->coupleFSIWithFEMGPU(m_fem_solver, m_erosion_venting);
 }
 
 template <typename T>
@@ -749,8 +751,8 @@ template class FEMFSICoupler3DCUDA<double>;
 template void launch_zero_fem_ext_forces_3d<float>(FEMNode3D<float>*, int, cudaStream_t);
 template void launch_zero_fem_ext_forces_3d<double>(FEMNode3D<double>*, int, cudaStream_t);
 
-template void launch_rasterize_fem_elements_to_geom_3d<float>(const FEMNode3D<float>*, const FEMElement3D<float>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t);
-template void launch_rasterize_fem_elements_to_geom_3d<double>(const FEMNode3D<double>*, const FEMElement3D<double>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t);
+template void launch_rasterize_fem_elements_to_geom_3d<float>(const FEMNode3D<float>*, const FEMElement3D<float>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t, bool);
+template void launch_rasterize_fem_elements_to_geom_3d<double>(const FEMNode3D<double>*, const FEMElement3D<double>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t, bool);
 
 template void launch_rasterize_fem_facets_to_geom_3d<float>(const FEMNode3D<float>*, const FEMFacet3D<float>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t);
 template void launch_rasterize_fem_facets_to_geom_3d<double>(const FEMNode3D<double>*, const FEMFacet3D<double>*, int, GeometryTile3D*, SolidVelocityTile3D*, int, int, int, int, int, float, float, float, float, float, float, cudaStream_t);

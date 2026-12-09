@@ -104,12 +104,13 @@ struct FEMVTKSnapshot3D {
     std::vector<uint8_t> types;         // num_cells
     std::vector<int32_t> material_id;   // num_cells
     std::vector<int32_t> part_id;       // num_cells
-    std::vector<int32_t> element_type;  // num_cells (0 = Solid Hex8, 1 = Truss, 2 = Beam)
+    std::vector<int32_t> element_type;  // num_cells (0 = Solid Hex8, 1 = Truss, 2 = Beam, 3 = Solid Tet4, 4 = Free Pinball Vertex)
     std::vector<float> von_mises;       // num_cells
     std::vector<float> plastic_strain;  // num_cells
     std::vector<float> pressure;        // num_cells
     std::vector<float> temperature;     // num_cells
     std::vector<float> damage;          // num_cells
+    std::vector<float> radius;          // num_cells (0 for mesh elements, R_pinball for VTK_VERTEX free debris)
     bool has_vel = true;
     bool has_disp = true;
     bool has_stress = true;
@@ -157,7 +158,23 @@ struct MPMVTKSnapshot3D {
     std::vector<uint8_t> obj_id;      // num_particles (1 B/particle UInt8)
     std::vector<uint8_t> material_id; // num_particles (1 B/particle UInt8)
     std::vector<uint8_t> particle_density; // num_particles (1 B/particle UInt8, 3x3x3 cell count)
+
+    // Optional per-particle failure/melt diagnostics (default OFF to keep VTU size unchanged).
+    bool has_failed = false;
+    bool has_melted = false;
+    bool has_jacobian = false;
+    std::vector<uint8_t> failed_flag;  // num_particles: 1 if has_failed or damage >= 0.99
+    std::vector<uint8_t> melted_flag;  // num_particles: 1 if T >= T_melt of the owning object's material (T_melt > T_room)
+    std::vector<float> jacobian;       // num_particles: J = V / V0
 };
+
+// Optional diagnostic outputs requested for an MPM snapshot extraction (all default OFF).
+struct MPMVTKDiagFlags {
+    bool failed = false;
+    bool melted = false;
+    bool jacobian = false;
+};
+
 
 void apply_mpm_bit_grooming(MPMVTKSnapshot3D& snap);
 

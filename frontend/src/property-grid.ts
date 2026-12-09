@@ -5,7 +5,7 @@
  * popover documentation tooltips, and mandatory model invalidation triggers.
  */
 
-import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getEntityStatsHTML, resolveMeshCounts, resolveMPMCounts, resolveFEMCounts, resolveGeometryCounts, resolveCouplerCounts, resolveTelemetryCounts, syncMPMMaterialParameters, getMaterialPresetDiff, formatMaterialSummary, MaterialPresetDiffItem, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS, getCompatibleMaterialsForNode, resolveSliceDomainBounds, canonicalizeQuantity, getSliceAxisLabel, resolveResourcePath, getLSDynaDeckMeta } from './state-manager.js';
+import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getEntityStatsHTML, resolveMeshCounts, resolveMPMCounts, resolveFEMCounts, resolveFEMObjectVoxelAndTopology, resolveLinkedFEMVoxelMesh, resolveGeometryCounts, resolveCouplerCounts, resolveTelemetryCounts, syncMPMMaterialParameters, getMaterialPresetDiff, formatMaterialSummary, MaterialPresetDiffItem, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS, getCompatibleMaterialsForNode, resolveSliceDomainBounds, canonicalizeQuantity, getSliceAxisLabel, resolveResourcePath, getLSDynaDeckMeta, parseParamBool } from './state-manager.js';
 import { Node, NodeType, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
 import { HostFileBrowserModal, FileFilterPreset, showRecentFoldersQuickMenu, recordRecentFolder } from './host-file-browser.js';
 import { GaugeManagerModal } from './gauge-manager-modal.js';
@@ -14,6 +14,7 @@ import { syncModelFEMSetup, FEMSetupConfig, FEMSectionType, syncFEMPartAndNodePa
 import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, getExplosiveCompositionTable, getConstitutiveModels, getPresetsForConstitutiveModel, getCategorizedPresetsForModel, getDefaultPresetForModel } from './mpm-presets.js';
 import { getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, showNodeDetailsModal, getSolverBadgeHTML, getSolverScope, shouldSkipNodeParameter, PARAMETER_DEFINITIONS, resolveModelContext } from './parameter-definitions.js';
 import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
+import { PARTICLE_DISTRIBUTION_OPTIONS_INHERITING, PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT, BOUNDARY_FILLING_OPTIONS_INHERITING, BOUNDARY_FILLING_OPTIONS_EXPLICIT, resolveParticleDistribution, resolveBoundaryFilling, resolveParticlePpc } from './particle-seeding.js';
 
 export const EXPLOSIVE_PRESETS: Record<string, Record<string, number>> = getExplosiveCompositionTable();
 
@@ -28,6 +29,11 @@ const NUMERIC_KEYS = new Set([
     'spatial_order', 'temporal_order', 'gamma', 'plot_stride', 'refresh_rate',
     'ascii_precision', 'step_interval', 'time_interval', 'downsample_stride', 'sampling_stride_steps',
     'external_probe_count', 'external_bounds_xmin', 'external_bounds_xmax', 'external_bounds_ymin', 'external_bounds_ymax', 'external_bounds_zmin', 'external_bounds_zmax',
+    'external_bounds_min_x', 'external_bounds_max_x', 'external_bounds_min_y', 'external_bounds_max_y', 'external_bounds_min_z', 'external_bounds_max_z',
+    'erosion_min_density', 'erosion_min_density_ratio', 'tessellation_max_edge',
+    'clip_z_min', 'clip_z_max', 'initial_velocity_x', 'initial_velocity_y', 'initial_velocity_z', 'initial_velocity_r',
+    'lysmer_cp', 'lysmer_cs', 'lysmer_normal_relaxation', 'lysmer_rho', 'lysmer_shear_relaxation', 'lysmer_tol',
+    'lysmer_x_min', 'lysmer_x_max', 'lysmer_y_min', 'lysmer_y_max', 'lysmer_z_min', 'lysmer_z_max',
     'telemetry_channel', 'telemetry_interval_ms', 'vtk_step_interval', 'fps',
     'nr', 'nz', 'min_r', 'max_r', 'min_z', 'max_z', 'explosive_x', 'explosive_y', 'explosive_z', 'explosive_radius', 'remap_radius', 'explosive_r',
     'charge_r', 'charge_z', 'charge_radius', 'charge_height', 'charge_aspect_ratio',
@@ -51,14 +57,13 @@ const NUMERIC_KEYS = new Set([
     'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z',
     'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus',
     'failure_strain', 'tensile_failure_stress', 'erosion_strain', 'erosion_stress',
-    'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp',
-    'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+    'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_eps0_dot', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'T_melt', 'T_room', 'Cp',
+    'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
     'mg_gamma0', 'mg_c0', 'mg_s',
     'ppc',
     'mpmParticleDiameter', 'mpmParticleSize', 'mpmParticleMinVal', 'mpmParticleMaxVal', 'mpmParticleOpacity', 'flip_blend',
-    'sdf_barrier_restitution', 'sdf_barrier_friction', 'sdf_barrier_skin',
     'dem_friction', 'dem_restitution', 'dem_contact_scale', 'dem_velocity_threshold',
-    'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'max_damage', 'contact_stiffness', 'contact_penalty_scale', 'friction_static', 'friction_kinetic', 'contact_damping', 'cohesive_fracture_energy', 'node_merge_tolerance',
+    'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'max_damage', 'failed_bulking_limit', 'crack_open_erosion_ratio', 'pinball_radius_scale', 'voxel_size', 'voxel_origin_x', 'voxel_origin_y', 'voxel_origin_z', 'shared_grid_id', 'contact_stiffness', 'contact_penalty_scale', 'friction_static', 'friction_kinetic', 'contact_damping', 'cohesive_fracture_energy', 'node_merge_tolerance',
     'mpm_particles_per_failed_element', 'material_heterogeneity', 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed', 'rebar_diameter', 'rebar_area', 'beamRadius', 'beam_radius', 'beam_area', 'diameter', 'cross_section_area', 'node1_x', 'node1_y', 'node1_z', 'node2_x', 'node2_y', 'node2_z', 'beamMinVal', 'beamMaxVal',
     'femMinVal', 'femMaxVal', 'femOpacity', 'femContourLevels', 'sliceContourLevels', 'beamContourLevels', 'mpmContourLevels', 'vacuum_density', 'vacuum_pressure', 'fsi_rho_vac', 'fsi_p_vac', 'uncovering_tolerance',
     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
@@ -2687,7 +2692,7 @@ export class PropertyGrid {
             table.className = 'property-table';
 
             const addLayerRow = (label: string, key: string, defVal: boolean = true) => {
-                const checked = node.parameters[key] !== undefined ? Boolean(node.parameters[key]) : defVal;
+                const checked = node.parameters[key] !== undefined ? parseParamBool(node.parameters[key], defVal) : defVal;
                 table.appendChild(this.createTableRow(label, this.createCheckbox(checked, (val) => {
                     this.updateDisplayParam(node, key, val);
                 })));
@@ -3874,25 +3879,56 @@ export class PropertyGrid {
             if (groupId === 'mesh_geom') {
                 const meshCounts = resolveMeshCounts(node, state ?? undefined);
                 if (meshCounts.dimension === '1D') {
-                    table.appendChild(this.createStatRow('Calculated 1D Cells', `${meshCounts.n_cells.toLocaleString()} cells`, '#38bdf8'));
+                    const r = this.createStatRow('Calculated 1D Cells', `${meshCounts.n_cells.toLocaleString()} cells`, '#38bdf8');
+                    r.dataset.meshStat = 'total';
+                    table.appendChild(r);
                 } else if (meshCounts.dimension === '2D') {
-                    table.appendChild(this.createStatRow('Calculated 2D Grid', `${meshCounts.nr} × ${meshCounts.nz} cells`, '#38bdf8'));
-                    table.appendChild(this.createStatRow('Total Grid Cells', `${meshCounts.totalCells.toLocaleString()} cells`, '#38bdf8'));
+                    const g = this.createStatRow('Calculated 2D Grid', `${meshCounts.nr} × ${meshCounts.nz} cells`, '#38bdf8');
+                    g.dataset.meshStat = 'grid';
+                    table.appendChild(g);
+                    const t = this.createStatRow('Total Grid Cells', `${meshCounts.totalCells.toLocaleString()} cells`, '#38bdf8');
+                    t.dataset.meshStat = 'total';
+                    table.appendChild(t);
                 } else if (meshCounts.dimension === '3D') {
-                    table.appendChild(this.createStatRow('Calculated 3D Grid', `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells`, '#38bdf8'));
-                    table.appendChild(this.createStatRow('Total Grid Cells', `${meshCounts.totalCells.toLocaleString()} cells`, '#38bdf8'));
-                    table.appendChild(this.createStatRow('Domain Bounds Box', `${(meshCounts.dim_x ?? 1).toFixed(3)} × ${(meshCounts.dim_y ?? 1).toFixed(3)} × ${(meshCounts.dim_z ?? 1).toFixed(3)} m`, '#cbd5e1'));
-                    table.appendChild(this.createStatRow('Domain Volume', `${(meshCounts.volume ?? 0).toFixed(4)} m³`, '#cbd5e1'));
+                    const femDomain = state?.nodes.find(n => n.type === 'FEMDomain3D');
+                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D');
+                    const isFEMVoxel = Boolean(femDomain && !state?.nodes.some(n => n.type === 'CFDSolver3D') && !mpmDomain);
+                    const g = this.createStatRow(isFEMVoxel ? 'Voxel Lattice Grid' : 'Calculated 3D Grid', `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells`, '#38bdf8');
+                    g.dataset.meshStat = 'grid';
+                    table.appendChild(g);
+                    const t = this.createStatRow(isFEMVoxel ? 'Total Lattice Voxels' : 'Total Grid Cells', `${meshCounts.totalCells.toLocaleString()} cells`, '#38bdf8');
+                    t.dataset.meshStat = 'total';
+                    table.appendChild(t);
+                    if (isFEMVoxel && femDomain) {
+                        const fCounts = resolveFEMCounts(femDomain, state ?? undefined);
+                        const topoLbl = (fCounts.elementTopology === 'Tet4_ANP' || fCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                        const fRow = this.createStatRow('Discretized FEM Elements', `${fCounts.totalElements.toLocaleString()} ${topoLbl} elements (${fCounts.objCount} bodies)`, '#4ade80');
+                        fRow.dataset.meshStat = 'fem_elements';
+                        table.appendChild(fRow);
+                    } else if (mpmDomain) {
+                        const mCounts = resolveMPMCounts(mpmDomain, state ?? undefined);
+                        const pRow = this.createStatRow('Discretized MPM Particles', `${(mCounts.connectedParticles ?? 0).toLocaleString()} particles (${mCounts.objCount} bodies)`, '#c084fc');
+                        pRow.dataset.meshStat = 'mpm_particles';
+                        table.appendChild(pRow);
+                    }
+                    const b = this.createStatRow('Domain Bounds Box', `${(meshCounts.dim_x ?? 1).toFixed(3)} × ${(meshCounts.dim_y ?? 1).toFixed(3)} × ${(meshCounts.dim_z ?? 1).toFixed(3)} m`, '#cbd5e1');
+                    b.dataset.meshStat = 'bounds';
+                    table.appendChild(b);
+                    const v = this.createStatRow('Domain Volume', `${(meshCounts.volume ?? 0).toFixed(4)} m³`, '#cbd5e1');
+                    v.dataset.meshStat = 'volume';
+                    table.appendChild(v);
                 }
             } else if (groupId === 'cfd_numerics') {
                 const meshCounts = resolveMeshCounts(node, state ?? undefined);
                 if (meshCounts.totalCells > 0) {
-                    table.appendChild(this.createStatRow('Eulerian Background Grid', `${meshCounts.totalCells.toLocaleString()} cells (${meshCounts.dimension})`, '#38bdf8'));
+                    const r = this.createStatRow('Eulerian Background Grid', `${meshCounts.totalCells.toLocaleString()} cells (${meshCounts.dimension})`, '#38bdf8');
+                    r.dataset.meshStat = 'cfd_cells';
+                    table.appendChild(r);
                 }
             } else if (groupId === 'mpm_seeding' || groupId === 'mpm_geom') {
                 if (groupId === 'mpm_seeding') {
                     const mpmCounts = resolveMPMCounts(node, state ?? undefined);
-                    const pRow = this.createStatRow('Discretized Particles', `${mpmCounts.estParticles?.toLocaleString()} pts (PPC = ${mpmCounts.ppc})`, '#c084fc');
+                    const pRow = this.createStatRow('Discretized Particles', `${mpmCounts.estParticles?.toLocaleString()} particles (PPC = ${mpmCounts.ppc})`, '#c084fc');
                     pRow.dataset.mpmStat = 'particles';
                     table.appendChild(pRow);
                     const sRow = this.createStatRow('Particle Grid Spacing', `${((mpmCounts.p_dx ?? 0.01) * 1000).toFixed(2)} mm`, '#4ec9b0');
@@ -3907,25 +3943,53 @@ export class PropertyGrid {
                 }
             } else if (groupId === 'mpm_numerics') {
                 const mpmCounts = resolveMPMCounts(node, state ?? undefined);
-                table.appendChild(this.createStatRow('Connected MPM Bodies', `${mpmCounts.objCount} objects`, '#c084fc'));
-                table.appendChild(this.createStatRow('Total Active Particles', `${(mpmCounts.connectedParticles ?? 0).toLocaleString()} particles`, '#c084fc'));
-                table.appendChild(this.createStatRow('Est. Particle VRAM', `${(mpmCounts.totalVramMB ?? 0).toFixed(2)} MB`, '#38bdf8'));
+                const bRow = this.createStatRow('Connected MPM Bodies', `${mpmCounts.objCount} objects`, '#c084fc');
+                bRow.dataset.mpmDomainStat = 'bodies';
+                table.appendChild(bRow);
+                const pRow = this.createStatRow('Total Active Particles', `${(mpmCounts.connectedParticles ?? 0).toLocaleString()} particles`, '#c084fc');
+                pRow.dataset.mpmDomainStat = 'particles';
+                table.appendChild(pRow);
+                const vRow = this.createStatRow('Est. Particle VRAM', `${(mpmCounts.totalVramMB ?? 0).toFixed(2)} MB`, '#38bdf8');
+                vRow.dataset.mpmDomainStat = 'vram';
+                table.appendChild(vRow);
             } else if (groupId === 'fem_geom') {
                 const femCounts = resolveFEMCounts(node, state ?? undefined);
-                table.appendChild(this.createStatRow('Discretized Elements', `${femCounts.numElements.toLocaleString()} elements`, '#4ade80'));
-                table.appendChild(this.createStatRow('Structural Nodal Points', `${femCounts.numNodes.toLocaleString()} nodes`, '#4ade80'));
-                table.appendChild(this.createStatRow('Element Spacing / Dimensions', `${((femCounts.dx ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dy ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dz ?? 0.01) * 1000).toFixed(2)} mm`, '#38bdf8'));
-                table.appendChild(this.createStatRow('Discretized Body Volume', `${(femCounts.volume ?? 0).toFixed(6)} m³`, '#cbd5e1'));
-                table.appendChild(this.createStatRow('Est. FEM VRAM Footprint', `${(femCounts.vramMB ?? 0).toFixed(2)} MB`, '#38bdf8'));
-            } else if (groupId === 'fem_numerics' || groupId === 'fem_damage') {
+                const topoLbl = (femCounts.elementTopology === 'Tet4_ANP' || femCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                const eRow = this.createStatRow('Discretized Elements', `${femCounts.numElements.toLocaleString()} ${topoLbl} elements${femCounts.isVoxelized ? ' (Voxel)' : ''}`, '#4ade80');
+                eRow.dataset.femStat = 'elements';
+                table.appendChild(eRow);
+                const nRow = this.createStatRow('Structural Nodal Points', `${femCounts.numNodes.toLocaleString()} nodes`, '#4ade80');
+                nRow.dataset.femStat = 'nodes';
+                table.appendChild(nRow);
+                const dRow = this.createStatRow('Element Spacing / Dimensions', `${((femCounts.dx ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dy ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dz ?? 0.01) * 1000).toFixed(2)} mm`, '#38bdf8');
+                dRow.dataset.femStat = 'spacing';
+                table.appendChild(dRow);
+                const volRow = this.createStatRow('Discretized Body Volume', `${(femCounts.volume ?? 0).toFixed(6)} m³`, '#cbd5e1');
+                volRow.dataset.femStat = 'volume';
+                table.appendChild(volRow);
+                const mRow = this.createStatRow('Est. FEM VRAM Footprint', `${(femCounts.vramMB ?? 0).toFixed(2)} MB`, '#38bdf8');
+                mRow.dataset.femStat = 'vram';
+                table.appendChild(mRow);
+            } else if (groupId === 'fem_numerics' || groupId === 'fem_damage' || groupId === 'fem_global_disc') {
                 const femCounts = resolveFEMCounts(node, state ?? undefined);
-                if (groupId === 'fem_numerics') {
-                    table.appendChild(this.createStatRow('Connected Structural Bodies', `${femCounts.objCount} bodies`, '#4ade80'));
-                    table.appendChild(this.createStatRow('Total Finite Elements', `${femCounts.totalElements.toLocaleString()} elements`, '#4ade80'));
-                    table.appendChild(this.createStatRow('Estimated Total Nodes', `~${femCounts.totalNodes.toLocaleString()} nodes`, '#4ade80'));
-                    table.appendChild(this.createStatRow('Est. Total FEM VRAM', `${(femCounts.totalVramMB ?? 0).toFixed(2)} MB`, '#38bdf8'));
+                const topoLbl = (femCounts.elementTopology === 'Tet4_ANP' || femCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                if (groupId === 'fem_numerics' || groupId === 'fem_global_disc') {
+                    const bRow = this.createStatRow('Connected Structural Bodies', `${femCounts.objCount} bodies`, '#4ade80');
+                    bRow.dataset.femDomainStat = 'bodies';
+                    table.appendChild(bRow);
+                    const eRow = this.createStatRow('Total Finite Elements', `${femCounts.totalElements.toLocaleString()} ${topoLbl} elements`, '#4ade80');
+                    eRow.dataset.femDomainStat = 'elements';
+                    table.appendChild(eRow);
+                    const nRow = this.createStatRow('Estimated Total Nodes', `~${femCounts.totalNodes.toLocaleString()} nodes`, '#4ade80');
+                    nRow.dataset.femDomainStat = 'nodes';
+                    table.appendChild(nRow);
+                    const vRow = this.createStatRow('Est. Total FEM VRAM', `${(femCounts.totalVramMB ?? 0).toFixed(2)} MB`, '#38bdf8');
+                    vRow.dataset.femDomainStat = 'vram';
+                    table.appendChild(vRow);
                 } else if (groupId === 'fem_damage' && femCounts.convertToMpm) {
-                    table.appendChild(this.createStatRow('Potential Debris Particles', `${femCounts.maxDebrisParticles.toLocaleString()} particles (${femCounts.mpmParticlesPerElem} pts/elem)`, '#eab308'));
+                    const dRow = this.createStatRow('Potential Debris Particles', `${femCounts.maxDebrisParticles.toLocaleString()} particles (${femCounts.mpmParticlesPerElem} pts/elem)`, '#eab308');
+                    dRow.dataset.femDomainStat = 'debris';
+                    table.appendChild(dRow);
                 }
             } else if (groupId === 'dyna_import') {
                 const femCounts = resolveFEMCounts(node, state ?? undefined);
@@ -3955,7 +4019,7 @@ export class PropertyGrid {
                 const cCounts = resolveCouplerCounts(node, state ?? undefined);
                 table.appendChild(this.createStatRow('Coupled Fluid Grid', `${cCounts.fluidCells.toLocaleString()} Eulerian cells`, '#38bdf8'));
                 if (node.type === 'FEMFSICoupler3D') {
-                    table.appendChild(this.createStatRow('Coupled Solid Structure', `${cCounts.solidElements.toLocaleString()} Hex8 elements`, '#4ade80'));
+                    table.appendChild(this.createStatRow('Coupled Solid Structure', `${cCounts.solidElements.toLocaleString()} FEM elements`, '#4ade80'));
                 } else {
                     table.appendChild(this.createStatRow('Coupled Solid Structure', `${cCounts.solidParticles.toLocaleString()} MPM particles`, '#c084fc'));
                 }
@@ -3972,14 +4036,24 @@ export class PropertyGrid {
                     const m = resolveMPMCounts(n, state);
                     totalMpm += m.estParticles ?? 0;
                 });
-                table.appendChild(this.createStatRow('Discretized Particles in Model', `${totalMpm.toLocaleString()} particles`, '#c084fc'));
+                const pRow = this.createStatRow('Discretized MPM Particles', `${totalMpm.toLocaleString()} particles`, '#c084fc');
+                pRow.dataset.vpStat = 'mpm_particles';
+                table.appendChild(pRow);
             } else if (groupId === 'vp_fem') {
                 let totalFem = 0;
-                state?.nodes.filter(n => n.type === 'FEMObject3D').forEach(n => {
-                    const f = resolveFEMCounts(n, state);
-                    totalFem += f.numElements;
+                const femDomains = state?.nodes.filter(n => n.type === 'FEMDomain3D') || [];
+                const femSources = femDomains.length > 0
+                    ? femDomains
+                    : (state?.nodes.filter(n => n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMBeam3D' || n.type === 'FEMRebar3D') || []);
+                let topoLbl = 'Hex8';
+                femSources.forEach(n => {
+                    const f = resolveFEMCounts(n, state ?? undefined);
+                    totalFem += (f.totalElements || f.numElements);
+                    if (f.elementTopology === 'Tet4_ANP' || f.elementTopology === 'Tet4') topoLbl = 'Tet4';
                 });
-                table.appendChild(this.createStatRow('Structural Elements in Model', `${totalFem.toLocaleString()} Hex8 elements`, '#4ade80'));
+                const eRow = this.createStatRow('Structural FEM Elements', `${totalFem.toLocaleString()} ${topoLbl} elements`, '#4ade80');
+                eRow.dataset.vpStat = 'fem_elements';
+                table.appendChild(eRow);
             }
 
             const owningModel = this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel();
@@ -3993,7 +4067,15 @@ export class PropertyGrid {
             }
 
             for (const param of params) {
-                const widget = this.createWidgetForParam(node, param.key, param.value);
+                let displayValue = param.value;
+                if (node.type === 'FEMDomain3D' && param.key === 'voxel_size' && state) {
+                    const linkedMesh = resolveLinkedFEMVoxelMesh(state, node);
+                    const gridCs = Number(linkedMesh?.parameters?.cell_size ?? 0);
+                    if (linkedMesh && gridCs > 0) {
+                        displayValue = gridCs;
+                    }
+                }
+                const widget = this.createWidgetForParam(node, param.key, displayValue);
                 const info = getParameterInfo(param.key, node.type);
                 let labelText = info?.label || param.label || this.formatKeyToLabel(param.key);
                 if (isHarbourModel) {
@@ -4004,6 +4086,40 @@ export class PropertyGrid {
                 const row = this.createTableRow(labelText, widget, param.key, node.type, info?.unit);
                 if (node.type === 'Material') {
                     this.applyRowModifiedState(row, matDiffMap.get(param.key), node);
+                } else if (node.type === 'FEMObject3D' && param.key === 'voxel_size') {
+                    const valueCell = row.querySelector('.property-value-cell');
+                    if (valueCell) {
+                        const rawV = Number(param.value ?? 0);
+                        const { voxelH } = resolveFEMObjectVoxelAndTopology(node, state ?? undefined);
+                        const hint = document.createElement('div');
+                        hint.dataset.femObjStat = 'voxel_inherit';
+                        hint.style.cssText = 'font-size: 10px; margin-top: 2px; font-family: "JetBrains Mono", monospace;';
+                        if (!(rawV > 1e-9)) {
+                            if (voxelH > 1e-9) {
+                                const mmStr = `${Number((voxelH * 1000).toPrecision(4))} mm`;
+                                hint.style.color = '#38bdf8';
+                                hint.textContent = `0 = Inherit (${voxelH} m / ${mmStr} from FEM Voxel Grid)`;
+                            } else {
+                                hint.style.color = '#94a3b8';
+                                hint.textContent = '0 = Structured nx×ny×nz (no Voxel Grid)';
+                            }
+                        } else {
+                            const mmStr = `${Number((rawV * 1000).toPrecision(4))} mm`;
+                            hint.style.color = '#4ade80';
+                            hint.textContent = `Per-body override (${mmStr}) · set 0 to inherit`;
+                        }
+                        valueCell.appendChild(hint);
+                    }
+                } else if (node.type === 'FEMDomain3D' && param.key === 'voxel_size' && state) {
+                    const linkedMesh = resolveLinkedFEMVoxelMesh(state, node);
+                    const valueCell = row.querySelector('.property-value-cell');
+                    if (linkedMesh && valueCell) {
+                        const hint = document.createElement('div');
+                        hint.style.cssText = 'font-size: 10px; margin-top: 2px; color: #38bdf8; font-family: "JetBrains Mono", monospace;';
+                        const gridName = linkedMesh.parameters?.name || linkedMesh.id;
+                        hint.textContent = `Synced 1:1 with ${gridName} cell_size`;
+                        valueCell.appendChild(hint);
+                    }
                 }
                 table.appendChild(row);
             }
@@ -5054,21 +5170,21 @@ export class PropertyGrid {
             'z_max_bc': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'left_bc': node.type === 'DomainMesh' ? ['Reflecting'] : ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'right_bc': node.type === 'DomainMesh' ? ['Transmitting', 'Reflecting', 'Terminate'] : ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_x_min': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_x_max': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_y_min': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_y_max': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_x_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_x_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_y_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_y_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'bc_r_min': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'bc_r_max': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_z_min': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_z_max': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_z_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_z_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'coordinate_system': ['Axisymmetric', 'Cartesian'],
             'device': ['cuda', 'cpu'],
             'precision': ['single', 'double'],
             'integration_scheme': ['OnePointFB', 'OnePointKF', 'FullGauss8', 'SelectiveReduced'],
             'hourglass_model': ['FlanaganBelytschkoStiffness', 'FlanaganBelytschkoViscous', 'KosloffFrazier'],
             'erosion_source': ['Inherit Material', 'Override Object'],
-            'contact_search_method': ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)'],
+            'contact_search_method': ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)', 'Element Pinball (Eroding Self-Contact)'],
             'trigger_type': ['Step Interval', 'Time Interval'],
             'composition': [...Object.keys(EXPLOSIVE_PRESETS).sort(), 'Custom'],
             'init_mode': node.type === 'CFDSolver'
@@ -5097,11 +5213,10 @@ export class PropertyGrid {
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
-            'particle_distribution': ['Cartesian', 'Hexagonal', 'Jittered', 'BlueNoise'],
-            'boundary_filling': ['Stairstepped', 'Partial'],
+            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
+            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
             'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
-            'enable_sdf_barrier': ['Enabled', 'Disabled'],
             'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
             'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
             'velocity_group': ['Independent (Auto)', 'Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
@@ -5109,6 +5224,9 @@ export class PropertyGrid {
             'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
             'enable_impact_welding': ['Disabled', 'Enabled'],
             'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
+            'mpm_formulation': (node.type === 'Material')
+                ? ['Default', 'Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)']
+                : ['Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)'],
             'enable_frictional_heating': ['Disabled', 'Enabled'],
             'enable_thermal_conduction': ['Disabled', 'Enabled'],
             'bardenhagen_initial_tie': ['Disabled', 'Enabled'],
@@ -5118,9 +5236,11 @@ export class PropertyGrid {
             'shape_type': node.type === 'FEMObject3D' ? ['Box', 'Cylinder', 'Plate', 'STL', 'LS-DYNA File'] : (node.type === 'MPMObject3D' ? ['Box', 'Sphere', 'Cylinder', 'STL'] : ['Rectangle', 'Circle']),
             'anisotropy_axis': ['X', 'Y', 'Z', 'Custom'],
             'mesh_source': ['Box Generator', 'Cylinder Generator', 'Plate Generator', 'STL File', 'LS-DYNA Keyword File'],
-            'element_topology': ['Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP'],
+            'element_topology': node.type === 'FEMDomain3D'
+                ? ['Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP']
+                : ['Inherit Domain', 'Hex8', 'Hex8_SRI', 'Hex8_FullGauss8', 'Tet4', 'Tet4_ANP'],
             'space_time_scheme': (node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D') ? 
-                ['Leapfrog', 'RK2', 'USL', 'USF'] : 
+                ['Leapfrog', 'RK2'] : 
                 ['MUSCL-Hancock (2nd-Order Space/Time)', 'ADER-2 (2nd-Order Space/Time)', 'ADER-3 (3rd-Order Space/Time)'],
             'undex_coupling_method': ['ZonalHybrid MPM FV FEM', 'Eulerian Multimaterial FSI', 'One-Way Acoustic Impedance', 'LocalCurvedDAA', 'HighFidelityCFD', 'ZonalHybrid_MPM_FV_FEM'],
             'seabed_mesh_type': ['Pure_FV', 'Hybrid_MPM_Crater_FEM_FarField', 'Full_Domain_MPM', 'Local_Crater_MPM', 'Pure_Hex8_FEM', 'Pure_MPM', 'Rigid Acoustic Boundary'],
@@ -5265,7 +5385,14 @@ export class PropertyGrid {
         }
 
         if (typeof value === 'number' || NUMERIC_KEYS.has(key)) {
-            const isInt = Number.isInteger(Number(value)) && (key.startsWith('n') || key.includes('order') || key.includes('step') || key.includes('threads') || key === 'amr_tile_size' || key === 'plot_stride');
+            const INTEGER_PARAM_KEYS = new Set([
+                'nx', 'ny', 'nz', 'nr', 'num_cells', 'num_steps', 'num_substeps',
+                'ppc', 'nearfield_ppc', 'charge_ppc', 'amr_tile_size', 'plot_stride',
+                'max_steps', 'max_iterations', 'submesh_ratio', 'compression_level',
+                'spatial_order', 'temporal_order', 'threads', 'num_threads', 'burn_zone_cells',
+                'weibull_seed', 'random_seed'
+            ]);
+            const isInt = INTEGER_PARAM_KEYS.has(key) || key.startsWith('num_') || key.endsWith('_order') || key.endsWith('_threads');
             const input = document.createElement('input');
             input.type = 'number';
             input.className = 'property-input number-input';
@@ -5283,6 +5410,55 @@ export class PropertyGrid {
             input.addEventListener('input', commit);
             input.addEventListener('change', commit);
             input.addEventListener('blur', commit);
+
+            if (key === 'ppc') {
+                const isMpmObj = node.type === 'MPMObject3D' || node.type === 'MPMObject2D';
+                input.min = isMpmObj ? '0' : '1';
+                input.step = '1';
+                input.title = isMpmObj ? '0 = Default (Inherit MPM Domain PPC); >= 1 overrides Domain PPC' : '';
+                const wrapper = document.createElement('div');
+                wrapper.style.display = 'flex';
+                wrapper.style.flexDirection = 'column';
+                wrapper.style.gap = '4px';
+                wrapper.style.width = '100%';
+                wrapper.appendChild(input);
+
+                const chipRow = document.createElement('div');
+                chipRow.style.display = 'flex';
+                chipRow.style.gap = '4px';
+                chipRow.style.flexWrap = 'wrap';
+                const is2D = node.type.includes('2D');
+                const presets: number[] = isMpmObj
+                    ? (is2D ? [0, 1, 4, 9, 16] : [0, 1, 8, 27, 64])
+                    : (is2D ? [1, 4, 9, 16] : [1, 8, 27, 64]);
+                presets.forEach(preset => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = preset === 0 ? 'Default' : `${preset}`;
+                    btn.title = preset === 0
+                        ? 'Inherit MPM Domain PPC (0)'
+                        : (is2D
+                            ? `${preset} pts/cell (${Math.round(Math.sqrt(preset))}×${Math.round(Math.sqrt(preset))})`
+                            : `${preset} pts/cell (${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))})`);
+                    btn.style.padding = '2px 6px';
+                    btn.style.fontSize = '10px';
+                    btn.style.fontWeight = '600';
+                    btn.style.background = '#2a2d2e';
+                    btn.style.color = preset === 0 ? '#c084fc' : '#94a3b8';
+                    btn.style.border = '1px solid #444';
+                    btn.style.borderRadius = '3px';
+                    btn.style.cursor = 'pointer';
+                    btn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        input.value = String(preset);
+                        this.updateNodeParam(node, key, preset);
+                    });
+                    chipRow.appendChild(btn);
+                });
+                wrapper.appendChild(chipRow);
+                return wrapper;
+            }
 
             if (key === 'scale_x' && (node.type === 'STLGeometry' || (node.type === 'MPMObject3D' && node.parameters?.shape_type === 'STL'))) {
                 const wrapper = document.createElement('div');
@@ -6423,7 +6599,7 @@ export class PropertyGrid {
                     if (node.parameters['detonation_energy'] === undefined) updates['detonation_energy'] = 4.29e6;
                 }
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (key === 'space_time_scheme') {
@@ -6445,14 +6621,10 @@ export class PropertyGrid {
                 updates['temporal_order'] = t_order;
             }
         } else if (node.type === 'FEMObject3D' && (key === 'shape_type' || key === 'mesh_source')) {
-            const curTopo = node.parameters['element_topology'];
-            const isHexOrUnset = !curTopo || curTopo === 'Hex8' || curTopo === 'Hex8_SRI' || curTopo === 'Hex8_FullGauss8';
             if (key === 'shape_type') {
-                updates['mesh_source'] = value === 'Cylinder' ? 'Cylinder Generator' : (value === 'STL' ? 'STL File' : (value === 'Plate' ? 'Plate Generator' : (value === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator')));
-                if (value === 'STL' && isHexOrUnset) updates['element_topology'] = 'Tet4_ANP';
+                updates['mesh_source'] = value === 'Cylinder' ? 'Cylinder Generator' : (value === 'Sphere' ? 'Sphere Generator' : (value === 'STL' ? 'STL File' : (value === 'Plate' ? 'Plate Generator' : (value === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator'))));
             } else if (key === 'mesh_source') {
-                updates['shape_type'] = value === 'Cylinder Generator' ? 'Cylinder' : (value === 'STL File' ? 'STL' : (value === 'Plate Generator' ? 'Plate' : (value === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')));
-                if (value === 'STL File' && isHexOrUnset) updates['element_topology'] = 'Tet4_ANP';
+                updates['shape_type'] = value === 'Cylinder Generator' ? 'Cylinder' : (value === 'Sphere Generator' ? 'Sphere' : (value === 'STL File' ? 'STL' : (value === 'Plate Generator' ? 'Plate' : (value === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box'))));
             }
         } else if (node.type === 'MPMObject3D' && ((key === 'shape_type' && value === 'STL') || (key === 'origin_mode' && value === 'CAD Origin'))) {
             if (key === 'shape_type' && value === 'STL') {
@@ -6513,7 +6685,7 @@ export class PropertyGrid {
             'enable_heterogeneity', 'enable_anisotropy',
             'erosion_source', 'enable_strain_erosion', 'enable_stress_erosion', 'enable_damage_erosion', 'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid',
             'kc_auto_generate', 'directional_crack_band', 'enable_directional_crack_band',
-            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_crack_splitting', 'enable_dem_contact', 'dem_contact_mode',
+            'contact_method', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation', 'enable_dem_contact', 'dem_contact_mode',
             'export_fem', 'export_mpm', 'export_mpm_density_grid', 'export_stl_faces', 'tessellate_stl_faces',
             'showFEMMesh', 'showMPMParticles', 'showRebar', 'showBeams', 'show_stl', 'show_gauges',
             'water_discretization_mode', 'seabed_mesh_type', 'roi_enabled', 'trigger_type'
@@ -6577,6 +6749,28 @@ export class PropertyGrid {
                 valEl.textContent = `${(meshCounts.volume ?? 0).toFixed(4)} m³`;
             }
         });
+
+        if (targetNode.type === 'FEMObject3D') {
+            const vHint = this.rootElement.querySelector('[data-fem-obj-stat="voxel_inherit"]') as HTMLElement | null;
+            if (vHint) {
+                const rawV = Number(targetNode.parameters?.['voxel_size'] ?? 0);
+                const { voxelH } = resolveFEMObjectVoxelAndTopology(targetNode, state ?? undefined);
+                if (!(rawV > 1e-9)) {
+                    if (voxelH > 1e-9) {
+                        const mmStr = `${Number((voxelH * 1000).toPrecision(4))} mm`;
+                        vHint.style.color = '#38bdf8';
+                        vHint.textContent = `0 = Inherit (${voxelH} m / ${mmStr} from FEM Voxel Grid)`;
+                    } else {
+                        vHint.style.color = '#94a3b8';
+                        vHint.textContent = '0 = Structured nx×ny×nz (no Voxel Grid)';
+                    }
+                } else {
+                    const mmStr = `${Number((rawV * 1000).toPrecision(4))} mm`;
+                    vHint.style.color = '#4ade80';
+                    vHint.textContent = `Per-body override (${mmStr}) · set 0 to inherit`;
+                }
+            }
+        }
 
         // 3. Live-update Material non-standard parameter row highlights and preset dropdown
         if (targetNode.type === 'Material') {
@@ -6721,16 +6915,78 @@ export class PropertyGrid {
                 this.syncSliceControlsInPlace(slice);
             }
         }
-        if (node && (node.type === 'MPMObject3D' || node.type === 'MPMObject2D')) {
-            const pRow = this.rootElement.querySelector('[data-mpm-stat="particles"] td:last-child');
-            const sRow = this.rootElement.querySelector('[data-mpm-stat="spacing"] td:last-child');
-            const mRow = this.rootElement.querySelector('[data-mpm-stat="memory"] td:last-child');
-            if (pRow || sRow || mRow) {
-                const state = this.stateManager.getCurrentState();
-                const mpmCounts = resolveMPMCounts(node, state ?? undefined);
-                if (pRow) pRow.textContent = `${mpmCounts.estParticles?.toLocaleString()} pts (PPC = ${mpmCounts.ppc})`;
-                if (sRow) sRow.textContent = `${((mpmCounts.p_dx ?? 0.01) * 1000).toFixed(2)} mm`;
-                if (mRow) mRow.textContent = `RAM ${(mpmCounts.ramMB ?? 0).toFixed(2)} MB · VRAM ${(mpmCounts.vramMB ?? 0).toFixed(2)} MB`;
+        if (node) {
+            const state = this.stateManager.getCurrentState();
+            if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
+                const pRow = this.rootElement.querySelector('[data-mpm-stat="particles"] td:last-child');
+                const sRow = this.rootElement.querySelector('[data-mpm-stat="spacing"] td:last-child');
+                const mRow = this.rootElement.querySelector('[data-mpm-stat="memory"] td:last-child');
+                if (pRow || sRow || mRow) {
+                    const mpmCounts = resolveMPMCounts(node, state ?? undefined);
+                    if (pRow) pRow.textContent = `${mpmCounts.estParticles?.toLocaleString()} particles (PPC = ${mpmCounts.ppc})`;
+                    if (sRow) sRow.textContent = `${((mpmCounts.p_dx ?? 0.01) * 1000).toFixed(2)} mm`;
+                    if (mRow) mRow.textContent = `RAM ${(mpmCounts.ramMB ?? 0).toFixed(2)} MB · VRAM ${(mpmCounts.vramMB ?? 0).toFixed(2)} MB`;
+                }
+            } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
+                const bRow = this.rootElement.querySelector('[data-mpm-domain-stat="bodies"] td:last-child');
+                const pRow = this.rootElement.querySelector('[data-mpm-domain-stat="particles"] td:last-child');
+                const vRow = this.rootElement.querySelector('[data-mpm-domain-stat="vram"] td:last-child');
+                if (bRow || pRow || vRow) {
+                    const mpmCounts = resolveMPMCounts(node, state ?? undefined);
+                    if (bRow) bRow.textContent = `${mpmCounts.objCount} objects`;
+                    if (pRow) pRow.textContent = `${(mpmCounts.connectedParticles ?? 0).toLocaleString()} particles`;
+                    if (vRow) vRow.textContent = `${(mpmCounts.totalVramMB ?? 0).toFixed(2)} MB`;
+                }
+            } else if (node.type === 'FEMObject3D') {
+                const eRow = this.rootElement.querySelector('[data-fem-stat="elements"] td:last-child');
+                const nRow = this.rootElement.querySelector('[data-fem-stat="nodes"] td:last-child');
+                const dRow = this.rootElement.querySelector('[data-fem-stat="spacing"] td:last-child');
+                const volRow = this.rootElement.querySelector('[data-fem-stat="volume"] td:last-child');
+                const vRow = this.rootElement.querySelector('[data-fem-stat="vram"] td:last-child');
+                if (eRow || nRow || dRow || volRow || vRow) {
+                    const femCounts = resolveFEMCounts(node, state ?? undefined);
+                    const topoLbl = (femCounts.elementTopology === 'Tet4_ANP' || femCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                    if (eRow) eRow.textContent = `${femCounts.numElements.toLocaleString()} ${topoLbl} elements${femCounts.isVoxelized ? ' (Voxel)' : ''}`;
+                    if (nRow) nRow.textContent = `${femCounts.numNodes.toLocaleString()} nodes`;
+                    if (dRow) dRow.textContent = `${((femCounts.dx ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dy ?? 0.01) * 1000).toFixed(2)} × ${((femCounts.dz ?? 0.01) * 1000).toFixed(2)} mm`;
+                    if (volRow) volRow.textContent = `${(femCounts.volume ?? 0).toFixed(6)} m³`;
+                    if (vRow) vRow.textContent = `${(femCounts.vramMB ?? 0).toFixed(2)} MB`;
+                }
+            } else if (node.type === 'FEMDomain3D') {
+                const femCounts = resolveFEMCounts(node, state ?? undefined);
+                const topoLbl = (femCounts.elementTopology === 'Tet4_ANP' || femCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                this.rootElement.querySelectorAll('[data-fem-domain-stat="bodies"] td:last-child').forEach(el => { el.textContent = `${femCounts.objCount} bodies`; });
+                this.rootElement.querySelectorAll('[data-fem-domain-stat="elements"] td:last-child').forEach(el => { el.textContent = `${femCounts.totalElements.toLocaleString()} ${topoLbl} elements`; });
+                this.rootElement.querySelectorAll('[data-fem-domain-stat="nodes"] td:last-child').forEach(el => { el.textContent = `~${femCounts.totalNodes.toLocaleString()} nodes`; });
+                this.rootElement.querySelectorAll('[data-fem-domain-stat="vram"] td:last-child').forEach(el => { el.textContent = `${(femCounts.totalVramMB ?? 0).toFixed(2)} MB`; });
+                this.rootElement.querySelectorAll('[data-fem-domain-stat="debris"] td:last-child').forEach(el => { el.textContent = `${femCounts.maxDebrisParticles.toLocaleString()} particles (${femCounts.mpmParticlesPerElem} pts/elem)`; });
+            } else if (isDomainMesh3DNode(node.type) || isDomainMesh2DNode(node.type) || node.type === 'DomainMesh') {
+                const meshCounts = resolveMeshCounts(node, state ?? undefined);
+                const gRow = this.rootElement.querySelector('[data-mesh-stat="grid"] td:last-child');
+                const tRow = this.rootElement.querySelector('[data-mesh-stat="total"] td:last-child');
+                const bRow = this.rootElement.querySelector('[data-mesh-stat="bounds"] td:last-child');
+                const vRow = this.rootElement.querySelector('[data-mesh-stat="volume"] td:last-child');
+                const fRow = this.rootElement.querySelector('[data-mesh-stat="fem_elements"] td:last-child');
+                const pRow = this.rootElement.querySelector('[data-mesh-stat="mpm_particles"] td:last-child');
+                if (gRow) gRow.textContent = meshCounts.dimension === '3D' ? `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells` : `${meshCounts.nr} × ${meshCounts.nz} cells`;
+                if (tRow) tRow.textContent = `${meshCounts.totalCells.toLocaleString()} cells`;
+                if (bRow) bRow.textContent = `${(meshCounts.dim_x ?? 1).toFixed(3)} × ${(meshCounts.dim_y ?? 1).toFixed(3)} × ${(meshCounts.dim_z ?? 1).toFixed(3)} m`;
+                if (vRow) vRow.textContent = `${(meshCounts.volume ?? 0).toFixed(4)} m³`;
+                if (fRow) {
+                    const femDomain = state?.nodes.find(n => n.type === 'FEMDomain3D');
+                    if (femDomain) {
+                        const fCounts = resolveFEMCounts(femDomain, state ?? undefined);
+                        const topoLbl = (fCounts.elementTopology === 'Tet4_ANP' || fCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+                        fRow.textContent = `${fCounts.totalElements.toLocaleString()} ${topoLbl} elements (${fCounts.objCount} bodies)`;
+                    }
+                }
+                if (pRow) {
+                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D');
+                    if (mpmDomain) {
+                        const mCounts = resolveMPMCounts(mpmDomain, state ?? undefined);
+                        pRow.textContent = `${(mCounts.connectedParticles ?? 0).toLocaleString()} particles (${mCounts.objCount} bodies)`;
+                    }
+                }
             }
         }
     }
@@ -6857,20 +7113,20 @@ export class PropertyGrid {
                 'min_volume_ratio', 'max_volume_ratio',
                 'enable_cohesive_splitting', 'cohesive_fracture_energy',
                 'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio',
-                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
                 'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
             ];
 
             if (matModelResolved === 'Concrete Damage Plasticity (CDP)') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'density', 'youngs_modulus', 'poissons_ratio', 'cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch',
+                    'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'youngs_modulus', 'poissons_ratio', 'cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch',
                     ...commonErosionFlawsAniso
                 ];
             }
 
             if (matModelResolved === 'Hill48 Orthotropic') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'density', 'youngs_modulus', 'poissons_ratio', 'hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0',
+                    'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'youngs_modulus', 'poissons_ratio', 'hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0',
                     'failure_strain', 'tensile_failure_stress',
                     ...commonErosionFlawsAniso
                 ];
@@ -6878,7 +7134,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Yeoh Hyperelastic') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'density', 'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'k_bulk',
+                    'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'k_bulk',
                     'failure_strain', 'tensile_failure_stress',
                     ...commonErosionFlawsAniso
                 ];
@@ -6886,7 +7142,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Mooney-Rivlin Hyperelastic') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'density', 'mr_c10', 'mr_c01', 'k_bulk',
+                    'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'mr_c10', 'mr_c01', 'k_bulk',
                     'failure_strain', 'tensile_failure_stress',
                     ...commonErosionFlawsAniso
                 ];
@@ -6894,18 +7150,19 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Linear Elastic') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress',
+                    'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress',
                     ...commonErosionFlawsAniso
                 ];
             }
 
             if (matModelResolved === 'Johnson-Cook + Mie-Grüneisen' || matModelResolved === 'Johnson-Cook') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'failure_strain', 'tensile_failure_stress',
                     'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m',
                     'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5',
+                    'enable_failed_cohesion', 'failed_bulking_limit', 'cohesive_fracture_energy',
                     'T_melt', 'T_room', 'initial_temperature', 'Cp',
                     'mg_gamma0', 'mg_c0', 'mg_s',
                     ...commonErosionFlawsAniso
@@ -6914,7 +7171,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Steinberg-Guinan') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT',
                     'T_melt', 'T_room', 'initial_temperature', 'Cp',
@@ -6926,7 +7183,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'RHT Concrete') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6939,7 +7196,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Karagozian & Case (K&C)' || matModelResolved === 'K&C Concrete') {
                 const keys = [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6955,7 +7212,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'CSCM Concrete') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension',
                     'directional_crack_band', 'nonlocal_radius',
@@ -6967,7 +7224,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Crushable Foam' || matModelResolved === 'Deshpande-Fleck Foam') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening',
                     'yield_stress', 'hardening_modulus',
@@ -6978,7 +7235,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Johnson-Holmquist JH-2') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max',
                     'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C',
@@ -6990,7 +7247,7 @@ export class PropertyGrid {
 
             if (['Drucker-Prager', 'DruckerPrager', 'Mohr-Coulomb', 'MohrCoulomb', 'Mohr-Coulomb Geotech'].includes(matModelResolved)) {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus',
                     'failure_strain', 'tensile_failure_stress',
@@ -7000,7 +7257,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Geological Cap (MAT_025)' || matModelResolved === 'Geological Cap') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff',
                     'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R',
@@ -7011,7 +7268,7 @@ export class PropertyGrid {
 
             if (matModelResolved === 'Hoek-Brown Rock') {
                 return [
-                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                    'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                     'density', 'youngs_modulus', 'poissons_ratio',
                     'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'dp_dilatancy_angle',
                     'failure_strain', 'tensile_failure_stress',
@@ -7021,7 +7278,7 @@ export class PropertyGrid {
 
             // Default Hypoelastic
             return [
-                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting',
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
                 'density', 'youngs_modulus', 'poissons_ratio',
                 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P',
                 'failure_strain', 'tensile_failure_stress',
@@ -7044,10 +7301,10 @@ export class PropertyGrid {
 
         if (node.type === 'MPMDomain2D') {
             const hasFLIP = node.parameters['velocity_scheme'] === 'FLIP';
-            const keys = ['device', 'precision', 'transfer_scheme', 'particle_distribution', 'boundary_filling', 'velocity_scheme', 'space_time_scheme', 'smooth_plastic_strain'];
+            const keys = ['device', 'precision', 'transfer_scheme', 'particle_distribution', 'boundary_filling', 'velocity_scheme', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius'];
             if (hasFLIP) keys.push('flip_blend');
             keys.push('ppc', 'cfl', 'endtime');
-            return keys.filter(k => k in node.parameters || k === 'device');
+            return keys.filter(k => k in node.parameters || k === 'device' || k === 'nonlocal_radius');
         }
 
         if (node.type === 'MPMDomain3D') {
@@ -7055,9 +7312,9 @@ export class PropertyGrid {
             const contactMethod = node.parameters['contact_method'] || 'Single-Velocity';
             const isBardenhagen = contactMethod.includes('Bardenhagen') || contactMethod.includes('Multi-Velocity');
             const isDemPrimary = contactMethod.includes('DEM') || contactMethod.includes('Discrete Element');
-            const hasDemToggle = Boolean(node.parameters['enable_dem_contact']);
+            const hasDemToggle = parseParamBool(node.parameters['enable_dem_contact'], false);
 
-            const keys = ['device', 'precision', 'transfer_scheme', 'particle_distribution', 'boundary_filling', 'velocity_scheme', 'space_time_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'contact_method'];
+            const keys = ['device', 'transfer_scheme', 'particle_distribution', 'boundary_filling', 'velocity_scheme', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation', 'contact_method'];
             if (isBardenhagen) {
                 keys.push('bardenhagen_grouping_policy', 'bardenhagen_initial_tie');
             }
@@ -7080,7 +7337,7 @@ export class PropertyGrid {
 
             if (hasFLIP) keys.push('flip_blend');
             keys.push('ppc', 'cfl', 'endtime');
-            return keys.filter(k => k in node.parameters || k === 'bardenhagen_grouping_policy' || k === 'bardenhagen_initial_tie');
+            return keys.filter(k => k in node.parameters || k === 'bardenhagen_grouping_policy' || k === 'bardenhagen_initial_tie' || k === 'enable_crack_splitting' || k === 'mpm_formulation' || k === 'nonlocal_radius');
         }
 
         if (node.type === 'MPMObject2D') {
@@ -7109,31 +7366,44 @@ export class PropertyGrid {
         }
 
         if (node.type === 'FEMDomain3D') {
+            const alwaysShow = new Set([
+                'device', 'precision', 'cfl', 'endtime',
+                'element_topology', 'voxel_size',
+                'contact_search_method', 'pinball_radius_scale', 'erode_to_pinballs', 'crack_open_erosion_ratio',
+                'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic',
+                'merge_coincident_nodes', 'node_merge_tolerance',
+                'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'
+            ]);
             return [
                 'device', 'precision', 'connected_detonators', 'cfl', 'endtime',
-                'integration_scheme', 'hourglass_model', 'hourglass_coeff',
+                'element_topology', 'voxel_size',
+                'hourglass_model', 'hourglass_coeff',
                 'bulk_viscosity_b1', 'bulk_viscosity_b2',
                 'merge_coincident_nodes', 'node_merge_tolerance',
                 'enable_directional_crack_band', 'enable_nonlocal_damage',
                 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed',
                 'rebar_formulation', 'convert_failed_elements_to_mpm', 'mpm_particles_per_failed_element',
-                'contact_search_method', 'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic'
-            ].filter(k => k in node.parameters);
+                'contact_search_method', 'pinball_radius_scale', 'erode_to_pinballs', 'crack_open_erosion_ratio',
+                'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic',
+                'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'
+            ].filter(k => alwaysShow.has(k) || k in node.parameters);
         }
 
         if (node.type === 'FEMObject3D') {
             const shape = node.parameters['shape_type'] || 'Box';
             const ensureTransformKeys = (k: string) =>
-                k in node.parameters || k === 'origin_mode' || k === 'element_topology' || k === 'rot_x' || k === 'rot_y' || k === 'rot_z' || k === 'erosion_source';
+                k in node.parameters || k === 'origin_mode' || k === 'element_topology' || k === 'voxel_size' || k === 'rot_x' || k === 'rot_y' || k === 'rot_z' || k === 'erosion_source';
             let geomKeys: string[];
             if (shape === 'Box' || shape === 'Plate') {
-                geomKeys = ['shape_type', 'element_topology', 'origin_mode', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'nx', 'ny', 'nz', 'vel_x', 'vel_y', 'vel_z'].filter(ensureTransformKeys);
+                geomKeys = ['shape_type', 'element_topology', 'origin_mode', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'nx', 'ny', 'nz', 'voxel_size', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(ensureTransformKeys);
             } else if (shape === 'Cylinder') {
-                geomKeys = ['shape_type', 'element_topology', 'origin_mode', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'vel_x', 'vel_y', 'vel_z'].filter(ensureTransformKeys);
+                geomKeys = ['shape_type', 'element_topology', 'origin_mode', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'voxel_size', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(ensureTransformKeys);
+            } else if (shape === 'Sphere') {
+                geomKeys = ['shape_type', 'element_topology', 'origin_mode', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'radius', 'inner_radius', 'nx', 'voxel_size', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(ensureTransformKeys);
             } else if (shape === 'STL') {
-                geomKeys = ['shape_type', 'element_topology', 'stl_file', 'origin_mode', 'boundary_condition', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'nx', 'ny', 'nz', 'vel_x', 'vel_y', 'vel_z'].filter(ensureTransformKeys);
+                geomKeys = ['shape_type', 'element_topology', 'stl_file', 'origin_mode', 'boundary_condition', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'nx', 'ny', 'nz', 'voxel_size', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(ensureTransformKeys);
             } else {
-                geomKeys = ['shape_type', 'boundary_condition', 'k_file', 'scale_factor', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'vel_x', 'vel_y', 'vel_z'].filter(k => k in node.parameters || k === 'rot_x' || k === 'rot_y' || k === 'rot_z');
+                geomKeys = ['shape_type', 'boundary_condition', 'k_file', 'scale_factor', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'rot_x' || k === 'rot_y' || k === 'rot_z');
             }
             const erosionKeys: string[] = ['erosion_source'];
             if (node.parameters['erosion_source'] === 'Override Object') {
@@ -7201,7 +7471,7 @@ export class PropertyGrid {
         }
 
         if (node.type === 'Obstacle') {
-            const isDestructible = Boolean(node.parameters['is_destructible']);
+            const isDestructible = parseParamBool(node.parameters['is_destructible'], false);
             const keys = ['r1', 'r2', 'z1', 'z2', 'is_destructible'];
             if (isDestructible) {
                 keys.push('yield_stress', 'rho');
@@ -7245,7 +7515,7 @@ export class PropertyGrid {
             const vtkQtyKeys = [
                 'qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy', 'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_overpressure', 'qty_impulse', 'qty_temperature', 'qty_afterburn_rate', 'qty_fuel_density',
                 'qty_fem_stress', 'qty_fem_strain', 'qty_fem_pressure', 'qty_fem_temp', 'qty_fem_damage', 'qty_fem_vel', 'qty_fem_disp',
-                'qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_temp', 'qty_mpm_vel'
+                'qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel'
             ];
             for (const qk of vtkQtyKeys) {
                 if (!(qk in node.parameters)) {
@@ -7297,7 +7567,7 @@ export class PropertyGrid {
                 keys.push('qty_fem_stress', 'qty_fem_strain', 'qty_fem_pressure', 'qty_fem_temp', 'qty_fem_damage', 'qty_fem_vel', 'qty_fem_disp');
             }
             if (hasMpm) {
-                keys.push('qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_temp', 'qty_mpm_vel');
+                keys.push('qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel');
             }
             return keys.filter(k => k in node.parameters);
         }
@@ -7546,34 +7816,42 @@ export class PropertyGrid {
                     'bulk_viscosity_b1', 'bulk_viscosity_b2'
                 ]);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 return groups;
             }
 
+            const flawGroupKeys = ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'];
+
             if (matModel === 'Concrete Damage Plasticity (CDP)') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_cdp', 'Concrete Damage Plasticity (CDP)', ['cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
+                }
+                if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 return groups;
             }
 
             if (matModel === 'Hill48 Orthotropic') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_hill48', 'Hill48 Anisotropic Yield Tensor', ['hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
+                }
+                if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 return groups;
             }
 
             if (matModel === 'Yeoh Hyperelastic' || matModel === 'Mooney-Rivlin Hyperelastic') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'mpm_formulation']);
                 if (matModel === 'Yeoh Hyperelastic') {
                     addGroup('mat_hyperelastic', 'Yeoh Hyperelastic Strain Energy', ['density', 'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'k_bulk']);
                 } else {
@@ -7581,10 +7859,10 @@ export class PropertyGrid {
                 }
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7593,13 +7871,13 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Linear Elastic') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Spall Failure', ['density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7608,16 +7886,16 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Johnson-Cook + Mie-Grüneisen' || matModel === 'Johnson-Cook') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_jc_plasticity', 'Johnson-Cook Viscoplasticity', ['jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'T_melt', 'T_room', 'initial_temperature', 'Cp']);
-                addGroup('mat_jc_damage', 'Failure & Spall Fracture', ['failure_strain', 'tensile_failure_stress', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5']);
+                addGroup('mat_jc_damage', 'Failure & Spall Fracture', ['failure_strain', 'tensile_failure_stress', 'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5', 'enable_failed_cohesion', 'failed_bulking_limit', 'cohesive_fracture_energy']);
                 addGroup('mat_shock_eos', 'Mie-Grüneisen Shock EOS', ['mg_gamma0', 'mg_c0', 'mg_s']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7626,16 +7904,16 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Steinberg-Guinan') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_sg_plasticity', 'Steinberg-Guinan High-Rate Plasticity', ['sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT', 'T_melt', 'T_room', 'initial_temperature', 'Cp']);
                 addGroup('mat_shock_eos', 'Mie-Grüneisen Shock EOS', ['mg_gamma0', 'mg_c0', 'mg_s']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7644,7 +7922,7 @@ export class PropertyGrid {
             }
 
             if (['RHT Concrete', 'Karagozian & Case (K&C)', 'K&C Concrete', 'CSCM Concrete'].includes(matModel)) {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_strength', 'Concrete Core Strength & Fracture', ['fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension']);
                 const concreteKeys = visibleKeys.filter(k => k.startsWith('rht_') || k.startsWith('kc_') || k.startsWith('cscm_'));
@@ -7653,10 +7931,10 @@ export class PropertyGrid {
                 }
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7665,27 +7943,30 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Crushable Foam' || matModel === 'Deshpande-Fleck Foam') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_foam', 'Crushable Foam Compaction (*MAT_063)', ['foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening', 'yield_stress', 'hardening_modulus']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
+                }
+                if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 return groups;
             }
 
             if (matModel === 'Johnson-Holmquist JH-2') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_jh2_strength', 'JH-2 Strength & HEL Envelope (*MAT_110)', ['jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C']);
                 addGroup('mat_jh2_eos', 'JH-2 Polynomial EOS & Damage', ['jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7694,15 +7975,15 @@ export class PropertyGrid {
             }
 
             if (['Drucker-Prager', 'DruckerPrager', 'Mohr-Coulomb', 'MohrCoulomb', 'Mohr-Coulomb Geotech'].includes(matModel)) {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_geotech', 'Geotechnical Friction & Cohesion (*MAT_173)', ['dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff', 'dp_hardening_modulus']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7711,16 +7992,16 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Geological Cap (MAT_025)' || matModel === 'Geological Cap') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_geotech', 'Shear Failure Envelope', ['dp_cohesion', 'dp_friction_angle', 'dp_dilatancy_angle', 'dp_tensile_cutoff']);
                 addGroup('mat_cap', 'Elliptic Volumetric Hardening Cap (*MAT_025)', ['cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7729,15 +8010,15 @@ export class PropertyGrid {
             }
 
             if (matModel === 'Hoek-Brown Rock') {
-                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+                addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
                 addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
                 addGroup('mat_hoekbrown', 'Hoek-Brown Generalized Rock Mass', ['hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'dp_dilatancy_angle']);
                 addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress']);
                 if (visibleKeys.some(isErosionKey)) {
-                    addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                    addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
                 }
                 if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                    addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
                 }
                 if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                     addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7746,15 +8027,15 @@ export class PropertyGrid {
             }
 
             // Default Hypoelastic / General Solid
-            addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting']);
+            addGroup('mat_law', 'Constitutive Law & Presets', ['material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation']);
             addGroup('mat_elasticity', 'Elasticity & Mass Density', ['density', 'youngs_modulus', 'poissons_ratio']);
             addGroup('mat_strength', 'Plastic Yield, Hardening & Cowper-Symonds Rate (*MAT_024)', ['yield_stress', 'hardening_modulus', 'cs_C', 'cs_P']);
             addGroup('mat_failure', 'Constitutive Failure & Spall', ['failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius']);
             if (visibleKeys.some(isErosionKey)) {
-                addGroup('mat_erosion', 'Constitutive Erosion', visibleKeys.filter(isErosionKey));
+                addGroup('mat_erosion', 'Constitutive Erosion & Node-Splitting', visibleKeys.filter(isErosionKey));
             }
             if (visibleKeys.some(k => k === 'enable_heterogeneity' || k.startsWith('weibull_'))) {
-                addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', ['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume']);
+                addGroup('mat_flaws', 'Microstructural Flaws & Heterogeneity', flawGroupKeys);
             }
             if (visibleKeys.some(k => k === 'enable_anisotropy' || k.startsWith('anisotropy_'))) {
                 addGroup('mat_aniso', 'Directional Anisotropy & Orthotropy', ['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z']);
@@ -7763,7 +8044,7 @@ export class PropertyGrid {
         }
 
         if (node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D') {
-            addGroup('mpm_numerics', 'Discretization & Particle Formulation', ['transfer_scheme', 'particle_distribution', 'boundary_filling', 'ppc', 'smooth_plastic_strain', 'enable_crack_splitting']);
+            addGroup('mpm_numerics', 'Discretization & Particle Formulation', ['transfer_scheme', 'particle_distribution', 'boundary_filling', 'ppc', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation']);
             addGroup('mpm_time', 'Velocity Scheme & Time Stepping', ['velocity_scheme', 'flip_blend', 'space_time_scheme', 'cfl', 'endtime']);
             if (node.type === 'MPMDomain3D') {
                 addGroup('mpm_dem_contact', 'Multi-Body Contact, Impact Welding & Thermal Mechanics', ['contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale']);
@@ -7798,9 +8079,12 @@ export class PropertyGrid {
         }
 
         if (node.type === 'FEMDomain3D') {
-            addGroup('fem_numerics', 'Hardware & Time Integration', ['device', 'precision', 'connected_detonators', 'cfl', 'endtime', 'integration_scheme', 'hourglass_model', 'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2']);
-            addGroup('fem_assembly', 'Assembly & Rebar Coupling', ['merge_coincident_nodes', 'node_merge_tolerance', 'rebar_formulation']);
-            addGroup('fem_contact', 'Contact & Interface Dynamics', ['contact_search_method', 'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic']);
+            const cStr = String(node.parameters?.contact_search_method || 'Hierarchical Octave Hash Grid');
+            const cBadge = cStr.includes('Pinball') ? '● Element Pinball' : (cStr.includes('BVH') ? 'Linear BVH' : 'Octave Grid');
+            addGroup('fem_contact', `Contact Solver · ${cBadge}`, ['contact_search_method', 'pinball_radius_scale', 'erode_to_pinballs', 'crack_open_erosion_ratio', 'contact_penalty_scale', 'contact_damping', 'friction_static', 'friction_kinetic']);
+            addGroup('fem_global_disc', 'Global Voxel Size & Element Type', ['voxel_size', 'element_topology', 'merge_coincident_nodes', 'node_merge_tolerance', 'rebar_formulation']);
+            addGroup('fem_numerics', 'Hardware & Time Integration', ['device', 'precision', 'connected_detonators', 'cfl', 'endtime', 'enable_timestep_erosion', 'timestep_erosion_factor', 'min_volume_ratio', 'hourglass_model', 'hourglass_coeff', 'bulk_viscosity_b1', 'bulk_viscosity_b2']);
+            addGroup('fem_domain_bc', 'Domain Boundary Conditions (6-Face)', ['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max']);
             addGroup('fem_damage', 'Damage Regularization & MPM Debris Conversion', [
                 'enable_directional_crack_band', 'enable_nonlocal_damage',
                 'debris_velocity_smoothing', 'debris_clumping', 'debris_max_clump_size', 'random_seed',
@@ -7812,8 +8096,8 @@ export class PropertyGrid {
         }
 
         if (node.type === 'FEMObject3D') {
-            addGroup('fem_geom', 'Geometry & Mesh Discretization', ['shape_type', 'element_topology', 'origin_mode', 'stl_file', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'k_file', 'scale_factor']);
-            addGroup('fem_bc', 'Boundary Conditions & Kinematics', ['boundary_condition', 'vel_x', 'vel_y', 'vel_z']);
+            addGroup('fem_geom', 'Geometry & Mesh Discretization', ['shape_type', 'element_topology', 'origin_mode', 'stl_file', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'voxel_size', 'k_file', 'scale_factor']);
+            addGroup('fem_bc', 'Boundary Conditions & Kinematics', ['boundary_condition', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z']);
             addGroup('fem_obj_erosion', 'Object Erosion & Cohesive Override', ['erosion_source', 'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress', 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor', 'min_volume_ratio', 'max_volume_ratio', 'enable_cohesive_splitting', 'cohesive_fracture_energy']);
             const remaining = visibleKeys.filter(k => !assignedKeys.has(k));
             addGroup('general', 'General & Custom Parameters', remaining);
@@ -7938,7 +8222,7 @@ export class PropertyGrid {
             addGroup('vtk_domains', 'Physics Domains & Strides', ['export_cfd_2d', 'export_slices', 'export_volumes', 'export_obstacles', 'export_stl_faces', 'stl_outside_domain', 'tessellate_stl_faces', 'tessellation_max_edge', 'export_fem', 'export_mpm', 'export_mpm_density_grid', 'volume_stride', 'slice_stride', 'roi_enabled', 'roi_xmin', 'roi_xmax', 'roi_ymin', 'roi_ymax', 'roi_zmin', 'roi_zmax', 'downsample_stride', 'fields']);
             addGroup('vtk_cfd_qty', 'CFD Eulerian Fluid Fields', ['qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy', 'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_overpressure', 'qty_impulse', 'qty_temperature', 'qty_afterburn_rate', 'qty_fuel_density']);
             addGroup('vtk_fem_qty', 'Solid FEM Structural Fields', ['qty_fem_stress', 'qty_fem_strain', 'qty_fem_pressure', 'qty_fem_temp', 'qty_fem_damage', 'qty_fem_vel', 'qty_fem_disp']);
-            addGroup('vtk_mpm_qty', 'Solid MPM Particle Fields', ['qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_temp', 'qty_mpm_vel']);
+            addGroup('vtk_mpm_qty', 'Solid MPM Particle Fields', ['qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel']);
             const remaining = visibleKeys.filter(k => !assignedKeys.has(k));
             addGroup('general', 'General & Custom Parameters', remaining);
             return groups;
@@ -9028,10 +9312,14 @@ export class PropertyGrid {
                     table.appendChild(this.createStatRow('Associated Background Grid', `${(domainMeshNode as any).name || domainMeshNode.parameters?.name || domainMeshNode.type} [${domainMeshNode.id.substring(0, 8)}]`, '#38bdf8'));
                     table.appendChild(this.createStatRow('Grid Cell Spacing (dx)', `dx = ${(cellSize * 1000).toFixed(2)} mm`, '#4ec9b0'));
 
-                    const effPpc = Number(node.parameters?.ppc ?? domainPpc);
-                    const isPerObj = node.parameters?.ppc !== undefined && node.parameters?.ppc !== null;
+                    const effPpcRes = resolveParticlePpc(node.parameters?.ppc, domainPpc, node.type === 'MPMObject2D');
+                    const effPpc = effPpcRes.ppc;
+                    const isPerObj = effPpcRes.source === 'object';
+                    const effDistRes = resolveParticleDistribution(node.parameters?.particle_distribution, connectedDomain.parameters?.particle_distribution);
+                    const effFillRes = resolveBoundaryFilling(node.parameters?.boundary_filling, connectedDomain.parameters?.boundary_filling);
                     const pSpacing = (cellSize / (node.type === 'MPMObject3D' ? Math.cbrt(effPpc) : Math.sqrt(effPpc))) * 1000;
                     table.appendChild(this.createStatRow('Particle Sampling Spacing', `~${pSpacing.toFixed(2)} mm (${effPpc} particles/cell ${isPerObj ? '[Per-Object Override]' : '[Domain Default]'})`, '#4ec9b0'));
+                    table.appendChild(this.createStatRow('Effective Lattice Seeding', `${effDistRes.distribution} (${effDistRes.source === 'object' ? 'Override' : 'Domain'}) · ${effFillRes.filling} (${effFillRes.source === 'object' ? 'Override' : 'Domain'})`, '#c084fc'));
 
                     if (node.type === 'MPMObject3D' && isDomainMesh3DNode(domainMeshNode.type)) {
                         const gxMin = Number(p.xmin ?? 0.0);

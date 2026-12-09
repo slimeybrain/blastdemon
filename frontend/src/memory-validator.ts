@@ -119,9 +119,15 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
             const nty = Math.ceil(ny / 8);
             const ntz = Math.ceil(nz / 8);
             const totalTiles = Math.max(1, ntx * nty * ntz);
-            tileDirBytes = totalTiles * 4;
             const minTiles = Math.ceil((estParticles / (512 * Math.max(1, ppc))) * 4.0) + 64;
             const activeTiles = Math.min(totalTiles, Math.max(64, minTiles));
+            if (totalTiles <= 4194304) {
+                tileDirBytes = totalTiles * 4;
+            } else {
+                let hashCap = 1024;
+                while (hashCap < activeTiles * 4) hashCap *= 2;
+                tileDirBytes = hashCap * 12;
+            }
             allocatedGridNodes = activeTiles * 512;
         }
 

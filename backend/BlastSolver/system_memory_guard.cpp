@@ -154,8 +154,16 @@ MemoryEstimate estimateMPM3DMemory(int nx, int ny, int nz, size_t particle_count
         size_t nty = static_cast<size_t>((ny + 7) / 8);
         size_t ntz = static_cast<size_t>((nz + 7) / 8);
         size_t total_tiles = ntx * nty * ntz;
-        directory_bytes = total_tiles * sizeof(int) * 2ULL;
         size_t est_active_tiles = std::min<size_t>(total_tiles, std::max<size_t>(512ULL, ((particle_count + 255ULL) / 256ULL) * 3ULL + 256ULL));
+        if (total_tiles <= 4194304ULL) {
+            directory_bytes = total_tiles * sizeof(int) * 2ULL;
+        } else {
+            size_t hash_cap = 1024ULL;
+            while (hash_cap < est_active_tiles * 4ULL) {
+                hash_cap <<= 1;
+            }
+            directory_bytes = hash_cap * (sizeof(uint64_t) + sizeof(int)) * 2ULL;
+        }
         grid_nodes = est_active_tiles * 512ULL;
     }
     

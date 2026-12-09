@@ -38,16 +38,7 @@ void update_last_vtk_time(std::atomic<double>& last_vtk_time_atomic, double curr
 }
 
 bool should_write_final_vtk(double final_time, double last_time) {
-    if (global_vtk_config.trigger_type == "time" || global_vtk_config.trigger_type == "Time Interval") {
-        double interval = global_vtk_config.time_interval;
-        if (interval > 0.0) {
-            double nominal_final = std::round(final_time / interval) * interval;
-            return (nominal_final > last_time + 1e-12);
-        }
-        return (final_time > last_time + 1e-12);
-    } else {
-        return (final_time > last_time + 1e-12);
-    }
+    return (final_time > last_time + 1e-12);
 }
 
 std::string get_vtk_frame_tag(int step, double time) {
@@ -56,14 +47,16 @@ std::string get_vtk_frame_tag(int step, double time) {
         double effective_time = time;
         if (interval > 0.0) {
             double nominal_time = std::round(time / interval) * interval;
-            if (std::abs(time - nominal_time) <= 0.5 * interval) {
+            if (std::abs(time - nominal_time) <= 1e-9) {
                 effective_time = nominal_time;
             }
         }
-        // 10 digits zero-padded with 0.1 µs resolution (100 ns = 1e-7 s)
-        int64_t stamp_units = static_cast<int64_t>(std::llround(std::max(0.0, effective_time) * 1.0e7));
+        // Use 0.1 us (1e7) when interval >= 1e-6 s, or 1 ns (1e9) for finer intervals so frames never collide.
+        const double scale = (interval > 0.0 && interval < 1.0e-6) ? 1.0e9 : 1.0e7;
+        const int width = (scale > 1.0e8) ? 12 : 10;
+        int64_t stamp_units = static_cast<int64_t>(std::llround(std::max(0.0, effective_time) * scale));
         std::ostringstream ss;
-        ss << std::setw(10) << std::setfill('0') << stamp_units;
+        ss << std::setw(width) << std::setfill('0') << stamp_units;
         return ss.str();
     } else {
         // Step Interval: 10 digits zero-padded step number for consistent chronological sorting
@@ -80,8 +73,12 @@ void parse_vtk_config(const nlohmann::json& msg) {
             if (type == "VTKOutput") {
                 if (node.contains("parameters")) {
                     const auto& params = node["parameters"];
-                    global_vtk_config.trigger_type = params.value("trigger_type", "Step Interval");
-                    global_vtk_config.vtk_dir = params.value("vtk_dir", "");
+                    if (params.contains("trigger_type") && params["trigger_type"].is_string()) {
+                        global_vtk_config.trigger_type = params["trigger_type"].get<std::string>();
+                    }
+                    if (params.contains("vtk_dir") && params["vtk_dir"].is_string()) {
+                        global_vtk_config.vtk_dir = params["vtk_dir"].get<std::string>();
+                    }
                     global_vtk_config.export_slices = get_json_bool(params, "export_slices", true);
                     global_vtk_config.export_volumes = get_json_bool(params, "export_volumes", false);
                     global_vtk_config.export_fem = get_json_bool(params, "export_fem", true);
@@ -96,13 +93,21 @@ void parse_vtk_config(const nlohmann::json& msg) {
                     global_vtk_config.tessellation_max_edge = get_json_double(params, "tessellation_max_edge", 0.0);
                     global_vtk_config.export_cfd_2d = get_json_bool(params, "export_cfd_2d", true);
                     global_vtk_config.export_pvd = get_json_bool(params, "export_pvd", true);
-                    global_vtk_config.custom_filename = params.value("custom_filename", "vtk_output");
-                    global_vtk_config.step_interval = params.value("step_interval", 10);
-                    global_vtk_config.time_interval = params.value("time_interval", 0.0001);
-                    global_vtk_config.vtk_format = params.value("vtk_format", "Binary");
+                    if (params.contains("custom_filename") && params["custom_filename"].is_string()) {
+                        global_vtk_config.custom_filename = params["custom_filename"].get<std::string>();
+                    }
+                    global_vtk_config.step_interval = get_json_int(params, "step_interval", 10);
+                    global_vtk_config.time_interval = get_json_double(params, "time_interval", 0.0001);
+                    if (params.contains("vtk_format") && params["vtk_format"].is_string()) {
+                        global_vtk_config.vtk_format = params["vtk_format"].get<std::string>();
+                    }
                     global_vtk_config.compression_level = get_json_int(params, "compression_level", 6);
-                    global_vtk_config.float_precision = params.value("float_precision", "12-bit Mantissa (~4 sig. digits)");
-                    global_vtk_config.mpm_topology = params.value("mpm_topology", "Individual Vertices");
+                    if (params.contains("float_precision") && params["float_precision"].is_string()) {
+                        global_vtk_config.float_precision = params["float_precision"].get<std::string>();
+                    }
+                    if (params.contains("mpm_topology") && params["mpm_topology"].is_string()) {
+                        global_vtk_config.mpm_topology = params["mpm_topology"].get<std::string>();
+                    }
                     // CFD Fields
                     global_vtk_config.qty_pressure = get_json_bool(params, "qty_pressure", true);
                     global_vtk_config.qty_density = get_json_bool(params, "qty_density", true);
@@ -138,16 +143,19 @@ void parse_vtk_config(const nlohmann::json& msg) {
                     global_vtk_config.qty_mpm_material_id = get_json_bool(params, "qty_mpm_material_id", true);
                     global_vtk_config.qty_mpm_object_id = get_json_bool(params, "qty_mpm_object_id", true);
                     global_vtk_config.qty_mpm_particle_density = get_json_bool(params, "qty_mpm_particle_density", true);
+                    global_vtk_config.qty_mpm_failed = get_json_bool(params, "qty_mpm_failed", false);
+                    global_vtk_config.qty_mpm_melted = get_json_bool(params, "qty_mpm_melted", false);
+                    global_vtk_config.qty_mpm_jacobian = get_json_bool(params, "qty_mpm_jacobian", false);
                     // Spatial ROI & Strides
                     global_vtk_config.roi_enabled = get_json_bool(params, "roi_enabled", false);
-                    global_vtk_config.roi_xmin = params.value("roi_xmin", 0.0);
-                    global_vtk_config.roi_xmax = params.value("roi_xmax", 1.0);
-                    global_vtk_config.roi_ymin = params.value("roi_ymin", 0.0);
-                    global_vtk_config.roi_ymax = params.value("roi_ymax", 1.0);
-                    global_vtk_config.roi_zmin = params.value("roi_zmin", 0.0);
-                    global_vtk_config.roi_zmax = params.value("roi_zmax", 1.0);
-                    global_vtk_config.volume_stride = params.value("volume_stride", 1);
-                    global_vtk_config.slice_stride = params.value("slice_stride", 1);
+                    global_vtk_config.roi_xmin = get_json_double(params, "roi_xmin", 0.0);
+                    global_vtk_config.roi_xmax = get_json_double(params, "roi_xmax", 1.0);
+                    global_vtk_config.roi_ymin = get_json_double(params, "roi_ymin", 0.0);
+                    global_vtk_config.roi_ymax = get_json_double(params, "roi_ymax", 1.0);
+                    global_vtk_config.roi_zmin = get_json_double(params, "roi_zmin", 0.0);
+                    global_vtk_config.roi_zmax = get_json_double(params, "roi_zmax", 1.0);
+                    global_vtk_config.volume_stride = get_json_int(params, "volume_stride", 1);
+                    global_vtk_config.slice_stride = get_json_int(params, "slice_stride", 1);
                 }
             }
         }
@@ -155,30 +163,30 @@ void parse_vtk_config(const nlohmann::json& msg) {
 
     if (msg.contains("parameters")) {
         const auto& params = msg["parameters"];
-        if (params.contains("trigger_type")) global_vtk_config.trigger_type = params.value("trigger_type", global_vtk_config.trigger_type);
-        if (params.contains("vtk_dir")) global_vtk_config.vtk_dir = params.value("vtk_dir", global_vtk_config.vtk_dir);
-        if (params.contains("export_slices")) global_vtk_config.export_slices = params.value("export_slices", global_vtk_config.export_slices);
-        if (params.contains("export_volumes")) global_vtk_config.export_volumes = params.value("export_volumes", global_vtk_config.export_volumes);
-        if (params.contains("export_fem")) global_vtk_config.export_fem = params.value("export_fem", global_vtk_config.export_fem);
-        if (params.contains("export_mpm")) global_vtk_config.export_mpm = params.value("export_mpm", global_vtk_config.export_mpm);
-        if (params.contains("export_mpm_density_grid")) global_vtk_config.export_mpm_density_grid = params.value("export_mpm_density_grid", global_vtk_config.export_mpm_density_grid);
-        if (params.contains("export_obstacles")) global_vtk_config.export_obstacles = params.value("export_obstacles", global_vtk_config.export_obstacles);
-        if (params.contains("export_stl_faces")) global_vtk_config.export_stl_faces = params.value("export_stl_faces", global_vtk_config.export_stl_faces);
-        if (params.contains("stl_outside_domain")) global_vtk_config.stl_outside_domain = params.value("stl_outside_domain", global_vtk_config.stl_outside_domain);
-        if (params.contains("tessellate_stl_faces")) global_vtk_config.tessellate_stl_faces = params.value("tessellate_stl_faces", global_vtk_config.tessellate_stl_faces);
-        if (params.contains("tessellation_max_edge")) global_vtk_config.tessellation_max_edge = params.value("tessellation_max_edge", global_vtk_config.tessellation_max_edge);
-        if (params.contains("export_cfd_2d")) global_vtk_config.export_cfd_2d = params.value("export_cfd_2d", global_vtk_config.export_cfd_2d);
-        if (params.contains("export_pvd")) global_vtk_config.export_pvd = params.value("export_pvd", global_vtk_config.export_pvd);
-        if (params.contains("custom_filename")) global_vtk_config.custom_filename = params.value("custom_filename", global_vtk_config.custom_filename);
-        if (params.contains("step_interval")) global_vtk_config.step_interval = params.value("step_interval", global_vtk_config.step_interval);
-        if (params.contains("time_interval")) global_vtk_config.time_interval = params.value("time_interval", global_vtk_config.time_interval);
-        if (params.contains("vtk_format")) global_vtk_config.vtk_format = params.value("vtk_format", global_vtk_config.vtk_format);
+        if (params.contains("trigger_type") && params["trigger_type"].is_string()) global_vtk_config.trigger_type = params["trigger_type"].get<std::string>();
+        if (params.contains("vtk_dir") && params["vtk_dir"].is_string()) global_vtk_config.vtk_dir = params["vtk_dir"].get<std::string>();
+        if (params.contains("export_slices")) global_vtk_config.export_slices = get_json_bool(params, "export_slices", global_vtk_config.export_slices);
+        if (params.contains("export_volumes")) global_vtk_config.export_volumes = get_json_bool(params, "export_volumes", global_vtk_config.export_volumes);
+        if (params.contains("export_fem")) global_vtk_config.export_fem = get_json_bool(params, "export_fem", global_vtk_config.export_fem);
+        if (params.contains("export_mpm")) global_vtk_config.export_mpm = get_json_bool(params, "export_mpm", global_vtk_config.export_mpm);
+        if (params.contains("export_mpm_density_grid")) global_vtk_config.export_mpm_density_grid = get_json_bool(params, "export_mpm_density_grid", global_vtk_config.export_mpm_density_grid);
+        if (params.contains("export_obstacles")) global_vtk_config.export_obstacles = get_json_bool(params, "export_obstacles", global_vtk_config.export_obstacles);
+        if (params.contains("export_stl_faces")) global_vtk_config.export_stl_faces = get_json_bool(params, "export_stl_faces", global_vtk_config.export_stl_faces);
+        if (params.contains("stl_outside_domain") && params["stl_outside_domain"].is_string()) global_vtk_config.stl_outside_domain = params["stl_outside_domain"].get<std::string>();
+        if (params.contains("tessellate_stl_faces")) global_vtk_config.tessellate_stl_faces = get_json_bool(params, "tessellate_stl_faces", global_vtk_config.tessellate_stl_faces);
+        if (params.contains("tessellation_max_edge")) global_vtk_config.tessellation_max_edge = get_json_double(params, "tessellation_max_edge", global_vtk_config.tessellation_max_edge);
+        if (params.contains("export_cfd_2d")) global_vtk_config.export_cfd_2d = get_json_bool(params, "export_cfd_2d", global_vtk_config.export_cfd_2d);
+        if (params.contains("export_pvd")) global_vtk_config.export_pvd = get_json_bool(params, "export_pvd", global_vtk_config.export_pvd);
+        if (params.contains("custom_filename") && params["custom_filename"].is_string()) global_vtk_config.custom_filename = params["custom_filename"].get<std::string>();
+        if (params.contains("step_interval")) global_vtk_config.step_interval = get_json_int(params, "step_interval", global_vtk_config.step_interval);
+        if (params.contains("time_interval")) global_vtk_config.time_interval = get_json_double(params, "time_interval", global_vtk_config.time_interval);
+        if (params.contains("vtk_format") && params["vtk_format"].is_string()) global_vtk_config.vtk_format = params["vtk_format"].get<std::string>();
         if (params.contains("compression_level")) global_vtk_config.compression_level = get_json_int(params, "compression_level", global_vtk_config.compression_level);
         if (params.contains("float_precision") && params["float_precision"].is_string()) global_vtk_config.float_precision = params["float_precision"].get<std::string>();
         if (params.contains("mpm_topology") && params["mpm_topology"].is_string()) global_vtk_config.mpm_topology = params["mpm_topology"].get<std::string>();
-        if (params.contains("roi_enabled")) global_vtk_config.roi_enabled = params.value("roi_enabled", global_vtk_config.roi_enabled);
-        if (params.contains("volume_stride")) global_vtk_config.volume_stride = params.value("volume_stride", global_vtk_config.volume_stride);
-        if (params.contains("slice_stride")) global_vtk_config.slice_stride = params.value("slice_stride", global_vtk_config.slice_stride);
+        if (params.contains("roi_enabled")) global_vtk_config.roi_enabled = get_json_bool(params, "roi_enabled", global_vtk_config.roi_enabled);
+        if (params.contains("volume_stride")) global_vtk_config.volume_stride = get_json_int(params, "volume_stride", global_vtk_config.volume_stride);
+        if (params.contains("slice_stride")) global_vtk_config.slice_stride = get_json_int(params, "slice_stride", global_vtk_config.slice_stride);
         if (params.contains("qty_materials")) global_vtk_config.qty_materials = get_json_bool(params, "qty_materials", global_vtk_config.qty_materials);
         if (params.contains("qty_water")) global_vtk_config.qty_water = get_json_bool(params, "qty_water", global_vtk_config.qty_water);
         if (params.contains("qty_soil")) global_vtk_config.qty_soil = get_json_bool(params, "qty_soil", global_vtk_config.qty_soil);
@@ -186,6 +194,9 @@ void parse_vtk_config(const nlohmann::json& msg) {
         if (params.contains("qty_mpm_material_id")) global_vtk_config.qty_mpm_material_id = get_json_bool(params, "qty_mpm_material_id", global_vtk_config.qty_mpm_material_id);
         if (params.contains("qty_mpm_object_id")) global_vtk_config.qty_mpm_object_id = get_json_bool(params, "qty_mpm_object_id", global_vtk_config.qty_mpm_object_id);
         if (params.contains("qty_mpm_particle_density")) global_vtk_config.qty_mpm_particle_density = get_json_bool(params, "qty_mpm_particle_density", global_vtk_config.qty_mpm_particle_density);
+        if (params.contains("qty_mpm_failed")) global_vtk_config.qty_mpm_failed = get_json_bool(params, "qty_mpm_failed", global_vtk_config.qty_mpm_failed);
+        if (params.contains("qty_mpm_melted")) global_vtk_config.qty_mpm_melted = get_json_bool(params, "qty_mpm_melted", global_vtk_config.qty_mpm_melted);
+        if (params.contains("qty_mpm_jacobian")) global_vtk_config.qty_mpm_jacobian = get_json_bool(params, "qty_mpm_jacobian", global_vtk_config.qty_mpm_jacobian);
     }
 
     if (msg.contains("trigger_type") && msg["trigger_type"].is_string()) global_vtk_config.trigger_type = msg["trigger_type"].get<std::string>();
@@ -216,6 +227,9 @@ void parse_vtk_config(const nlohmann::json& msg) {
     if (msg.contains("qty_mpm_material_id")) global_vtk_config.qty_mpm_material_id = get_json_bool(msg, "qty_mpm_material_id", global_vtk_config.qty_mpm_material_id);
     if (msg.contains("qty_mpm_object_id")) global_vtk_config.qty_mpm_object_id = get_json_bool(msg, "qty_mpm_object_id", global_vtk_config.qty_mpm_object_id);
     if (msg.contains("qty_mpm_particle_density")) global_vtk_config.qty_mpm_particle_density = get_json_bool(msg, "qty_mpm_particle_density", global_vtk_config.qty_mpm_particle_density);
+    if (msg.contains("qty_mpm_failed")) global_vtk_config.qty_mpm_failed = get_json_bool(msg, "qty_mpm_failed", global_vtk_config.qty_mpm_failed);
+    if (msg.contains("qty_mpm_melted")) global_vtk_config.qty_mpm_melted = get_json_bool(msg, "qty_mpm_melted", global_vtk_config.qty_mpm_melted);
+    if (msg.contains("qty_mpm_jacobian")) global_vtk_config.qty_mpm_jacobian = get_json_bool(msg, "qty_mpm_jacobian", global_vtk_config.qty_mpm_jacobian);
 
     std::string default_dir = ".";
     try {
@@ -256,21 +270,6 @@ void write_vtk_outputs(int step, double time) {
 
     try {
         std::filesystem::create_directories(out_dir);
-        if (step == 0 && time <= 0.0 && !global_vtk_config.custom_filename.empty()) {
-            Blast::AsyncVTKWriter::getInstance().flush();
-            const std::string prefix = global_vtk_config.custom_filename + "_";
-            for (const auto& entry : std::filesystem::directory_iterator(out_dir)) {
-                if (!entry.is_regular_file()) continue;
-                const std::string fname = entry.path().filename().string();
-                if (fname.rfind(prefix, 0) == 0) {
-                    const std::string ext = entry.path().extension().string();
-                    if (ext == ".vtu" || ext == ".vts" || ext == ".vtm" || ext == ".pvd" || ext == ".h5" || ext == ".xdmf") {
-                        std::error_code ec;
-                        std::filesystem::remove(entry.path(), ec);
-                    }
-                }
-            }
-        }
     } catch (const std::exception& e) {
         std::cerr << "[ERROR] Failed to create directory: " << out_dir << " - " << e.what() << std::endl;
     }
@@ -745,7 +744,8 @@ void write_vtk_outputs(int step, double time) {
                 global_vtk_config.qty_mpm_pressure,
                 global_vtk_config.qty_mpm_material_id,
                 global_vtk_config.qty_mpm_object_id,
-                global_vtk_config.qty_mpm_particle_density
+                global_vtk_config.qty_mpm_particle_density,
+                MPMVTKDiagFlags{global_vtk_config.qty_mpm_failed, global_vtk_config.qty_mpm_melted, global_vtk_config.qty_mpm_jacobian}
             ));
         } else if (global_solver_mpm_3d) {
             enqueue_mpm_snap(global_solver_mpm_3d->extractVTKSnapshot(
@@ -757,7 +757,8 @@ void write_vtk_outputs(int step, double time) {
                 global_vtk_config.qty_mpm_pressure,
                 global_vtk_config.qty_mpm_material_id,
                 global_vtk_config.qty_mpm_object_id,
-                global_vtk_config.qty_mpm_particle_density
+                global_vtk_config.qty_mpm_particle_density,
+                MPMVTKDiagFlags{global_vtk_config.qty_mpm_failed, global_vtk_config.qty_mpm_melted, global_vtk_config.qty_mpm_jacobian}
             ));
         }
     }

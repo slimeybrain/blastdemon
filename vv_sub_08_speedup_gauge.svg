@@ -85,7 +85,7 @@
   <rect x="106" y="128" width="24" height="9" fill="rgba(46,160,67,0.5)"/>
   <text x="138" y="136" font-size="10">Corridors: ±1.0% (green) / ±5.0% (yellow)</text>
   <text x="108" y="156" class="metric">VRAM Reduction: 8.03x (gate &gt;= 5.0x)</text>
-  <text x="108" y="174" class="metric">Wall-Clock Speedup: 40.13x (gate &gt;= 4.0x)</text>
+  <text x="108" y="174" class="metric">Wall-Clock Speedup: 38.42x (gate &gt;= 4.0x)</text>
   <text x="108" y="192" class="metric">Gauge Peak Error: 0.010% (gate &lt;= 1.50%)</text>
-  <text x="108" y="210" class="metric">64^3 specs={} Overhead: +0.16% (&lt; 1.00%)</text>
+  <text x="108" y="210" class="metric">64^3 specs={} Overhead: +0.48% (&lt; 1.00%)</text>
 </svg>

@@ -4326,7 +4326,7 @@ function updateFEMMeshGeometry(buffer?: ArrayBuffer) {
         self.postMessage({ type: 'beamRangeUpdated', min: minBeamScalar, max: maxBeamScalar });
     }
 
-    const neededSolidFloats = nFacets * 12 * 6;
+    const neededSolidFloats = nFacets * 12 * 7;
     const neededWireFloats = nFacets * 8 * 5;
 
     if (!cachedFEMSolidVertexData || cachedFEMSolidVertexData.length < neededSolidFloats) {
@@ -4531,18 +4531,18 @@ function updateFEMMeshGeometry(buffer?: ArrayBuffer) {
 
                     // Ribbon 1: a0, a1, a2, a0, a2, a3
                     solidVertexData[solidIdx++] = a0x; solidVertexData[solidIdx++] = a0y; solidVertexData[solidIdx++] = a0z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = a1x; solidVertexData[solidIdx++] = a1y; solidVertexData[solidIdx++] = a1z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = a2x; solidVertexData[solidIdx++] = a2y; solidVertexData[solidIdx++] = a2z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
 
                     solidVertexData[solidIdx++] = a0x; solidVertexData[solidIdx++] = a0y; solidVertexData[solidIdx++] = a0z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = a2x; solidVertexData[solidIdx++] = a2y; solidVertexData[solidIdx++] = a2z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = a3x; solidVertexData[solidIdx++] = a3y; solidVertexData[solidIdx++] = a3z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
 
                     const b0x = p0x - vx, b0y = p0y - vy, b0z = p0z - vz;
                     const b1x = p0x + vx, b1y = p0y + vy, b1z = p0z + vz;
@@ -4551,18 +4551,18 @@ function updateFEMMeshGeometry(buffer?: ArrayBuffer) {
 
                     // Ribbon 2: b0, b1, b2, b0, b2, b3
                     solidVertexData[solidIdx++] = b0x; solidVertexData[solidIdx++] = b0y; solidVertexData[solidIdx++] = b0z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = b1x; solidVertexData[solidIdx++] = b1y; solidVertexData[solidIdx++] = b1z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = b2x; solidVertexData[solidIdx++] = b2y; solidVertexData[solidIdx++] = b2z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
 
                     solidVertexData[solidIdx++] = b0x; solidVertexData[solidIdx++] = b0y; solidVertexData[solidIdx++] = b0z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = b2x; solidVertexData[solidIdx++] = b2y; solidVertexData[solidIdx++] = b2z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                     solidVertexData[solidIdx++] = b3x; solidVertexData[solidIdx++] = b3y; solidVertexData[solidIdx++] = b3z;
-                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;
+                    solidVertexData[solidIdx++] = r;   solidVertexData[solidIdx++] = g;   solidVertexData[solidIdx++] = b;   solidVertexData[solidIdx++] = 0.0;
                 }
             }
             continue;
@@ -4602,20 +4602,20 @@ function updateFEMMeshGeometry(buffer?: ArrayBuffer) {
         if (wantSolid) {
             // Tri 1: p0, p1, p2
             solidVertexData[solidIdx++] = p0x; solidVertexData[solidIdx++] = p0y; solidVertexData[solidIdx++] = p0z;
-            solidVertexData[solidIdx++] = r0;  solidVertexData[solidIdx++] = g0;  solidVertexData[solidIdx++] = b0;
+            solidVertexData[solidIdx++] = r0;  solidVertexData[solidIdx++] = g0;  solidVertexData[solidIdx++] = b0;  solidVertexData[solidIdx++] = 0.0;
             solidVertexData[solidIdx++] = p1x; solidVertexData[solidIdx++] = p1y; solidVertexData[solidIdx++] = p1z;
-            solidVertexData[solidIdx++] = r1;  solidVertexData[solidIdx++] = g1;  solidVertexData[solidIdx++] = b1;
+            solidVertexData[solidIdx++] = r1;  solidVertexData[solidIdx++] = g1;  solidVertexData[solidIdx++] = b1;  solidVertexData[solidIdx++] = 0.0;
             solidVertexData[solidIdx++] = p2x; solidVertexData[solidIdx++] = p2y; solidVertexData[solidIdx++] = p2z;
-            solidVertexData[solidIdx++] = r2;  solidVertexData[solidIdx++] = g2;  solidVertexData[solidIdx++] = b2;
+            solidVertexData[solidIdx++] = r2;  solidVertexData[solidIdx++] = g2;  solidVertexData[solidIdx++] = b2;  solidVertexData[solidIdx++] = 0.0;
 
             if (!isTri) {
                 // Tri 2: p0, p2, p3
                 solidVertexData[solidIdx++] = p0x; solidVertexData[solidIdx++] = p0y; solidVertexData[solidIdx++] = p0z;
-                solidVertexData[solidIdx++] = r0;  solidVertexData[solidIdx++] = g0;  solidVertexData[solidIdx++] = b0;
+                solidVertexData[solidIdx++] = r0;  solidVertexData[solidIdx++] = g0;  solidVertexData[solidIdx++] = b0;  solidVertexData[solidIdx++] = 0.0;
                 solidVertexData[solidIdx++] = p2x; solidVertexData[solidIdx++] = p2y; solidVertexData[solidIdx++] = p2z;
-                solidVertexData[solidIdx++] = r2;  solidVertexData[solidIdx++] = g2;  solidVertexData[solidIdx++] = b2;
+                solidVertexData[solidIdx++] = r2;  solidVertexData[solidIdx++] = g2;  solidVertexData[solidIdx++] = b2;  solidVertexData[solidIdx++] = 0.0;
                 solidVertexData[solidIdx++] = p3x; solidVertexData[solidIdx++] = p3y; solidVertexData[solidIdx++] = p3z;
-                solidVertexData[solidIdx++] = r3;  solidVertexData[solidIdx++] = g3;  solidVertexData[solidIdx++] = b3;
+                solidVertexData[solidIdx++] = r3;  solidVertexData[solidIdx++] = g3;  solidVertexData[solidIdx++] = b3;  solidVertexData[solidIdx++] = 0.0;
             }
         }
 
@@ -4641,7 +4641,7 @@ function updateFEMMeshGeometry(buffer?: ArrayBuffer) {
         }
     }
 
-    femSolidCount = solidIdx / 6;
+    femSolidCount = solidIdx / 7;
     femWireframeCount = wireIdx / 5;
 
     if (gl) {
@@ -9913,11 +9913,19 @@ function render() {
                     ]
                 });
 
-                const pipelineToUse = (femOpacity < 0.999 && gpuSlicePipeline) ? gpuSlicePipeline : gpuPipeline;
-                passEncoder.setPipeline(pipelineToUse);
-                passEncoder.setBindGroup(0, solidBindGroup);
-                passEncoder.setVertexBuffer(0, gpuFEMSolidBuffer);
-                passEncoder.draw(femSolidCount);
+                if (femOpacity < 0.999 && gpuSTLPipelineBack && gpuSTLPipelineFront) {
+                    passEncoder.setBindGroup(0, solidBindGroup);
+                    passEncoder.setVertexBuffer(0, gpuFEMSolidBuffer);
+                    passEncoder.setPipeline(gpuSTLPipelineBack);
+                    passEncoder.draw(femSolidCount);
+                    passEncoder.setPipeline(gpuSTLPipelineFront);
+                    passEncoder.draw(femSolidCount);
+                } else {
+                    passEncoder.setPipeline(gpuPipeline);
+                    passEncoder.setBindGroup(0, solidBindGroup);
+                    passEncoder.setVertexBuffer(0, gpuFEMSolidBuffer);
+                    passEncoder.draw(femSolidCount);
+                }
             }
 
             if ((femWireframe || beamWireframe || rebarWireframe) && gpuFEMWireframeBuffer && femWireframeCount > 0 && gpuLinePipeline) {
@@ -11079,21 +11087,38 @@ function render() {
     if (showFEMMesh || showRebar || showBeams) {
         if ((femSolid || beamSolid || rebarSolid) && femSolidBuffer && femSolidCount > 0) {
             const isTransparentFEM = (femOpacity < 0.999);
-            if (isTransparentFEM) gl.depthMask(false);
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthFunc(gl.LEQUAL);
+            gl.depthMask(true);
             gl.enable(gl.POLYGON_OFFSET_FILL);
             gl.polygonOffset(1.0, 1.0);
             if (uIsWF) gl.uniform1i(uIsWF, 22);
             if (uAlpha) gl.uniform1f(uAlpha, femOpacity);
             gl.bindBuffer(gl.ARRAY_BUFFER, femSolidBuffer);
-            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);  // position (x, y, z)
+            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);  // position (x, y, z)
             gl.enableVertexAttribArray(0);
-            gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 12); // (r, g)
+            gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 28, 12); // (r, g)
             gl.enableVertexAttribArray(1);
-            gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 24, 20); // (b)
+            gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 28, 20); // (b, 0)
             gl.enableVertexAttribArray(2);
-            gl.drawArrays(gl.TRIANGLES, 0, femSolidCount);
+            if (isTransparentFEM) {
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.enable(gl.CULL_FACE);
+                gl.cullFace(gl.FRONT);
+                gl.drawArrays(gl.TRIANGLES, 0, femSolidCount);
+                gl.cullFace(gl.BACK);
+                gl.drawArrays(gl.TRIANGLES, 0, femSolidCount);
+                gl.disable(gl.CULL_FACE);
+            } else {
+                gl.disable(gl.BLEND);
+                gl.disable(gl.CULL_FACE);
+                gl.drawArrays(gl.TRIANGLES, 0, femSolidCount);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            }
             gl.disable(gl.POLYGON_OFFSET_FILL);
-            if (isTransparentFEM) gl.depthMask(true);
+            gl.depthMask(true);
         }
         if ((femWireframe || beamWireframe || rebarWireframe) && femWireframeBuffer && femWireframeCount > 0) {
             if (uIsWF) gl.uniform1i(uIsWF, 15);
@@ -11341,11 +11366,11 @@ function render() {
         } else if (objectType === 'FEMObject3D' || objectType === 'FEMMesh3D' || objectType === 'FEMBeam3D' || objectType === 'FEMRebar3D' || objectType === 'LSDynaImporter3D') {
             if (femSolidBuffer && femSolidCount > 0) {
                 gl.bindBuffer(gl.ARRAY_BUFFER, femSolidBuffer);
-                gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+                gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
                 gl.enableVertexAttribArray(0);
-                gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 12);
+                gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 28, 12);
                 gl.enableVertexAttribArray(1);
-                gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 24, 20);
+                gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 28, 20);
                 gl.enableVertexAttribArray(2);
 
                 gl.enable(gl.BLEND);

@@ -57,6 +57,8 @@ public:
     MPMTimeIntegrationScheme getTimeScheme() const { return m_time_scheme; }
     void setSmoothPlasticStrain(bool smooth) { m_smooth_plastic_strain = smooth; }
     bool getSmoothPlasticStrain() const { return m_smooth_plastic_strain; }
+    void setNonlocalRadius(float r) { m_nonlocal_radius = (r > 0.0f) ? r : 0.0f; }
+    float getNonlocalRadius() const { return m_nonlocal_radius; }
     void setFlipBlend(float alpha) { m_flip_blend = alpha; }
     float getFlipBlend() const { return m_flip_blend; }
 
@@ -124,16 +126,16 @@ public:
         }
         return false;
     }
+    void setFormulation(MPMFormulation f) { m_formulation = f; m_tl_initialized = false; }
+    MPMFormulation getFormulation() const { return m_formulation; }
+    bool hasAnyTLMPM() const {
+        if (m_formulation == MPMFormulation::TotalLagrangian) return true;
+        for (const auto& mat : m_material_tables) {
+            if (mat.mpm_formulation == static_cast<int>(MPMFormulation::TotalLagrangian)) return true;
+        }
+        return false;
+    }
 
-    // Retained for backward API compatibility (Clean Single-Grid Continuum Contact)
-    void setSdfBarrier([[maybe_unused]] bool enable = false,
-                       [[maybe_unused]] float restitution = 0.10f,
-                       [[maybe_unused]] float friction = 0.25f,
-                       [[maybe_unused]] float skin = 0.15f) {}
-    bool getEnableSdfBarrier() const { return false; }
-    float getSdfBarrierRestitution() const { return 0.0f; }
-    float getSdfBarrierFriction() const { return 0.0f; }
-    float getSdfBarrierSkin() const { return 0.0f; }
 
     float getXMin() const { return m_xmin; }
     float getYMin() const { return m_ymin; }
@@ -257,7 +259,7 @@ public:
     void syncParticlesToHost();
     void syncGridToHost();
     void syncToDevice();
-    MPMVTKSnapshot3D extractVTKSnapshot(bool has_vel = true, bool has_stress = true, bool has_strain = true, bool has_damage = true, bool has_temp = true, bool has_pressure = true, bool has_material_id = true, bool has_object_id = true, bool has_particle_density = true);
+    MPMVTKSnapshot3D extractVTKSnapshot(bool has_vel = true, bool has_stress = true, bool has_strain = true, bool has_damage = true, bool has_temp = true, bool has_pressure = true, bool has_material_id = true, bool has_object_id = true, bool has_particle_density = true, const MPMVTKDiagFlags& diag = MPMVTKDiagFlags{});
     void uploadGridToDevice();
     void uploadMaterialTableToDevice();
 
@@ -328,11 +330,18 @@ public:
     void setSparseGridMode(bool sparse);
     bool isSparseGridMode() const { return m_sparse_grid_mode; }
     MPMGridView3D getDeviceGridView() const {
-        return MPMGridView3D{m_nx, m_ny, m_nz, m_ntx, m_nty, m_ntz, m_sparse_grid_mode ? d_tile_table : nullptr};
+        return MPMGridView3D{m_nx, m_ny, m_nz, m_ntx, m_nty, m_ntz,
+                             (m_sparse_grid_mode && m_tile_hash_mask == 0u) ? d_tile_table : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u) ? d_tile_hash_keys : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u) ? d_tile_hash_vals : nullptr,
+                             m_sparse_grid_mode ? m_tile_hash_mask : 0u};
     }
     MPMGridView3D getHostGridView() const {
         return MPMGridView3D{m_nx, m_ny, m_nz, m_ntx, m_nty, m_ntz,
-                             (m_sparse_grid_mode && !m_host_tile_table.empty()) ? m_host_tile_table.data() : nullptr};
+                             (m_sparse_grid_mode && m_tile_hash_mask == 0u && !m_host_tile_table.empty()) ? m_host_tile_table.data() : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u && !m_host_tile_hash_keys.empty()) ? m_host_tile_hash_keys.data() : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u && !m_host_tile_hash_vals.empty()) ? m_host_tile_hash_vals.data() : nullptr,
+                             m_sparse_grid_mode ? m_tile_hash_mask : 0u};
     }
     size_t getNumActiveTiles() const {
         return m_sparse_grid_mode ? static_cast<size_t>(m_num_active_tiles) : (static_cast<size_t>(m_ntx) * m_nty * m_ntz);
@@ -352,7 +361,7 @@ public:
     const MPMParticle3DSoA& getDeviceParticlesSoA() const { return d_soa; }
     MPMParticle3DSoA& getDeviceParticlesSoA() { return d_soa; }
     MPMGridNode3D* getDeviceGrid() { return d_grid; }
-    int* getDeviceActiveNodes() { return d_active_nodes; }
+    uint64_t* getDeviceActiveNodes() { return d_active_nodes; }
     int getNumActiveNodes() const { return m_num_active_nodes; }
     MPMTile3D** getDeviceTilePtrs() { return nullptr; }
     int* getDeviceTileTable() { return m_sparse_grid_mode ? d_tile_table : nullptr; }
@@ -369,8 +378,13 @@ public:
                                   int j_start = 0, int j_end = 0,
                                   int k_start = 0, int k_end = 0,
                                   int stride = 1);
+    // Pack compact 8-float visual particle telemetry directly on GPU (eliminates multi-GB SoA->AoS downloads)
+    void extractTelemetryToHost(std::vector<float>& out_particles, int requested_stride = 1);
 
-    size_t getParticleCount() const { return m_num_active_particles > 0 ? m_num_active_particles : m_host_particles.size(); }
+    size_t getParticleCount() const {
+        if (d_soa_buffer && !m_device_dirty && m_step_count > 0) return m_num_active_particles;
+        return m_num_active_particles > 0 ? m_num_active_particles : m_host_particles.size();
+    }
     size_t getActiveParticleCount() const { return m_num_active_particles; }
     size_t getAllocatedVRAM() const;
 
@@ -396,11 +410,17 @@ private:
     size_t m_tile_capacity{0};
     int m_num_active_tiles{0};
     int* d_tile_table{nullptr};
+    uint64_t* d_tile_hash_keys{nullptr};
+    int* d_tile_hash_vals{nullptr};
     int* d_active_tiles{nullptr};
     int* d_num_active_tiles{nullptr};
     size_t m_allocated_tile_table{0};
+    size_t m_allocated_tile_hash_cap{0};
+    uint32_t m_tile_hash_mask{0};
     size_t m_allocated_active_tiles{0};
     std::vector<int> m_host_tile_table;
+    std::vector<uint64_t> m_host_tile_hash_keys;
+    std::vector<int> m_host_tile_hash_vals;
     std::vector<int> m_host_active_tiles;
     bool m_fsi_forces_active{false};
     void activateSparseTilesDevice(int num_particles, bool preserve_existing_tiles = false);
@@ -416,6 +436,7 @@ private:
     MPMTimeIntegrationScheme m_time_scheme{MPMTimeIntegrationScheme::Leapfrog};
     float m_flip_blend{0.95f};
     bool m_smooth_plastic_strain{true};
+    float m_nonlocal_radius{0.0f};
     bool m_enable_impact_welding{false};
     bool m_enable_frictional_heating{false};
     bool m_enable_thermal_conduction{false};
@@ -462,6 +483,9 @@ private:
     int* d_max_v_pinned{nullptr};
     float* d_telemetry_slice_buf{nullptr};
     size_t m_allocated_slice_buf{0};
+    float* d_telemetry_particle_buf{nullptr};
+    size_t m_allocated_telemetry_particle_bytes{0};
+    int* d_telemetry_particle_count{nullptr};
     // Persistent FSI external force buffer: 3 floats per node (fx, fy, fz)
     float* d_f_ext_fsi{nullptr};
     size_t m_allocated_f_ext_fsi{0};
@@ -469,7 +493,7 @@ private:
     float* d_zonal_ghost_p{nullptr};
     size_t m_allocated_zonal_ghost_p{0};
 
-    int* d_active_nodes{nullptr};
+    uint64_t* d_active_nodes{nullptr};
     int* d_num_active_nodes{nullptr};
     size_t m_allocated_active_nodes{0};
     int m_num_active_nodes{0};
@@ -481,6 +505,25 @@ private:
     void ensureDFGSAllocated(size_t num_nodes);
     void freeDFGSBuffers();
     bool runDFGSSplitPass(int num_particles, float dt, float avg_p_mass, bool use_bardenhagen);
+
+    // Total Lagrangian MPM (TLMPM) device state (lazy-allocated ONLY when hasAnyTLMPM() == true)
+    MPMFormulation m_formulation{MPMFormulation::UpdatedLagrangian};
+    bool m_tl_initialized{false};
+    std::vector<TLMPMBodyInfo3D> m_tl_bodies_host;
+    TLMPMBodyInfo3D* d_tl_bodies{nullptr};
+    size_t m_allocated_tl_bodies{0};
+    TLMPMRefNode3D* d_tl_ref_grid{nullptr};
+    TLMPMDFGSNode3D* d_tl_dfgs{nullptr};
+    size_t m_allocated_tl_ref_nodes{0};
+    TLMPMParticleState3D* d_tl_particles{nullptr};
+    size_t m_allocated_tl_particles{0};
+    float* d_tl_spatial_mp{nullptr};
+    size_t m_allocated_tl_spatial_nodes{0};
+    float* d_mat_tl_mp{nullptr};
+    size_t m_allocated_mat_tl_entries{0};
+    void ensureTLMPMInitializedDevice();
+    void freeTLMPMBuffers();
+    void tlStepSingleOrDualDevice(int num_particles, float dt, float avg_p_mass, bool use_bardenhagen);
     void allocateActiveNodeBuffers();
     void freeActiveNodeBuffers();
 

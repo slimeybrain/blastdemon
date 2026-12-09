@@ -40,6 +40,7 @@ public:
     FEMContactSearchMethod getSearchMethod() const { return m_search_method; }
 
     void solveContact(FEMSolver3D<T>& solver, T dt);
+    void solveElementPinballContact(FEMSolver3D<T>& solver, T dt);
     void solveMPMRebarContact(FEMSolver3D<T>& fem_solver, MPMSolver3D& mpm_solver, T dt);
     void solveMPMFacetContact(FEMSolver3D<T>& fem_solver, MPMSolver3D& mpm_solver, T dt);
     void solveMPMContact(FEMSolver3D<T>& fem_solver, MPMSolver3D& mpm_solver, T dt);
@@ -74,6 +75,14 @@ private:
     std::vector<std::array<T, 3>> m_node_f_dir;
     std::vector<int> m_node_f_facet_idx;
     std::vector<std::array<T, 4>> m_node_N_shape;
+
+    // Pre-allocated 4-Octave Element Pinball buffers (zero hot-path allocation)
+    static constexpr uint32_t kPinballTableSize = 262144u;
+    std::vector<int> m_pb_cell_head;
+    std::vector<int> m_pb_next;
+    std::vector<int> m_pb_octave;
+    std::vector<T> m_pb_J_accum; // 3 floats/pinball for Jacobi-relaxed impulse sweeps
+    std::vector<T> m_pb_J_total; // 3 floats/pinball for total impulse across sweeps
 };
 
 } // namespace Blast

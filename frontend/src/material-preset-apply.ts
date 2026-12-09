@@ -33,15 +33,15 @@ export const PRESET_NON_PHYSICS_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Johnson-Cook fracture-locus shape when a preset carries NO D1..D5 data.
+ * Johnson-Cook fracture-locus neutral baseline when a preset carries NO D1..D5 data.
  *
- * With `failure_strain > 0` the solver uses D1..D3 only for the *shape* D(σ*)/D(1/3) and D4/D5 for the rate and
- * temperature factors (see ConstitutiveDispatcher.hpp). D1=1, D2=D3=D4=D5=0 is the exact identity shape:
- * failure strain is the constant `failure_strain` at every triaxiality / rate / temperature. It is explicit and
- * history-independent; the backend therefore never has to invent D-values (it used to inject AISI 4340 values).
+ * In ConstitutiveDispatcher.hpp, whenever |jc_d1| > 0 or |jc_d2| > 0 the solver evaluates the authoritative
+ * published Johnson-Cook locus directly without rescaling by failure_strain; when jc_d1 == 0 and jc_d2 == 0,
+ * it falls back to the preset's calibrated uniaxial failure_strain with smooth Rice-Tracey triaxiality scaling.
+ * Keeping all five neutral constants at 0.0 ensures history-independence without overriding failure_strain.
  */
 export const JC_DAMAGE_NEUTRAL: Readonly<Record<string, number>> = {
-    jc_d1: 1.0, jc_d2: 0.0, jc_d3: 0.0, jc_d4: 0.0, jc_d5: 0.0,
+    jc_d1: 0.0, jc_d2: 0.0, jc_d3: 0.0, jc_d4: 0.0, jc_d5: 0.0,
 };
 
 let cachedPhysicsKeys: string[] | null = null;

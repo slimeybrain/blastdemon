@@ -1296,6 +1296,31 @@ export function validateSimulationState(state: SimulationState): ValidationResul
                     if (isNaN(nu) || nu < 0 || nu >= 0.5) {
                         addMessage(node.id, 'error', "Poisson's ratio must be in the range [0.0, 0.5).");
                     }
+                    if (matModel === 'Johnson-Cook + Mie-Grüneisen') {
+                        const jcA = Number(node.parameters?.jc_A ?? 792e6);
+                        const jcEps0 = Number(node.parameters?.jc_eps0_dot ?? 1.0);
+                        const tMelt = Number(node.parameters?.T_melt ?? 1793.0);
+                        const tRoom = Number(node.parameters?.T_room ?? 293.0);
+                        const cp = Number(node.parameters?.Cp ?? 477.0);
+                        const mgC0 = Number(node.parameters?.mg_c0 ?? 4570.0);
+                        const mgS = Number(node.parameters?.mg_s ?? 1.49);
+                        if (isNaN(jcA) || jcA < 0) addMessage(node.id, 'error', "Johnson-Cook initial yield (jc_A) must be >= 0.");
+                        if (isNaN(jcEps0) || jcEps0 <= 0) addMessage(node.id, 'error', "Johnson-Cook reference strain rate (jc_eps0_dot) must be > 0.");
+                        if (isNaN(tMelt) || isNaN(tRoom) || tMelt <= tRoom) addMessage(node.id, 'error', "Melting temperature (T_melt) must be strictly greater than reference temperature (T_room).");
+                        if (isNaN(cp) || cp <= 0) addMessage(node.id, 'error', "Specific heat (Cp) must be > 0.");
+                        if (isNaN(mgC0) || mgC0 < 0) addMessage(node.id, 'error', "Mie-Grüneisen bulk sound speed (mg_c0) must be >= 0.");
+                        if (isNaN(mgS) || mgS < 0) addMessage(node.id, 'error', "Mie-Grüneisen Hugoniot slope (mg_s) must be >= 0.");
+                    }
+                    if (node.parameters?.enable_heterogeneity) {
+                        const wMod = Number(node.parameters?.weibull_modulus ?? 0);
+                        if (isNaN(wMod) || wMod <= 0) {
+                            addMessage(node.id, 'warning', "Weibull heterogeneity is enabled but weibull_modulus <= 0 (backend will use material-class fallback: 24.0 for metals, 15.0 for foams, 8.0 for concrete/ceramics/geomaterials).");
+                        }
+                        const wLc = Number(node.parameters?.weibull_corr_length ?? 0);
+                        if (isNaN(wLc) || wLc < 0) {
+                            addMessage(node.id, 'error', "Weibull correlation length (weibull_corr_length) must be >= 0 m.");
+                        }
+                    }
                     if (matModel === 'Crushable Foam') {
                         const sigP = Number(node.parameters?.foam_plateau_stress ?? 1.9e6);
                         const epsD = Number(node.parameters?.foam_densification_strain ?? 0.65);

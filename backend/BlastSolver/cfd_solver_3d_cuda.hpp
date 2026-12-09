@@ -189,7 +189,7 @@ public:
     void coupleZonalHandoffWithMPMGPU(void* mpm_solver_cuda) override;
     void synchronizeFluidSleeveWithMPMGPU(void* mpm_solver_cuda) override;
     void setZonalHandoffParams(const Blast::ZonalHandoff3DParams& params) override;
-    void coupleFSIWithFEMGPU(void* fem_solver_cuda) override;
+    void coupleFSIWithFEMGPU(void* fem_solver_cuda, bool erosion_venting = true) override;
     void invalidateTileCache() const override { last_cached_tile_idx = -1; }
 
     void setGauges(const std::vector<Gauge3D>& gauges) override;

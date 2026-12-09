@@ -4,6 +4,7 @@
 #include "mpm_solver_3d.hpp"
 #include "cfd_eos_water.hpp"
 #include "materials/ConstitutiveDispatcher.hpp"
+#include "materials/WeibullHeterogeneity.hpp"
 #include <vector>
 #include <array>
 #include <memory>
@@ -37,7 +38,15 @@ enum class FEMHourglassModel {
 
 enum class FEMContactSearchMethod {
     HierarchicalOctaveGrid, // Multi-Level Octave Spatial Hash Grid
-    LinearBVH              // GPU Linear Bounding Volume Hierarchy with 30-Bit Morton Codes
+    LinearBVH,              // GPU Linear Bounding Volume Hierarchy with 30-Bit Morton Codes
+    ElementPinball          // Belytschko-Neal (1991) 4-Octave Surface-Only Element-Center Pinball Eroding Self-Contact
+};
+
+enum class FEMDomainBoundaryCondition : int {
+    Infinite = 0,     // Unbounded space (infinite spatial hash)
+    Transmitting = 1, // Outflow / terminate free eroded pinballs exiting domain box
+    Reflecting = 2,   // Frictionless reflecting / symmetry wall (zero normal penetration, tangential free)
+    RigidWall = 3     // Frictional rigid wall (bounce/stop + Coulomb friction)
 };
 
 enum class FEMElementFormulation : int8_t {
@@ -62,6 +71,8 @@ struct BlastPhysicsParams {
     T material_heterogeneity{0.08f};            // Spatial Weibull material strength variance (0.0 to 0.30)
     T weibull_modulus{0.0f};                    // Weibull shape modulus m_w (0.0 = use material_heterogeneity)
     T weibull_scale{1.0f};                      // Weibull scale parameter eta_w
+    T weibull_ref_volume{0.0f};                 // Reference flaw volume V_ref (m^3); <= 0 = scale-free RVE scatter
+    T weibull_corr_length{0.0f};                // Physical microstructural correlation length l_corr (m)
     bool enable_anisotropy{false};               // Global toggle for directional material anisotropy
     T anisotropy_ratio{1.0f};                   // Transverse-to-longitudinal strength ratio (1.0 = isotropic)
     T anisotropy_dir[3]{1.0f, 0.0f, 0.0f};       // Directional orientation unit vector
@@ -81,12 +92,14 @@ struct FEMErosionCriteria {
     T failure_strain{0.50f};           // Equivalent plastic strain threshold
     T tensile_failure_stress{600.0e6f};// Tensile failure stress threshold (Pa)
     T min_volume_ratio{0.02f};         // V / V0 minimum compression ratio limit
-    T max_volume_ratio{5.00f};         // V / V0 maximum expansion ratio limit
+    T max_volume_ratio{5.00f};         // V / V0 maximum expansion ratio limit (HE auto-exempted up to 50.0)
     T max_damage{1.0f};                // Johnson-Cook cumulative damage threshold D >= 1.0
+    T crack_open_erosion_ratio{0.0f};  // When > 1.0 (e.g. 1.30), damage erosion requires V/V0 >= ratio (compression-safe brittle fracture)
     bool enable_timestep_erosion{false};
     bool enable_strain_erosion{false};
     bool enable_stress_erosion{false};
     bool enable_damage_erosion{false};
+    bool erode_to_pinballs{false};     // Convert eroded elements into free momentum-conserving DEM pinballs
 };
 
 template <typename T>
@@ -217,6 +230,331 @@ struct FEMFacet3D {
     int part_id{-1};
     bool is_eroded{false};
 };
+
+// Bit flags for FEMPinball3D::flags (strict 1:1 CPU/GPU parity)
+constexpr uint32_t FEM_PINBALL_ACTIVE      = 1u << 0; // Active intact surface element OR active free eroded debris
+constexpr uint32_t FEM_PINBALL_FREE_DEBRIS = 1u << 1; // Eroded element living as a free ballistic DEM pinball
+constexpr uint32_t FEM_PINBALL_TET4        = 1u << 2; // Source element is Tet4 (else Hex8)
+constexpr uint32_t FEM_PINBALL_EXPOSED     = 1u << 3; // Intact element has >= 1 exposed boundary/eroded face
+
+template <typename T>
+struct alignas(16) FEMPinball3D {
+    T x[3]{0, 0, 0};       // Inscribed sphere center (Hex8 centroid or Tet4 exact incenter)
+    T v[3]{0, 0, 0};       // Mass-weighted velocity
+    T m{0};                // Element mass (rho_0 * V0)
+    T R{0};                // Contact radius = pinball_radius_scale * r_inscribed
+    T temperature{293};    // Element/debris temperature (K) for thermal telemetry & Blender sparks
+    int elem_id{-1};       // Source element index
+    int part_id{-1};       // Part ID
+    int mat_id{0};         // Material ID
+    uint32_t flags{0};     // Bitmask: FEM_PINBALL_*
+    T tet_w[4]{static_cast<T>(0.25f), static_cast<T>(0.25f), static_cast<T>(0.25f), static_cast<T>(0.25f)}; // Exact Tet4 incenter weights
+};
+
+// Shared infinite signed-integer 3D spatial hash for 4-Octave Element Pinball Contact
+HD_FEM_FUNC inline uint32_t femPinballHashCell3D(int cx, int cy, int cz, uint32_t table_size) {
+    const uint32_t h = (static_cast<uint32_t>(cx) * 73856093u) ^
+                       (static_cast<uint32_t>(cy) * 19349663u) ^
+                       (static_cast<uint32_t>(cz) * 83492791u);
+    return h & (table_size - 1u);
+}
+
+// Compute exact inscribed sphere center, velocity, radius, and barycentric weights for Hex8 or Tet4
+template <typename T>
+HD_FEM_FUNC inline void computeElementPinballGeometry(
+    const FEMElement3D<T>& elem,
+    const FEMNode3D<T>* nodes,
+    T radius_scale,
+    bool is_tet4,
+    T x_out[3],
+    T v_out[3],
+    T& r_out,
+    T tet_w_out[4])
+{
+    if (!is_tet4) {
+        x_out[0] = x_out[1] = x_out[2] = static_cast<T>(0);
+        v_out[0] = v_out[1] = v_out[2] = static_cast<T>(0);
+        for (int k = 0; k < 8; ++k) {
+            const int nid = elem.node_ids[k];
+            x_out[0] += nodes[nid].x[0]; x_out[1] += nodes[nid].x[1]; x_out[2] += nodes[nid].x[2];
+            v_out[0] += nodes[nid].v[0]; v_out[1] += nodes[nid].v[1]; v_out[2] += nodes[nid].v[2];
+        }
+        const T inv8 = static_cast<T>(0.125f);
+        x_out[0] *= inv8; x_out[1] *= inv8; x_out[2] *= inv8;
+        v_out[0] *= inv8; v_out[1] *= inv8; v_out[2] *= inv8;
+        const T V_ref = (elem.V0 > static_cast<T>(1.0e-30f)) ? elem.V0 : static_cast<T>(1.0e-12f);
+        // Exact inscribed half-thickness for general Hex8 (exact 0.5*h for cubes, exact 0.5*t for thin plates):
+        // For brick a x b x c, max face area A_max = max(ab, bc, ac), so 0.5 * V0 / A_max = 0.5 * min(a, b, c).
+        auto quadArea0 = [&](int a, int b, int c, int d) -> T {
+            const T d1x = nodes[c].x0[0] - nodes[a].x0[0];
+            const T d1y = nodes[c].x0[1] - nodes[a].x0[1];
+            const T d1z = nodes[c].x0[2] - nodes[a].x0[2];
+            const T d2x = nodes[d].x0[0] - nodes[b].x0[0];
+            const T d2y = nodes[d].x0[1] - nodes[b].x0[1];
+            const T d2z = nodes[d].x0[2] - nodes[b].x0[2];
+            const T cx = d1y * d2z - d1z * d2y;
+            const T cy = d1z * d2x - d1x * d2z;
+            const T cz = d1x * d2y - d1y * d2x;
+            return static_cast<T>(0.5f) * sqrt(cx * cx + cy * cy + cz * cz);
+        };
+        const int n0 = elem.node_ids[0], n1 = elem.node_ids[1], n2 = elem.node_ids[2], n3 = elem.node_ids[3];
+        const int n4 = elem.node_ids[4], n5 = elem.node_ids[5], n6 = elem.node_ids[6], n7 = elem.node_ids[7];
+        T A_max = quadArea0(n0, n1, n2, n3);
+        const T Af1 = quadArea0(n4, n5, n6, n7); if (Af1 > A_max) A_max = Af1;
+        const T Af2 = quadArea0(n0, n1, n5, n4); if (Af2 > A_max) A_max = Af2;
+        const T Af3 = quadArea0(n2, n3, n7, n6); if (Af3 > A_max) A_max = Af3;
+        const T Af4 = quadArea0(n1, n2, n6, n5); if (Af4 > A_max) A_max = Af4;
+        const T Af5 = quadArea0(n0, n3, n7, n4); if (Af5 > A_max) A_max = Af5;
+        const T r_cube = static_cast<T>(0.5f) * cbrt(V_ref);
+        const T r_in = (A_max > static_cast<T>(1.0e-24f))
+            ? ((static_cast<T>(0.5f) * V_ref / A_max < r_cube) ? (static_cast<T>(0.5f) * V_ref / A_max) : r_cube)
+            : r_cube;
+        r_out = radius_scale * r_in;
+        tet_w_out[0] = tet_w_out[1] = tet_w_out[2] = tet_w_out[3] = static_cast<T>(0.25f);
+        return;
+    }
+
+    // Tet4: exact inscribed sphere from reference vertices x0 -> r_in = 3*V0 / (A0+A1+A2+A3), w_k = A_k / A_total
+    const int n0 = elem.node_ids[0], n1 = elem.node_ids[1], n2 = elem.node_ids[2], n3 = elem.node_ids[3];
+    auto triArea = [&](int a, int b, int c) -> T {
+        const T ux = nodes[b].x0[0] - nodes[a].x0[0];
+        const T uy = nodes[b].x0[1] - nodes[a].x0[1];
+        const T uz = nodes[b].x0[2] - nodes[a].x0[2];
+        const T vx = nodes[c].x0[0] - nodes[a].x0[0];
+        const T vy = nodes[c].x0[1] - nodes[a].x0[1];
+        const T vz = nodes[c].x0[2] - nodes[a].x0[2];
+        const T cx = uy * vz - uz * vy;
+        const T cy = uz * vx - ux * vz;
+        const T cz = ux * vy - uy * vx;
+        return static_cast<T>(0.5f) * sqrt(cx * cx + cy * cy + cz * cz);
+    };
+    const T A0 = triArea(n1, n2, n3);
+    const T A1 = triArea(n0, n2, n3);
+    const T A2 = triArea(n0, n1, n3);
+    const T A3 = triArea(n0, n1, n2);
+    const T A_tot = A0 + A1 + A2 + A3;
+    if (A_tot > static_cast<T>(1.0e-24f)) {
+        const T invA = static_cast<T>(1.0f) / A_tot;
+        tet_w_out[0] = A0 * invA;
+        tet_w_out[1] = A1 * invA;
+        tet_w_out[2] = A2 * invA;
+        tet_w_out[3] = A3 * invA;
+        const T V_ref = (elem.V0 > static_cast<T>(1.0e-30f)) ? elem.V0 : static_cast<T>(1.0e-12f);
+        const T r_in = (static_cast<T>(3.0f) * V_ref) * invA;
+        r_out = radius_scale * r_in;
+    } else {
+        tet_w_out[0] = tet_w_out[1] = tet_w_out[2] = tet_w_out[3] = static_cast<T>(0.25f);
+        const T V_ref = (elem.V0 > static_cast<T>(1.0e-30f)) ? elem.V0 : static_cast<T>(1.0e-12f);
+        r_out = radius_scale * static_cast<T>(0.416f) * cbrt(V_ref);
+    }
+    x_out[0] = tet_w_out[0] * nodes[n0].x[0] + tet_w_out[1] * nodes[n1].x[0] + tet_w_out[2] * nodes[n2].x[0] + tet_w_out[3] * nodes[n3].x[0];
+    x_out[1] = tet_w_out[0] * nodes[n0].x[1] + tet_w_out[1] * nodes[n1].x[1] + tet_w_out[2] * nodes[n2].x[1] + tet_w_out[3] * nodes[n3].x[1];
+    x_out[2] = tet_w_out[0] * nodes[n0].x[2] + tet_w_out[1] * nodes[n1].x[2] + tet_w_out[2] * nodes[n2].x[2] + tet_w_out[3] * nodes[n3].x[2];
+    v_out[0] = tet_w_out[0] * nodes[n0].v[0] + tet_w_out[1] * nodes[n1].v[0] + tet_w_out[2] * nodes[n2].v[0] + tet_w_out[3] * nodes[n3].v[0];
+    v_out[1] = tet_w_out[0] * nodes[n0].v[1] + tet_w_out[1] * nodes[n1].v[1] + tet_w_out[2] * nodes[n2].v[1] + tet_w_out[3] * nodes[n3].v[1];
+    v_out[2] = tet_w_out[0] * nodes[n0].v[2] + tet_w_out[1] * nodes[n1].v[2] + tet_w_out[2] * nodes[n2].v[2] + tet_w_out[3] * nodes[n3].v[2];
+}
+
+// Per-pair contact overrides (e.g. from fem_contacts[] cards with master_part_id / slave_part_id).
+// part_a <= 0 or part_b <= 0 acts as a wildcard matching any part.
+template <typename T>
+struct FEMContactPairParam {
+    int part_a{-1};
+    int part_b{-1};
+    T mu_static{static_cast<T>(0.3f)};
+    T mu_kinetic{static_cast<T>(0.2f)};
+    T penalty_scale{static_cast<T>(1.0f)};
+    T damping{static_cast<T>(0.20f)};
+};
+
+template <typename T>
+HD_FEM_FUNC inline void resolveFEMContactPair(
+    int part_i, int part_j,
+    const FEMContactPairParam<T>* pairs, int num_pairs,
+    T default_mu_s, T default_mu_k, T default_penalty, T default_damping,
+    T& out_mu_s, T& out_mu_k, T& out_penalty, T& out_damping)
+{
+    out_mu_s = default_mu_s;
+    out_mu_k = default_mu_k;
+    out_penalty = default_penalty;
+    out_damping = default_damping;
+    if (!pairs || num_pairs <= 0) return;
+    for (int k = 0; k < num_pairs; ++k) {
+        const int a = pairs[k].part_a;
+        const int b = pairs[k].part_b;
+        const bool match_fwd = (a <= 0 || a == part_i) && (b <= 0 || b == part_j);
+        const bool match_rev = (a <= 0 || a == part_j) && (b <= 0 || b == part_i);
+        if (match_fwd || match_rev) {
+            out_mu_s = pairs[k].mu_static;
+            out_mu_k = pairs[k].mu_kinetic;
+            out_penalty = pairs[k].penalty_scale;
+            out_damping = pairs[k].damping;
+        }
+    }
+}
+
+// Fast register-only check: do two intact FEM elements share any corner node ID?
+template <typename T>
+HD_FEM_FUNC inline bool femElementsShareNode(const FEMElement3D<T>& a, bool a_tet, const FEMElement3D<T>& b, bool b_tet) {
+    const int na = a_tet ? 4 : 8;
+    const int nb = b_tet ? 4 : 8;
+    for (int i = 0; i < na; ++i) {
+        const int ni = a.node_ids[i];
+        for (int j = 0; j < nb; ++j) {
+            if (ni == b.node_ids[j]) return true;
+        }
+    }
+    return false;
+}
+
+// Belytschko-Neal (1991) single-step non-penetration velocity impulse + stick-slip Coulomb friction on pair (A, B).
+// Returns true if overlapping; writes impulse J_on_A[3] applied to A (equal & opposite -J_on_A on B).
+template <typename T>
+HD_FEM_FUNC inline bool computePinballPairImpulse(
+    const T xA[3], const T vA[3], T mA, T rA,
+    const T xB[3], const T vB[3], T mB, T rB,
+    T dt, T mu_kinetic, T jacobi_omega,
+    T J_on_A[3],
+    T mu_static_in = static_cast<T>(-1.0f))
+{
+    const T dx = xB[0] - xA[0];
+    const T dy = xB[1] - xA[1];
+    const T dz = xB[2] - xA[2];
+    const T r_sum = rA + rB;
+    const T d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r_sum * r_sum) return false;
+
+    T d, nx, ny, nz;
+    if (d2 > static_cast<T>(1.0e-24f)) {
+        d = sqrt(d2);
+        const T inv_d = static_cast<T>(1.0f) / d;
+        nx = dx * inv_d; ny = dy * inv_d; nz = dz * inv_d; // A -> B
+    } else {
+        // Coincident pinball centers: deterministic separation normal along +Z
+        d = static_cast<T>(0.0f);
+        nx = static_cast<T>(0.0f); ny = static_cast<T>(0.0f); nz = static_cast<T>(1.0f);
+    }
+    const T pen = r_sum - d;
+    if (pen <= static_cast<T>(1.0e-6f) * r_sum) return false;
+
+    const T rvx = vB[0] - vA[0];
+    const T rvy = vB[1] - vA[1];
+    const T rvz = vB[2] - vA[2];
+    const T vn = rvx * nx + rvy * ny + rvz * nz; // < 0 when approaching
+
+    const T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
+    // Energy-passive normal velocity arrest + gentle, strictly bounded Baumgarte overlap recovery.
+    // Never adds extra kick when pairs are already separating faster than v_push.
+    const T slop = static_cast<T>(0.01f) * r_sum;
+    const T pen_excess = (pen > slop) ? (pen - slop) : static_cast<T>(0.0f);
+    const T pen_cap = static_cast<T>(0.10f) * r_sum;
+    const T pen_eff = (pen_excess < pen_cap) ? pen_excess : pen_cap;
+    const T beta = static_cast<T>(0.02f);
+    const T v_push = beta * (pen_eff / dt_safe);
+    const T v_corr = (vn < v_push) ? (v_push - vn) : static_cast<T>(0.0f);
+    if (v_corr <= static_cast<T>(0.0f)) return false;
+
+    const T inv_mA = (mA > static_cast<T>(1.0e-20f)) ? (static_cast<T>(1.0f) / mA) : static_cast<T>(0.0f);
+    const T inv_mB = (mB > static_cast<T>(1.0e-20f)) ? (static_cast<T>(1.0f) / mB) : static_cast<T>(0.0f);
+    const T inv_m_sum = inv_mA + inv_mB;
+    if (inv_m_sum <= static_cast<T>(1.0e-30f)) return false;
+    const T m_eff = static_cast<T>(1.0f) / inv_m_sum;
+
+    // Normal impulse magnitude (pushes A along -n and B along +n)
+    T Jn = jacobi_omega * m_eff * v_corr;
+
+    // Tangential stick-slip Coulomb friction impulse
+    const T mu_s = (mu_static_in >= static_cast<T>(0.0f)) ? mu_static_in : mu_kinetic;
+    const T vtx = rvx - vn * nx;
+    const T vty = rvy - vn * ny;
+    const T vtz = rvz - vn * nz;
+    const T vt_mag = sqrt(vtx * vtx + vty * vty + vtz * vtz);
+    T Jtx = static_cast<T>(0), Jty = static_cast<T>(0), Jtz = static_cast<T>(0);
+    if (vt_mag > static_cast<T>(1.0e-9f) && (mu_kinetic > static_cast<T>(0.0f) || mu_s > static_cast<T>(0.0f))) {
+        const T Jt_trial = jacobi_omega * m_eff * vt_mag;
+        const T Jt_static = mu_s * Jn;
+        const T Jt = (Jt_trial <= Jt_static) ? Jt_trial : (mu_kinetic * Jn);
+        const T inv_vt = static_cast<T>(1.0f) / vt_mag;
+        // Pulls A along +v_t (matching B's tangential velocity)
+        Jtx = Jt * vtx * inv_vt;
+        Jty = Jt * vty * inv_vt;
+        Jtz = Jt * vtz * inv_vt;
+    }
+
+    T Jx = -Jn * nx + Jtx;
+    T Jy = -Jn * ny + Jty;
+    T Jz = -Jn * nz + Jtz;
+
+    // CFL-bounded pairwise impulse realizability guard (Directive 19)
+    const T h_min = static_cast<T>(2.0f) * ((rA < rB) ? rA : rB);
+    const T dv_cap = static_cast<T>(0.5f) * h_min / dt_safe;
+    const T J_mag = sqrt(Jx * Jx + Jy * Jy + Jz * Jz);
+    const T max_inv_m = (inv_mA > inv_mB) ? inv_mA : inv_mB;
+    if (J_mag * max_inv_m > dv_cap && J_mag > static_cast<T>(1.0e-20f)) {
+        const T sc = dv_cap / (J_mag * max_inv_m);
+        Jx *= sc; Jy *= sc; Jz *= sc;
+    }
+
+    J_on_A[0] = Jx;
+    J_on_A[1] = Jy;
+    J_on_A[2] = Jz;
+    return true;
+}
+
+// Apply 6-face domain boundary conditions to a free eroded pinball (identical on CPU and GPU)
+template <typename T>
+HD_FEM_FUNC inline void applyPinballDomainBC(
+    T x[3], T v[3], T R, uint32_t& flags,
+    T xmin, T xmax, T ymin, T ymax, T zmin, T zmax,
+    const int bc[6], T mu_kinetic, T restitution)
+{
+    const T bmin[3] = {xmin, ymin, zmin};
+    const T bmax[3] = {xmax, ymax, zmax};
+    for (int axis = 0; axis < 3; ++axis) {
+        const int bc_lo = bc[axis * 2 + 0];
+        const int bc_hi = bc[axis * 2 + 1];
+        if (bc_lo != 0 && x[axis] - R < bmin[axis]) {
+            if (bc_lo == 1) { // Transmitting -> deactivate exited debris
+                flags &= ~FEM_PINBALL_ACTIVE;
+                return;
+            }
+            x[axis] = bmin[axis] + R;
+            if (v[axis] < static_cast<T>(0.0f)) {
+                const T vn_old = -v[axis];
+                v[axis] = restitution * vn_old;
+                if (bc_lo == 3 && mu_kinetic > static_cast<T>(0.0f)) { // RigidWall friction
+                    const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+                    const T vt = sqrt(v[a1] * v[a1] + v[a2] * v[a2]);
+                    if (vt > static_cast<T>(1.0e-9f)) {
+                        const T dv_f = mu_kinetic * (static_cast<T>(1.0f) + restitution) * vn_old;
+                        const T sc = (dv_f >= vt) ? static_cast<T>(0.0f) : ((vt - dv_f) / vt);
+                        v[a1] *= sc; v[a2] *= sc;
+                    }
+                }
+            }
+        }
+        if (bc_hi != 0 && x[axis] + R > bmax[axis]) {
+            if (bc_hi == 1) { // Transmitting
+                flags &= ~FEM_PINBALL_ACTIVE;
+                return;
+            }
+            x[axis] = bmax[axis] - R;
+            if (v[axis] > static_cast<T>(0.0f)) {
+                const T vn_old = v[axis];
+                v[axis] = -restitution * vn_old;
+                if (bc_hi == 3 && mu_kinetic > static_cast<T>(0.0f)) { // RigidWall friction
+                    const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+                    const T vt = sqrt(v[a1] * v[a1] + v[a2] * v[a2]);
+                    if (vt > static_cast<T>(1.0e-9f)) {
+                        const T dv_f = mu_kinetic * (static_cast<T>(1.0f) + restitution) * vn_old;
+                        const T sc = (dv_f >= vt) ? static_cast<T>(0.0f) : ((vt - dv_f) / vt);
+                        v[a1] *= sc; v[a2] *= sc;
+                    }
+                }
+            }
+        }
+    }
+}
 
 template <typename T>
 struct FEMEnergyTracker {
@@ -438,65 +776,68 @@ HD_FEM_FUNC inline T computeFEMWeibullFactor(
     T cy = static_cast<T>(0.0f),
     T cz = static_cast<T>(0.0f),
     T corr_len = static_cast<T>(0.0f),
-    const MaterialTable3D* mat_ptr = nullptr
+    const MaterialTable3D* mat_ptr = nullptr,
+    T elem_vol = static_cast<T>(0.0f)
 ) {
     const bool mat_het = (mat_ptr != nullptr) ? mat_ptr->enable_heterogeneity : false;
     if (!mat_het && !params.enable_heterogeneity) return static_cast<T>(1.0f);
-    float u = 0.5f;
-    if (corr_len > static_cast<T>(1.0e-6f)) {
-        uint32_t user_seed = static_cast<uint32_t>(params.random_seed) * 2654435761u;
-        float inv_L = 1.0f / static_cast<float>(corr_len);
-        float gx = static_cast<float>(cx) * inv_L;
-        float gy = static_cast<float>(cy) * inv_L;
-        float gz = static_cast<float>(cz) * inv_L;
-        int ix = static_cast<int>(floorf(gx));
-        int iy = static_cast<int>(floorf(gy));
-        int iz = static_cast<int>(floorf(gz));
-        float fx = gx - static_cast<float>(ix);
-        float fy = gy - static_cast<float>(iy);
-        float fz = gz - static_cast<float>(iz);
-        float sx = fx * fx * (3.0f - 2.0f * fx);
-        float sy = fy * fy * (3.0f - 2.0f * fy);
-        float sz = fz * fz * (3.0f - 2.0f * fz);
 
-        float u_interp = 0.0f;
-        float w_var = 0.0f;
-        for (int dz = 0; dz <= 1; ++dz) {
-            float wz = dz ? sz : (1.0f - sz);
-            for (int dy = 0; dy <= 1; ++dy) {
-                float wy = dy ? sy : (1.0f - sy);
-                for (int dx = 0; dx <= 1; ++dx) {
-                    float wx = dx ? sx : (1.0f - sx);
-                    float w = wx * wy * wz;
-                    float u_corner = hashFEMLatticeUniform(ix + dx, iy + dy, iz + dz, user_seed);
-                    u_interp += w * u_corner;
-                    w_var += w * w;
-                }
-            }
-        }
-        u = 0.5f + (u_interp - 0.5f) / sqrtf(fmaxf(w_var, 0.125f));
-    } else {
+    float default_m = 24.0f;
+    float default_lc = 0.002f;
+    if (mat_ptr != nullptr) {
+        const auto mdl = mat_ptr->material_model;
+        if (isConcreteModel(mdl)) { default_m = 8.0f; default_lc = 0.030f; }
+        else if (isGeomaterialModel(mdl)) { default_m = 10.0f; default_lc = 0.025f; }
+        else if (isBrittleCeramicModel(mdl)) { default_m = 10.0f; default_lc = 0.0015f; }
+        else if (isFoamModel(mdl)) { default_m = 15.0f; default_lc = 0.005f; }
+    }
+
+    const float m_w = (mat_het && mat_ptr->weibull_modulus > 0.001f)
+        ? mat_ptr->weibull_modulus
+        : ((params.weibull_modulus > static_cast<T>(0.001f))
+            ? static_cast<float>(params.weibull_modulus)
+            : ((params.material_heterogeneity > static_cast<T>(1.0e-4f))
+                ? (1.0f / static_cast<float>(params.material_heterogeneity))
+                : default_m));
+    const float eta_w = (mat_het && mat_ptr->weibull_scale > 0.001f)
+        ? mat_ptr->weibull_scale
+        : ((params.weibull_scale > static_cast<T>(0.001f)) ? static_cast<float>(params.weibull_scale) : 1.0f);
+    const float v_ref = (mat_ptr != nullptr && mat_ptr->weibull_ref_volume > 1.0e-18f)
+        ? mat_ptr->weibull_ref_volume
+        : static_cast<float>(params.weibull_ref_volume);
+
+    const float v_el = static_cast<float>(elem_vol);
+    if (corr_len <= static_cast<T>(1.0e-7f) && v_el <= 1.0e-21f &&
+        cx == static_cast<T>(0.0f) && cy == static_cast<T>(0.0f) && cz == static_cast<T>(0.0f)) {
+        // Legacy zero-coordinate seed-only unit test fallback
         uint32_t seed = seed_base;
         seed = (seed ^ 61u) ^ (seed >> 16);
         seed *= 9u;
         seed = seed ^ (seed >> 4);
         seed *= 0x27d4eb2du;
         seed = seed ^ (seed >> 15);
-        u = static_cast<float>(seed & 0xFFFFu) / 65535.0f;
+        const float u = fminf(0.9999f, fmaxf(1.0e-4f, static_cast<float>(seed & 0xFFFFu) / 65535.0f));
+        const float w = (powf(-logf(1.0f - u), 1.0f / m_w) / tgammaf(1.0f + 1.0f / m_w)) * eta_w;
+        return static_cast<T>(fminf(3.0f, fmaxf(0.15f, w)));
     }
-    u = fminf(0.999f, fmaxf(0.001f, u));
-    float m_w = (mat_het && mat_ptr->weibull_modulus > 0.001f)
-        ? mat_ptr->weibull_modulus
-        : ((params.weibull_modulus > static_cast<T>(0.001f))
-            ? static_cast<float>(params.weibull_modulus)
-            : ((params.material_heterogeneity > static_cast<T>(1.0e-4f)) ? (1.0f / static_cast<float>(params.material_heterogeneity)) : 8.0f));
-    float eta_w = (mat_het && mat_ptr->weibull_scale > 0.001f)
-        ? mat_ptr->weibull_scale
-        : ((params.weibull_scale > static_cast<T>(0.001f)) ? static_cast<float>(params.weibull_scale) : 1.0f);
-    float gamma_mean = tgammaf(1.0f + 1.0f / m_w);
-    float w = (powf(-logf(1.0f - u), 1.0f / m_w) / gamma_mean) * eta_w;
-    w = fminf(3.0f, fmaxf(0.10f, w));
-    return static_cast<T>(w);
+
+    const float mat_lc = (mat_ptr != nullptr && mat_ptr->weibull_corr_length > 1.0e-7f)
+        ? mat_ptr->weibull_corr_length
+        : static_cast<float>(params.weibull_corr_length);
+    const float mat_nl = (mat_ptr != nullptr) ? mat_ptr->nonlocal_radius : 0.0f;
+    const float l_corr = Blast::Materials::resolvePhysicalWeibullCorrLength(mat_lc, mat_nl, default_lc, 0.0f);
+    const float h_eff = (v_el > 1.0e-21f)
+        ? cbrtf(v_el)
+        : ((corr_len > static_cast<T>(1.0e-7f)) ? (static_cast<float>(corr_len) / 3.0f) : 0.0f);
+    const float rx = static_cast<float>(cx) - ((mat_ptr != nullptr) ? mat_ptr->weibull_origin[0] : 0.0f);
+    const float ry = static_cast<float>(cy) - ((mat_ptr != nullptr) ? mat_ptr->weibull_origin[1] : 0.0f);
+    const float rz = static_cast<float>(cz) - ((mat_ptr != nullptr) ? mat_ptr->weibull_origin[2] : 0.0f);
+    const uint32_t eff_seed = mat_het
+        ? mat_ptr->weibull_seed
+        : static_cast<uint32_t>(params.random_seed);
+
+    return static_cast<T>(Blast::Materials::computeSpatialWeibull3D(
+        rx, ry, rz, v_el, h_eff, m_w, eta_w, v_ref, l_corr, eff_seed));
 }
 
 template <typename T>
@@ -899,12 +1240,37 @@ public:
     }
     void setContactPenaltyScale(T scale) { m_contact_penalty_scale = scale; }
     void setFrictionCoefficients(T mu_static, T mu_kinetic) { m_friction_static = mu_static; m_friction_kinetic = mu_kinetic; }
+    void addContactPair(const FEMContactPairParam<T>& pair) { m_contact_pairs.push_back(pair); }
+    void clearContactPairs() { m_contact_pairs.clear(); }
+    const std::vector<FEMContactPairParam<T>>& getContactPairs() const { return m_contact_pairs; }
     void setContactDamping(T damping) { m_contact_damping = std::max(static_cast<T>(0.0f), std::min(static_cast<T>(1.0f), damping)); }
     void setContactSearchMethod(FEMContactSearchMethod method) { m_contact_search_method = method; }
+    void setPinballRadiusScale(T scale) { m_pinball_radius_scale = std::max(static_cast<T>(0.25f), std::min(static_cast<T>(1.50f), scale)); }
+    void setDomainBoundaryConditions(FEMDomainBoundaryCondition x_min, FEMDomainBoundaryCondition x_max,
+                                     FEMDomainBoundaryCondition y_min, FEMDomainBoundaryCondition y_max,
+                                     FEMDomainBoundaryCondition z_min, FEMDomainBoundaryCondition z_max) {
+        m_domain_bc[0] = static_cast<int>(x_min);
+        m_domain_bc[1] = static_cast<int>(x_max);
+        m_domain_bc[2] = static_cast<int>(y_min);
+        m_domain_bc[3] = static_cast<int>(y_max);
+        m_domain_bc[4] = static_cast<int>(z_min);
+        m_domain_bc[5] = static_cast<int>(z_max);
+    }
     
     FEMIntegrationScheme getIntegrationScheme() const { return m_integration_scheme; }
     FEMHourglassModel getHourglassModel() const { return m_hourglass_model; }
     FEMContactSearchMethod getContactSearchMethod() const { return m_contact_search_method; }
+    T getPinballRadiusScale() const { return m_pinball_radius_scale; }
+    const int* getDomainBoundaryConditions() const { return m_domain_bc; }
+    T getDomainXMin() const { return m_xmin; }
+    T getDomainXMax() const { return m_xmax; }
+    T getDomainYMin() const { return m_ymin; }
+    T getDomainYMax() const { return m_ymax; }
+    T getDomainZMin() const { return m_zmin; }
+    T getDomainZMax() const { return m_zmax; }
+    std::vector<FEMPinball3D<T>>& getPinballs() { return m_pinballs; }
+    const std::vector<FEMPinball3D<T>>& getPinballs() const { return m_pinballs; }
+    void clearSharedVoxelOccupancy() { std::unordered_map<uint64_t, uint8_t>().swap(m_shared_voxel_occupied); }
     T getHourglassCoeff() const { return m_hourglass_coeff; }
     T getContactPenaltyScale() const { return m_contact_penalty_scale; }
     T getFrictionStatic() const { return m_friction_static; }
@@ -915,15 +1281,20 @@ public:
     const FEMErosionCriteria<T>& getErosionCriteria() const { return m_erosion_criteria; }
     FEMErosionCriteria<T>& getErosionCriteria() { return m_erosion_criteria; }
 
-    // Mesh Builders (Structured Box, Cylinder, Tet4-ANP, and STL Voxel/Tet Generators)
+    // Mesh Builders (Structured Box, Graded Box, Cylinder, Sphere, Tet4-ANP, and Shared-Grid STL Voxelizer)
     void createStructuredBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, const std::string& boundary_condition = "Free");
     void addStructuredBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), const std::string& boundary_condition = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0));
+    void addGradedBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, T fine_dx, T impact_radius, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), const std::string& boundary_condition = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0));
     void createStructuredTetBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, const std::string& boundary_condition = "Free");
     void addStructuredTetBoxMesh(int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), const std::string& boundary_condition = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0));
     void createStructuredCylinderMesh(int nr, int nz, T radius, T height, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, T inner_radius = static_cast<T>(0), const std::string& boundary_condition = "Free");
     void addStructuredCylinderMesh(int nr, int nz, T radius, T height, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), T inner_radius = static_cast<T>(0), const std::string& boundary_condition = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0));
     void addStructuredTetCylinderMesh(int nr, int nz, T radius, T height, T pos_x, T pos_y, T pos_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), T inner_radius = static_cast<T>(0), const std::string& boundary_condition = "Free", T rot_x = static_cast<T>(0), T rot_y = static_cast<T>(0), T rot_z = static_cast<T>(0));
-    void addSTLMesh(const std::string& stl_filepath, int nx, int ny, int nz, T pos_x, T pos_y, T pos_z, T scale_x, T scale_y, T scale_z, T rot_x, T rot_y, T rot_z, const std::string& origin_mode, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), bool use_tet4 = true, const std::string& boundary_condition = "Free");
+    void addVoxelizedSphereMesh(T pos_x, T pos_y, T pos_z, T radius, T inner_radius, T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), bool use_tet4 = false, const std::string& boundary_condition = "Free", int shared_grid_id = 0);
+    void addVoxelizedCylinderMesh(T pos_x, T pos_y, T pos_z, T radius, T inner_radius, T height, T rot_x, T rot_y, T rot_z, T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), bool use_tet4 = false, const std::string& boundary_condition = "Free", int shared_grid_id = 0);
+    void addSTLMesh(const std::string& stl_filepath, int nx, int ny, int nz, T pos_x, T pos_y, T pos_z, T scale_x, T scale_y, T scale_z, T rot_x, T rot_y, T rot_z, const std::string& origin_mode, const MaterialTable3D& material, T vel_x = static_cast<T>(0), T vel_y = static_cast<T>(0), T vel_z = static_cast<T>(0), bool use_tet4 = true, const std::string& boundary_condition = "Free", T voxel_size = static_cast<T>(0), T voxel_origin_x = static_cast<T>(0), T voxel_origin_y = static_cast<T>(0), T voxel_origin_z = static_cast<T>(0), int shared_grid_id = 0);
+    void applyAngularVelocityToNodeRange(size_t start_node, size_t end_node, T omega_x, T omega_y, T omega_z);
+    void syncElementPinballsCPU(T dt);
 
     // Energetic Detonator & Trigger Initiation
     void clearDetonators() { m_detonators.clear(); }
@@ -1107,12 +1478,17 @@ private:
     T m_friction_static{0.3f};
     T m_friction_kinetic{0.2f};
     T m_contact_damping{0.20f};
+    std::vector<FEMContactPairParam<T>> m_contact_pairs;
+    T m_pinball_radius_scale{1.0f};
+    int m_domain_bc[6]{0, 0, 0, 0, 0, 0}; // 0=Infinite, 1=Transmitting, 2=Reflecting, 3=RigidWall
     FEMContactSearchMethod m_contact_search_method{FEMContactSearchMethod::HierarchicalOctaveGrid};
     int m_next_part_id{1};
 
     // Core Data Containers
     std::vector<FEMNode3D<T>> m_nodes;
     std::vector<FEMElement3D<T>> m_elements;
+    std::vector<FEMPinball3D<T>> m_pinballs;
+    std::unordered_map<uint64_t, uint8_t> m_shared_voxel_occupied;
     std::vector<FEMTrussElement3D<T>> m_trusses;
     std::vector<FEMBeam3DElement<T>> m_beams;
     std::vector<FEMNodeRotationalState3D<T>> m_rot_nodes;

@@ -4,7 +4,7 @@
  * parent-child entity nesting, visibility toggles, filter pipelines, and execution.
  */
 
-import { StateManager, prepareModelSavePayload, resolveResourcePath, getSliceAxisLabel, isExplosiveMaterialNode, isSeabedMaterialNode, isWaterMaterialNode, isSolidMaterialNode, resolveFEMCounts, getLSDynaDeckMeta, getMaterialPresetDiff, resolveNodeEffectiveTransferScheme } from './state-manager.js';
+import { StateManager, prepareModelSavePayload, resolveResourcePath, getSliceAxisLabel, isExplosiveMaterialNode, isSeabedMaterialNode, isWaterMaterialNode, isSolidMaterialNode, resolveFEMCounts, resolveMPMCounts, resolveMeshCounts, getLSDynaDeckMeta, getMaterialPresetDiff, resolveNodeEffectiveTransferScheme, parseParamBool } from './state-manager.js';
 import { describeResolvedTransferScheme } from './transfer-scheme.js';
 import { Model, Node, NodeType, SimulationStatus, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
 import { PlatformBridge } from './PlatformBridge.js';
@@ -1348,6 +1348,76 @@ export class PipelineBrowser {
         }
         actionDeck.appendChild(playPauseBtn);
 
+        // 1-Click Clone MPM 3D -> Voxelised GPU FEM (Element Pinball) button on Model Header
+        const mpmDom = model.nodes.find(n => n.type === 'MPMDomain3D');
+        if (mpmDom) {
+            const toFemBtn = document.createElement('button');
+            toFemBtn.className = 'pipeline-model-rename-btn';
+            toFemBtn.style.padding = '1px 6px';
+            toFemBtn.style.fontSize = '10px';
+            toFemBtn.style.fontWeight = '600';
+            toFemBtn.style.color = '#00e5ff';
+            toFemBtn.style.border = '1px solid rgba(0, 229, 255, 0.45)';
+            toFemBtn.style.background = 'rgba(0, 229, 255, 0.12)';
+            toFemBtn.style.borderRadius = '4px';
+            toFemBtn.textContent = '🧊 → FEM';
+            toFemBtn.title = 'Clone this MPM 3D model into a sibling Voxelised GPU FEM (Element Pinball) model';
+            toFemBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.cloneMPMModelAsVoxelFEM(model, mpmDom);
+            });
+            actionDeck.appendChild(toFemBtn);
+        }
+
+        const femDom = model.nodes.find(n => n.type === 'FEMDomain3D');
+        if (femDom) {
+            const cStr = String(femDom.parameters?.contact_search_method || 'Hierarchical Octave Hash Grid');
+            const isPb = cStr.includes('Pinball');
+            const isBvh = cStr.includes('BVH');
+            const hdrContactBadge = document.createElement('button');
+            hdrContactBadge.className = 'pipeline-model-rename-btn';
+            hdrContactBadge.style.padding = '1px 6px';
+            hdrContactBadge.style.fontSize = '10px';
+            hdrContactBadge.style.fontWeight = '700';
+            hdrContactBadge.style.borderRadius = '4px';
+            hdrContactBadge.style.cursor = 'pointer';
+            if (isPb) {
+                hdrContactBadge.style.color = '#00e5ff';
+                hdrContactBadge.style.border = '1px solid rgba(0, 229, 255, 0.6)';
+                hdrContactBadge.style.background = 'rgba(0, 229, 255, 0.16)';
+                hdrContactBadge.textContent = '● PINBALL';
+            } else {
+                hdrContactBadge.style.color = '#cbd5e1';
+                hdrContactBadge.style.border = '1px solid rgba(148, 163, 184, 0.45)';
+                hdrContactBadge.style.background = 'rgba(148, 163, 184, 0.14)';
+                hdrContactBadge.textContent = isBvh ? 'LBVH' : 'OCTAVE';
+            }
+            hdrContactBadge.title = `Active FEM 3D Contact Solver: ${cStr}. Click to switch.`;
+            hdrContactBadge.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.showQuickAssignPopup({
+                    anchorEl: hdrContactBadge,
+                    title: 'FEM 3D Contact Solver',
+                    currentId: cStr,
+                    hideNoneOption: true,
+                    model,
+                    candidateNodes: [
+                        { id: 'Element Pinball (Eroding Self-Contact)', label: '● Element Pinball (Eroding Self-Contact)', sublabel: '4-octave surface hash + free debris pinballs' },
+                        { id: 'Hierarchical Octave Hash Grid', label: 'Hierarchical Octave Hash Grid', sublabel: 'Node-to-segment multi-scale contact' },
+                        { id: 'Linear BVH (Morton Code)', label: 'Linear BVH (Morton Code)', sublabel: 'GPU LBVH broad-phase contact' }
+                    ],
+                    onSelect: (sel) => {
+                        const updates: Record<string, any> = { contact_search_method: sel };
+                        if (sel.includes('Pinball')) updates.erode_to_pinballs = true;
+                        this.stateManager.updateNodeParameters(femDom.id, updates);
+                        this.stateManager.setModelStatus(model.id, 'UNINITIALIZED');
+                        this.render();
+                    }
+                });
+            });
+            actionDeck.appendChild(hdrContactBadge);
+        }
+
         // Terminate Button
         if (isActiveState || isUpstreamRunning) {
             const termBtn = document.createElement('button');
@@ -2024,7 +2094,7 @@ export class PipelineBrowser {
         // Type descriptor chip (Compact Spec Pill, right-aligned)
         const typeChip = document.createElement('span');
         typeChip.className = 'pipeline-type-chip';
-        typeChip.textContent = this.getNodeTypeSummary(node);
+        typeChip.textContent = this.getNodeTypeSummary(node, model);
         typeChip.title = `${node.type}: ${this.getNodeTypeTooltip(node)}`;
 
         // Connection status chip & quick actions
@@ -2127,6 +2197,85 @@ export class PipelineBrowser {
         }
 
         item.appendChild(typeChip);
+
+        if (node.type === 'MPMDomain3D') {
+            const switchFemBtn = document.createElement('button');
+            switchFemBtn.className = 'pipeline-conn-chip';
+            switchFemBtn.style.background = 'rgba(0, 229, 255, 0.15)';
+            switchFemBtn.style.borderColor = 'rgba(0, 229, 255, 0.5)';
+            switchFemBtn.style.color = '#00e5ff';
+            switchFemBtn.style.cursor = 'pointer';
+            switchFemBtn.style.fontWeight = '600';
+            switchFemBtn.style.marginLeft = '4px';
+            switchFemBtn.textContent = '🧊 → Voxel FEM';
+            switchFemBtn.title = 'Clone this MPM 3D model into a non-destructive sibling Voxelised GPU FEM (Element Pinball) model';
+            switchFemBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.cloneMPMModelAsVoxelFEM(model, node);
+            });
+            item.appendChild(switchFemBtn);
+        }
+
+        if (node.type === 'FEMDomain3D') {
+            const contactStr = String(node.parameters?.contact_search_method || 'Hierarchical Octave Hash Grid (Multi-Scale)');
+            const isPinball = contactStr.includes('Pinball');
+            const isLBVH = contactStr.includes('LBVH') || contactStr.includes('Linear BVH');
+            const erodeDebris = node.parameters?.erode_to_pinballs !== false;
+            const contactPill = document.createElement('button');
+            contactPill.className = 'pipeline-conn-chip';
+            contactPill.style.cursor = 'pointer';
+            contactPill.style.marginLeft = '4px';
+            if (isPinball) {
+                contactPill.style.background = 'rgba(0, 229, 255, 0.16)';
+                contactPill.style.borderColor = 'rgba(0, 229, 255, 0.55)';
+                contactPill.style.color = '#00e5ff';
+                contactPill.style.fontWeight = '600';
+                contactPill.textContent = erodeDebris ? '● Pinball Contact' : '● Pinball (No Debris)';
+            } else {
+                contactPill.style.background = 'rgba(148, 163, 184, 0.14)';
+                contactPill.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+                contactPill.style.color = '#94a3b8';
+                contactPill.textContent = isLBVH ? 'LBVH Contact' : 'Octave Grid';
+            }
+            contactPill.title = `Active FEM Contact: ${contactStr}. Click to switch contact method.`;
+            contactPill.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.showQuickAssignPopup({
+                    anchorEl: contactPill,
+                    title: 'FEM 3D Contact Method',
+                    currentId: contactStr,
+                    hideNoneOption: true,
+                    model,
+                    candidateNodes: [
+                        {
+                            id: 'Element Pinball (Eroding Self-Contact)',
+                            label: '● Element Pinball (Eroding Self-Contact)',
+                            sublabel: 'Surface-only 4-octave hash + free debris pinballs (recommended for Voxel FEM)'
+                        },
+                        {
+                            id: 'Hierarchical Octave Hash Grid',
+                            label: 'Hierarchical Octave Hash Grid',
+                            sublabel: 'Node-to-segment multi-scale contact'
+                        },
+                        {
+                            id: 'Linear BVH (Morton Code)',
+                            label: 'Linear BVH (Morton Code)',
+                            sublabel: 'GPU LBVH triangle/face broad-phase'
+                        }
+                    ],
+                    onSelect: (sel) => {
+                        const updates: Record<string, any> = { contact_search_method: sel };
+                        if (sel.includes('Pinball')) {
+                            updates.erode_to_pinballs = true;
+                        }
+                        this.stateManager.updateNodeParameters(node.id, updates);
+                        this.stateManager.setModelStatus(model.id, 'UNINITIALIZED');
+                        this.render();
+                    }
+                });
+            });
+            item.appendChild(contactPill);
+        }
 
         // Click to select node
         item.addEventListener('click', (e) => {
@@ -2307,14 +2456,15 @@ export class PipelineBrowser {
             }
 
             // Sub-item 1: MPM Particles & Preview Cloud
+            const effObjPpc = resolveMPMCounts(node, model as any).ppc;
             const isParticlesVis = (node.parameters.showMPMParticles !== false) && (node.parameters.visible !== false && !node.parameters.hidden);
             const particlesItem = this.createMarineLayerItem({
                 branch: hasSTL ? '├──' : '└──',
                 icon: '✨',
                 title: 'MPM Particles & Cloud',
-                subtitle: `Particle Cloud representation (PPC: ${node.parameters.ppc || 8})`,
+                subtitle: `Particle Cloud representation (PPC: ${effObjPpc})`,
                 methodTag: 'Particles',
-                tagText: `PPC ${node.parameters.ppc || 8}`,
+                tagText: `PPC ${effObjPpc}`,
                 tagColor: '#38bdf8',
                 visible: isParticlesVis,
                 onToggleVisible: (vis) => {
@@ -5446,7 +5596,7 @@ export class PipelineBrowser {
         }
     }
 
-    private getNodeTypeSummary(node: Node): string {
+    private getNodeTypeSummary(node: Node, model?: Model): string {
         switch (node.type) {
             case 'MarineHarbourDomain':
                 return 'Multi-Physics';
@@ -5467,16 +5617,22 @@ export class PipelineBrowser {
             }
             case 'CFDSolver':
                 return '1D CFD';
-            case 'FEMDomain3D':
-                return `${(node.parameters.device || 'CUDA').toUpperCase()} FEM`;
+            case 'FEMDomain3D': {
+                const dev = (node.parameters.device || 'CUDA').toUpperCase();
+                const isPb = String(node.parameters.contact_search_method || '').includes('Pinball');
+                return isPb ? `${dev} FEM · Pinball` : `${dev} FEM`;
+            }
             case 'MPMDomain3D': {
                 const dev = (node.parameters.device || 'CUDA').toUpperCase();
                 const ts = node.parameters.transfer_scheme || 'BSpline';
                 const cm = String(node.parameters.contact_method || 'Single-Velocity');
                 const isBard = cm.includes('Bardenhagen') || cm.includes('Multi-Velocity');
                 const weldTag = node.parameters.enable_impact_welding ? ' · Weld' : '';
-                const splitTag = node.parameters.enable_crack_splitting ? ' · DFGS' : '';
-                return isBard ? `${dev} MPM · ${ts} (Multi-Vel${weldTag}${splitTag})` : `${dev} MPM · ${ts}${weldTag}${splitTag}`;
+                const splitVal = node.parameters.enable_crack_splitting;
+                const splitTag = (splitVal === true || splitVal === 'true' || splitVal === 'Enabled') ? ' · DFGS' : '';
+                const formStr = String(node.parameters.mpm_formulation || '');
+                const tlTag = (formStr.includes('Total Lagrangian') || formStr.includes('TLMPM')) ? ' · TLMPM' : '';
+                return isBard ? `${dev} MPM · ${ts} (Multi-Vel${tlTag}${weldTag}${splitTag})` : `${dev} MPM · ${ts}${tlTag}${weldTag}${splitTag}`;
             }
             case 'Material':
             case 'MPMMaterialSteel' as any:
@@ -5508,11 +5664,15 @@ export class PipelineBrowser {
                 return `${node.parameters.charge_mass ?? '0.85'} kg (1D)`;
             case 'DomainMesh3D':
             case 'SparseDomainMesh3D': {
-                const nx = node.parameters.nx || 100;
-                const ny = node.parameters.ny || 100;
-                const nz = node.parameters.nz || 100;
+                const mc = resolveMeshCounts(node, model as any);
+                const nx = mc.nx || 1;
+                const ny = mc.ny || 1;
+                const nz = mc.nz || 1;
                 const dims = (nx === ny && ny === nz) ? `${nx}³` : `${nx}×${ny}×${nz}`;
-                return node.type === 'SparseDomainMesh3D' ? `⚡ ${dims} (Sparse 8³)` : dims;
+                const csTag = mc.cellSize < 0.01 ? `${Number((mc.cellSize * 1000).toFixed(2))}mm` : `${Number(mc.cellSize.toFixed(4))}m`;
+                const isFEMVoxel = Boolean(model && model.nodes.some(n => n.type === 'FEMDomain3D') && !model.nodes.some(n => n.type === 'MPMDomain3D') && !model.nodes.some(n => n.type === 'CFDSolver3D'));
+                if (isFEMVoxel) return `🧱 ${dims} (${csTag} Voxel)`;
+                return node.type === 'SparseDomainMesh3D' ? `⚡ ${dims} (${csTag} Sparse 8³)` : `${dims} (${csTag})`;
             }
             case 'DomainMesh2D':
             case 'SparseDomainMesh2D': {
@@ -5573,12 +5733,36 @@ export class PipelineBrowser {
                 return mode.includes('Independent') ? 'Independent' : tag.replace('Bonded ', '');
             }
             case 'MPMObject2D':
-                return node.parameters.shape_type || 'MPM 2D';
-            case 'MPMObject3D':
-                return node.parameters.shape_type || 'MPM 3D';
+            case 'MPMObject3D': {
+                const mc = resolveMPMCounts(node, model as any);
+                const nPts = mc.estParticles ?? 0;
+                const ptStr = nPts >= 1e6 ? `${(nPts / 1e6).toFixed(2)}M pts` : (nPts >= 1e3 ? `${(nPts / 1e3).toFixed(1)}k pts` : `${nPts} pts`);
+                return `${node.parameters.shape_type || (node.type === 'MPMObject3D' ? 'MPM 3D' : 'MPM 2D')} · ${ptStr}`;
+            }
             case 'FEMObject3D': {
                 const shape = node.parameters.shape_type || (node.parameters.mesh_source === 'Cylinder Generator' ? 'Cylinder' : (node.parameters.mesh_source === 'STL Tetrahedral Mesher' ? 'STL' : (node.parameters.mesh_source === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')));
-                const topo = node.parameters.element_topology === 'Tet4_ANP' ? ' [Tet4]' : '';
+                const fc = resolveFEMCounts(node, model as any);
+                const nEl = fc.numElements || 0;
+                const elStr = nEl >= 1e6 ? `${(nEl / 1e6).toFixed(2)}M elems` : (nEl >= 1e3 ? `${(nEl / 1e3).toFixed(1)}k elems` : `${nEl} elems`);
+                const domNode = model ? model.nodes.find(n => n.type === 'FEMDomain3D') : null;
+                const rawTopo = String(node.parameters.element_topology || 'Inherit Domain');
+                const effTopo = (!rawTopo || rawTopo === 'Inherit Domain' || rawTopo === 'Inherit')
+                    ? String(domNode?.parameters?.element_topology || 'Hex8')
+                    : rawTopo;
+                const topo = effTopo === 'Tet4_ANP' ? ' [Tet4]' : (effTopo === 'Tet4' ? ' [Tet4]' : (effTopo === 'Hex8_SRI' ? ' [SRI]' : (effTopo === 'Hex8_FullGauss8' ? ' [G8]' : '')));
+                let voxelH = Number(node.parameters.voxel_size ?? 0);
+                if (!(voxelH > 1e-9) && model) {
+                    const linkedGridId = node.parameters.voxel_grid;
+                    const linkedGrid = linkedGridId ? model.nodes.find(n => n.id === linkedGridId && isDomainMesh3DNode(n.type)) : null;
+                    const hasCFD = model.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
+                    const domGrid = !hasCFD ? model.nodes.find(n => isDomainMesh3DNode(n.type)) : null;
+                    const gridH = Number((linkedGrid || domGrid)?.parameters?.cell_size ?? 0);
+                    const domH = Number(domNode?.parameters?.voxel_size ?? 0);
+                    voxelH = gridH > 1e-9 ? gridH : domH;
+                }
+                const hTag = voxelH > 1e-9
+                    ? (voxelH < 0.01 ? ` h=${Number((voxelH * 1000).toFixed(2))}mm` : ` h=${Number(voxelH.toFixed(4))}m`)
+                    : '';
                 const rx = Number(node.parameters.rot_x ?? 0);
                 const ry = Number(node.parameters.rot_y ?? 0);
                 const rz = Number(node.parameters.rot_z ?? 0);
@@ -5586,18 +5770,26 @@ export class PipelineBrowser {
                     ? ` ↻(${Number(rx.toFixed(1))},${Number(ry.toFixed(1))},${Number(rz.toFixed(1))}°)`
                     : '';
                 if (shape === 'Box' || shape === 'Plate') {
-                    const nx = node.parameters.nx ?? 10;
-                    const ny = node.parameters.ny ?? 10;
-                    const nz = node.parameters.nz ?? 10;
-                    return `${shape} ${nx}×${ny}×${nz}${topo}${rotTag}`;
+                    const lx = Number(node.parameters.size_x ?? 0);
+                    const ly = Number(node.parameters.size_y ?? 0);
+                    const lz = Number(node.parameters.size_z ?? 0);
+                    const nx = (voxelH > 1e-9 && lx > 0) ? Math.max(1, Math.min(512, Math.round(lx / voxelH))) : (node.parameters.nx ?? 10);
+                    const ny = (voxelH > 1e-9 && ly > 0) ? Math.max(1, Math.min(512, Math.round(ly / voxelH))) : (node.parameters.ny ?? 10);
+                    const nz = (voxelH > 1e-9 && lz > 0) ? Math.max(1, Math.min(512, Math.round(lz / voxelH))) : (node.parameters.nz ?? 10);
+                    const voxLabel = voxelH > 1e-9 ? 'Voxel ' : '';
+                    return `${shape} ${voxLabel}${nx}×${ny}×${nz}${hTag}${topo} · ${elStr}${rotTag}`;
                 } else if (shape === 'Cylinder') {
+                    if (voxelH > 1e-9) {
+                        return `Cyl Voxel${hTag}${topo} · ${elStr}${rotTag}`;
+                    }
                     const nr = node.parameters.nx ?? 2;
                     const nz = node.parameters.nz ?? 4;
-                    return `Cyl ${nr}r×${nz}z${topo}${rotTag}`;
+                    return `Cyl ${nr}r×${nz}z${topo} · ${elStr}${rotTag}`;
                 } else if (shape === 'STL') {
-                    return `STL Tet4${rotTag}`;
+                    const stlTopo = (effTopo === 'Tet4_ANP' || effTopo === 'Tet4') ? 'Tet4' : 'Hex8';
+                    return `STL ${stlTopo}${hTag} · ${elStr}${rotTag}`;
                 } else {
-                    return `${shape}${topo}${rotTag}`;
+                    return `${shape}${hTag}${topo} · ${elStr}${rotTag}`;
                 }
             }
             case 'LSDynaImporter3D': {
@@ -5629,6 +5821,9 @@ export class PipelineBrowser {
         const dfgsParam = node.parameters.enable_crack_splitting;
         const dfgsSuffix = (dfgsParam === 'Enabled' || dfgsParam === true) ? ' · DFGS'
             : (dfgsParam === 'Disabled' || dfgsParam === false) ? ' · No-DFGS' : '';
+        const formParam = String(node.parameters.mpm_formulation || 'Default');
+        const formSuffix = (formParam.includes('Total Lagrangian') || formParam.includes('TLMPM')) ? ' · TLMPM'
+            : (formParam.includes('Updated Lagrangian') || formParam.includes('ULMPM')) ? ' · ULMPM' : '';
         if (effectivePreset) {
             let shortName = effectivePreset;
             if (effectivePreset.includes('Water') || effectivePreset.includes('Tait')) shortName = 'Tait Water';
@@ -5638,7 +5833,7 @@ export class PipelineBrowser {
             else if (effectivePreset.includes('Concrete')) shortName = 'Concrete';
             else if (effectivePreset.includes('Soil') || effectivePreset.includes('Sand')) shortName = 'Soil';
             else if (effectivePreset.length > 14) shortName = effectivePreset.slice(0, 13) + '…';
-            return `${shortName}${modSuffix}${dfgsSuffix}`;
+            return `${shortName}${modSuffix}${formSuffix}${dfgsSuffix}`;
         }
 
         const matModel = node.parameters.material_model;
@@ -5991,6 +6186,68 @@ export class PipelineBrowser {
                 }
             }
 
+            if (node.type === 'FEMObject3D') {
+                const domainMeshes = model.nodes.filter(n => isDomainMesh3DNode(n.type));
+                const vgConn = state.connections.find(c =>
+                    (c.toNode === node.id && (c.toPort === 'voxel_grid' || c.toPort === 'grid')) ||
+                    (c.fromNode === node.id && (c.fromPort === 'voxel_grid' || c.fromPort === 'grid'))
+                );
+                const currentVgId = vgConn ? (vgConn.toNode === node.id ? vgConn.fromNode : vgConn.toNode) : (node.parameters?.voxel_grid || '');
+                const vgNode = model.nodes.find(n => n.id === currentVgId && isDomainMesh3DNode(n.type));
+                if (vgNode || domainMeshes.length > 0) {
+                    const vgChip = document.createElement('span');
+                    vgChip.className = 'pipeline-conn-chip chip-mesh';
+                    if (vgNode) {
+                        vgChip.classList.add('connected');
+                        const cs = vgNode.parameters?.cell_size ?? vgNode.parameters?.dx;
+                        vgChip.textContent = `🧊 ${this.getCleanEntityName(vgNode.parameters?.name || vgNode.type)}${cs !== undefined ? ` (${cs}m)` : ''}`;
+                        vgChip.title = `Shared Voxel Grid [${vgNode.parameters?.name || vgNode.id}] linked. Click to reassign or inherit domain default.`;
+                    } else {
+                        vgChip.classList.add('unconnected');
+                        vgChip.textContent = '🧊 +Voxel Grid';
+                        vgChip.title = 'Click to link a shared world-space DomainMesh3D voxel lattice to this FEM object.';
+                    }
+                    vgChip.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const candidates = domainMeshes.map(m => ({
+                            id: m.id,
+                            label: m.parameters?.name || m.type,
+                            sublabel: `h=${m.parameters?.cell_size ?? '?'}m · ${m.type}`
+                        }));
+                        this.showQuickAssignPopup({
+                            anchorEl: vgChip,
+                            title: 'Shared World-Space Voxel Grid',
+                            currentId: currentVgId,
+                            candidateNodes: candidates,
+                            model,
+                            onSelect: (selectedId) => {
+                                const cur = this.stateManager.getCurrentState();
+                                if (!cur) return;
+                                cur.connections = cur.connections.filter(c =>
+                                    !((c.toNode === node.id && (c.toPort === 'voxel_grid' || c.toPort === 'grid')) ||
+                                      (c.fromNode === node.id && (c.fromPort === 'voxel_grid' || c.fromPort === 'grid')))
+                                );
+                                if (selectedId) {
+                                    cur.connections.push({
+                                        fromNode: selectedId,
+                                        fromPort: 'out',
+                                        toNode: node.id,
+                                        toPort: 'voxel_grid'
+                                    });
+                                }
+                                const target = cur.nodes.find(n => n.id === node.id);
+                                if (target) {
+                                    target.parameters = { ...target.parameters, voxel_grid: selectedId || '' };
+                                }
+                                this.stateManager.pushState(cur);
+                                this.stateManager.setModelStatus(model.id, 'UNINITIALIZED');
+                            }
+                        });
+                    });
+                    group.appendChild(vgChip);
+                }
+            }
+
             return group;
         }
 
@@ -6254,7 +6511,7 @@ export class PipelineBrowser {
             const meshConn = state.connections.find(c => (c.toNode === node.id && (c.toPort === 'mesh' || c.toPort === 'in')) || (c.fromNode === node.id && c.fromPort === 'mesh'));
             let currentMeshId = meshConn ? (meshConn.toNode === node.id ? meshConn.fromNode : meshConn.toNode) : (node.parameters?.mesh || '');
             const meshNode = model.nodes.find(n => n.id === currentMeshId && (isDomainMesh3DNode(n.type) || isDomainMesh2DNode(n.type) || n.type === 'DomainMesh'));
-            const needsBgMesh = node.type !== 'FEMDomain3D' || Boolean(node.parameters?.convert_failed_elements_to_mpm);
+            const needsBgMesh = node.type !== 'FEMDomain3D' || parseParamBool(node.parameters?.convert_failed_elements_to_mpm, false) || String(node.parameters?.contact_search_method || '').includes('Pinball') || model.nodes.some(n => isDomainMesh3DNode(n.type));
             if (meshNode || needsBgMesh) {
                 const meshChip = document.createElement('span');
                 meshChip.className = 'pipeline-conn-chip chip-mesh';
@@ -6399,15 +6656,18 @@ export class PipelineBrowser {
                 const cm = String(node.parameters?.contact_method || 'Single-Velocity');
                 const isBard = cm.includes('Bardenhagen') || cm.includes('Multi-Velocity');
                 const isDem = cm.includes('DEM') || cm.includes('Discrete Element');
-                const weld = Boolean(node.parameters?.enable_impact_welding);
-                const fricHeat = Boolean(node.parameters?.enable_frictional_heating);
-                const cond = Boolean(node.parameters?.enable_thermal_conduction);
-                const crackSplit = Boolean(node.parameters?.enable_crack_splitting);
+                const weld = parseParamBool(node.parameters?.enable_impact_welding, false);
+                const fricHeat = parseParamBool(node.parameters?.enable_frictional_heating, false);
+                const cond = parseParamBool(node.parameters?.enable_thermal_conduction, false);
+                const crackSplit = parseParamBool(node.parameters?.enable_crack_splitting, false);
+                const formStr = String(node.parameters?.mpm_formulation || 'Updated Lagrangian (ULMPM)');
+                const isTLMPM = formStr.includes('Total Lagrangian') || formStr.includes('TLMPM');
                 const groupingPolicy = String(node.parameters?.bardenhagen_grouping_policy || 'Per-Object Independent');
-                const initialTie = node.parameters?.bardenhagen_initial_tie !== false;
+                const initialTie = parseParamBool(node.parameters?.bardenhagen_initial_tie, true);
                 const contactChip = document.createElement('span');
                 contactChip.className = 'pipeline-conn-chip connected';
                 const flags: string[] = [];
+                if (isTLMPM) flags.push('TLMPM');
                 if (crackSplit) flags.push('DFGS');
                 if (weld) flags.push('Weld');
                 if (fricHeat) flags.push('FricHeat');
@@ -6416,13 +6676,14 @@ export class PipelineBrowser {
                 const flagSuffix = flags.length > 0 ? ` [${flags.join('+')}]` : '';
                 const cmShort = isBard ? 'Multi-Vel' : (isDem ? 'DEM' : 'Single-Vel');
                 contactChip.textContent = `🔥 ${cmShort}${flagSuffix}`;
-                contactChip.title = `MPM 3D Contact, Crack Splitting & Fusion Physics: ${cm}${flagSuffix} (Grouping: ${groupingPolicy}). Click to configure contact method, DFGS crack-field splitting, Bardenhagen velocity grouping, impact welding, frictional heating, and thermal conduction.`;
+                contactChip.title = `MPM 3D Formulation, Contact, Crack Splitting & Fusion Physics: ${cm}${flagSuffix} (Formulation: ${formStr}, Grouping: ${groupingPolicy}). Click to configure TLMPM/ULMPM formulation, contact method, DFGS crack-field splitting, Bardenhagen velocity grouping, impact welding, frictional heating, and thermal conduction.`;
                 contactChip.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const candidates = [
                         { id: 'single_vel', label: 'Single-Velocity (Standard MPM)', sublabel: 'Continuous shared velocity field' },
                         { id: 'bardenhagen_std', label: 'Multi-Velocity (Bardenhagen)', sublabel: 'Separable Coulomb contact without welding' },
                         { id: 'bardenhagen_weld_full', label: 'Multi-Velocity + Full Impact Welding', sublabel: 'Enables Impact Welding + Frictional Heating + Thermal Conduction' },
+                        { id: 'toggle_tlmpm', label: `${isTLMPM ? '✓ ' : ''}Toggle Total Lagrangian (TLMPM)`, sublabel: `Currently ${isTLMPM ? 'Total Lagrangian (TLMPM)' : 'Updated Lagrangian (ULMPM)'} (Reference-configuration P2G/G2P eliminates tensile instability; automatic TL→UL handoff on fracture)` },
                         { id: 'toggle_crack_split', label: `${crackSplit ? '✓ ' : ''}Toggle Crack Splitting (DFGS)`, sublabel: `Currently ${crackSplit ? 'Enabled' : 'Disabled'} (Homel & Herbold damage-field velocity splitting for sharp, discrete fragment edges)` },
                         { id: 'policy_per_obj', label: `${groupingPolicy === 'Per-Object Independent' ? '✓ ' : ''}Grouping: Per-Object Independent`, sublabel: 'Each uncoupled MPMObject3D gets its own velocity field' },
                         { id: 'policy_by_mat', label: `${groupingPolicy === 'By Material Node' ? '✓ ' : ''}Grouping: By Material Node`, sublabel: 'Uncoupled parts sharing a Material node share a velocity field' },
@@ -6435,7 +6696,7 @@ export class PipelineBrowser {
                     const currentPresetId = isBard ? (weld && fricHeat && cond ? 'bardenhagen_weld_full' : 'bardenhagen_std') : 'single_vel';
                     this.showQuickAssignPopup({
                         anchorEl: contactChip,
-                        title: 'MPM Contact, Crack Splitting & Welding',
+                        title: 'MPM Formulation, Contact & Fracture',
                         currentId: currentPresetId,
                         candidateNodes: candidates,
                         model,
@@ -6458,6 +6719,8 @@ export class PipelineBrowser {
                                 nextParams.enable_impact_welding = true;
                                 nextParams.enable_frictional_heating = true;
                                 nextParams.enable_thermal_conduction = true;
+                            } else if (selectedId === 'toggle_tlmpm') {
+                                nextParams.mpm_formulation = isTLMPM ? 'Updated Lagrangian (ULMPM)' : 'Total Lagrangian (TLMPM)';
                             } else if (selectedId === 'toggle_crack_split') {
                                 nextParams.enable_crack_splitting = !crackSplit;
                             } else if (selectedId === 'policy_per_obj') {
@@ -6479,6 +6742,17 @@ export class PipelineBrowser {
                     });
                 });
                 group.appendChild(contactChip);
+
+                // 1d. 1-Click Non-Destructive Clone to Voxelised GPU FEM (Element Pinball)
+                const cloneFemChip = document.createElement('span');
+                cloneFemChip.className = 'pipeline-conn-chip';
+                cloneFemChip.textContent = '🧊 → Voxel FEM';
+                cloneFemChip.title = 'Clone this MPM 3D model into a non-destructive sibling Voxelised GPU FEM (Element Pinball) model, preserving all Materials/HE, STLs, Detonators, DomainMesh3D voxel grid, 6-face BCs, velocities, and spin.';
+                cloneFemChip.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.cloneMPMModelAsVoxelFEM(model, node);
+                });
+                group.appendChild(cloneFemChip);
             }
 
             // 2. Air Material Chip (for CFD solvers)
@@ -9109,6 +9383,16 @@ export class PipelineBrowser {
             () => this.dispatchModelSimCommand(model, 'INIT', { ...stageExtra, forceRestart: true })
         );
 
+        const ctxMpmDom = model.nodes.find(n => n.type === 'MPMDomain3D');
+        if (ctxMpmDom) {
+            addMenuAction(
+                '🧊 Clone as Voxelised FEM (Pinball)',
+                false,
+                false,
+                () => this.cloneMPMModelAsVoxelFEM(model, ctxMpmDom)
+            );
+        }
+
         if (isBusy) {
             addMenuAction(
                 isUpstreamRunning ? '⏸ Pause Upstream Stage' : '⏸ Pause Stage',
@@ -10898,6 +11182,181 @@ export class PipelineBrowser {
         this.stateManager.selectNode(model.id, quayWallId);
         this.stateManager.setModelStatus(model.id, 'UNINITIALIZED');
         this.render();
+    }
+
+    private cloneMPMModelAsVoxelFEM(sourceModel: Model, sourceMpmDomain: Node): void {
+        const clonedModel = this.stateManager.duplicateModel(sourceModel.id);
+        if (!clonedModel) return;
+
+        const appState = this.stateManager.getAppState();
+        const targetModel = appState.models[clonedModel.id] || clonedModel;
+
+        // 1. Rename cloned sibling model clearly as FEM 3D (Voxel Pinball)
+        const baseName = (sourceModel.name || 'Model').replace(/\s*\(MPM.*?\)/i, '').trim();
+        targetModel.name = baseName.includes('Voxel FEM') ? `${baseName} Copy` : `${baseName} (Voxel FEM Pinball)`;
+
+        const mapDomainBC = (val: any): string => {
+            const s = String(val || 'Infinite');
+            if (s === 'FreeSlip' || s === 'Reflecting' || s === 'Symmetry') return 'Reflecting';
+            if (s === 'Sticky' || s === 'NoSlip' || s === 'RigidWall' || s === 'Rigid Wall') return 'RigidWall';
+            if (s === 'Transmitting' || s === 'Terminate' || s === 'Outflow' || s === 'Absorbing') return 'Transmitting';
+            return 'Infinite';
+        };
+
+        const clonedMesh = targetModel.nodes.find(n => isDomainMesh3DNode(n.type));
+        const defaultVoxelSize = Number(clonedMesh?.parameters?.cell_size ?? sourceMpmDomain.parameters?.cell_size ?? 0.0);
+
+        // 2. Convert MPMDomain3D -> FEMDomain3D, MPMObject3D -> FEMObject3D, SparseDomainMesh3D -> DomainMesh3D (FEM Voxel Grid)
+        const femDomainDefaults = this.stateManager.getDefaultParameters('FEMDomain3D');
+        const femObjDefaults = this.stateManager.getDefaultParameters('FEMObject3D');
+        const removedNodeIds = new Set<string>();
+        let newFemDomainId = '';
+
+        for (const n of targetModel.nodes) {
+            if (n.type === 'MPMDomain3D') {
+                n.type = 'FEMDomain3D';
+                newFemDomainId = n.id;
+                const oldP = n.parameters || {};
+                const oldName = String(oldP.name || '');
+                const femDomName = /mpm/i.test(oldName)
+                    ? oldName.replace(/mpm/ig, 'FEM Pinball')
+                    : 'FEM Domain 3D (Pinball)';
+                n.parameters = {
+                    ...femDomainDefaults,
+                    name: femDomName,
+                    device: oldP.device || 'cuda',
+                    precision: oldP.precision || 'single',
+                    cfl: Math.min(Number(oldP.cfl ?? 0.5), 0.6),
+                    endtime: Number(oldP.endtime ?? 1.0),
+                    contact_search_method: 'Element Pinball (Eroding Self-Contact)',
+                    pinball_radius_scale: 1.0,
+                    erode_to_pinballs: true,
+                    crack_open_erosion_ratio: 1.30,
+                    element_topology: 'Hex8',
+                    integration_scheme: 'OnePointFB',
+                    hourglass_model: 'FlanaganBelytschkoViscous',
+                    hourglass_coeff: 0.10,
+                    enable_directional_crack_band: true,
+                    enable_nonlocal_damage: true,
+                    merge_coincident_nodes: false,
+                    enable_cohesive_splitting: false,
+                    enable_timestep_erosion: true,
+                    timestep_erosion_factor: 0.25,
+                    min_volume_ratio: 0.10,
+                    voxel_size: clonedMesh ? 0.0 : defaultVoxelSize,
+                    voxel_grid: clonedMesh ? clonedMesh.id : '',
+                    bc_x_min: mapDomainBC(oldP.bc_x_min ?? clonedMesh?.parameters?.bc_x_min),
+                    bc_x_max: mapDomainBC(oldP.bc_x_max ?? clonedMesh?.parameters?.bc_x_max),
+                    bc_y_min: mapDomainBC(oldP.bc_y_min ?? clonedMesh?.parameters?.bc_y_min),
+                    bc_y_max: mapDomainBC(oldP.bc_y_max ?? clonedMesh?.parameters?.bc_y_max),
+                    bc_z_min: mapDomainBC(oldP.bc_z_min ?? clonedMesh?.parameters?.bc_z_min),
+                    bc_z_max: mapDomainBC(oldP.bc_z_max ?? clonedMesh?.parameters?.bc_z_max)
+                };
+            } else if (isDomainMesh3DNode(n.type)) {
+                // Convert MPM Background Grid / SparseDomainMesh3D into a clearly labeled FEM Voxel Grid
+                n.type = 'DomainMesh3D';
+                const oldGridName = String(n.parameters?.name || '');
+                n.parameters = {
+                    ...n.parameters,
+                    name: /mpm/i.test(oldGridName)
+                        ? oldGridName.replace(/mpm/ig, 'FEM Voxel')
+                        : (oldGridName ? `${oldGridName} (FEM Voxel Grid)` : 'FEM Voxel Grid')
+                };
+            } else if (n.type === 'MPMObject3D') {
+                n.type = 'FEMObject3D';
+                const oldP = n.parameters || {};
+                const rawShape = String(oldP.shape_type || oldP.shape || (oldP.stl_file ? 'STL' : 'Box'));
+                const meshSource = rawShape === 'STL' ? 'STL File'
+                    : (rawShape === 'Cylinder' ? 'Cylinder Generator'
+                    : (rawShape === 'Sphere' ? 'Sphere Generator' : 'Box Generator'));
+                // MPM primitives (Box/Plate/Cylinder/Sphere) are always centered on (pos_x, pos_y, pos_z),
+                // whereas FEM treats 'CAD Origin' as Min Corner on Boxes. Preserve 'CAD Origin' only for STL.
+                const resolvedOriginMode = rawShape === 'STL' ? (oldP.origin_mode || 'CAD Origin') : 'Center';
+                let nx = Number(oldP.nx ?? femObjDefaults.nx ?? 10);
+                let ny = Number(oldP.ny ?? femObjDefaults.ny ?? 10);
+                let nz = Number(oldP.nz ?? femObjDefaults.nz ?? 10);
+                if (defaultVoxelSize > 1e-9) {
+                    if (rawShape === 'Box' || rawShape === 'Plate') {
+                        const lx = Number(oldP.size_x ?? femObjDefaults.size_x ?? 0.2);
+                        const ly = Number(oldP.size_y ?? femObjDefaults.size_y ?? 0.2);
+                        const lz = Number(oldP.size_z ?? femObjDefaults.size_z ?? 0.2);
+                        nx = Math.max(1, Math.min(512, Math.round(lx / defaultVoxelSize)));
+                        ny = Math.max(1, Math.min(512, Math.round(ly / defaultVoxelSize)));
+                        nz = Math.max(1, Math.min(512, Math.round(lz / defaultVoxelSize)));
+                    } else if (rawShape === 'Cylinder') {
+                        const rad = Number(oldP.radius ?? (Number(oldP.size_x ?? 0.2) * 0.5));
+                        const ht = Number(oldP.height ?? oldP.size_z ?? 0.2);
+                        nx = Math.max(2, Math.min(128, Math.round(rad / defaultVoxelSize)));
+                        nz = Math.max(1, Math.min(512, Math.round(ht / defaultVoxelSize)));
+                    }
+                }
+                const cleanOldP: Record<string, any> = { ...oldP };
+                for (const mpmOnlyKey of ['velocity_group', 'particle_distribution', 'boundary_filling', 'ppc', 'clip_z_min', 'clip_z_max', 'voxelization_method']) {
+                    delete cleanOldP[mpmOnlyKey];
+                }
+                n.parameters = {
+                    ...femObjDefaults,
+                    ...cleanOldP,
+                    name: String(oldP.name || 'FEM Object 3D').replace(/mpm/ig, 'FEM'),
+                    shape_type: rawShape,
+                    mesh_source: meshSource,
+                    origin_mode: resolvedOriginMode,
+                    element_topology: 'Inherit Domain',
+                    enable_cohesive_splitting: false,
+                    nx,
+                    ny,
+                    nz,
+                    // 0 = inherit Global FEM Voxel Size from FEM Voxel Grid / Domain (or override per object)
+                    voxel_size: 0.0,
+                    voxel_grid: clonedMesh ? clonedMesh.id : ''
+                };
+            } else if (n.type === 'MPMContactCoupler3D') {
+                removedNodeIds.add(n.id);
+            } else if (n.type === 'Material') {
+                // Skip energetic and fluid (Air / Water) materials; preserve user strain/stress erosion settings on structural solids
+                const matModel = String(n.parameters?.material_model || '');
+                const matType = String(n.parameters?.material_type || '');
+                const isEnergeticOrFluid = isExplosiveMaterialNode(n) || isJWLMaterialNode(n) ||
+                    matModel === 'Ideal Gas' || matModel === 'Tait Water' || matType === 'Air' || matType === 'Fluid';
+                if (!isEnergeticOrFluid) {
+                    n.parameters = {
+                        ...n.parameters,
+                        enable_cohesive_splitting: false,
+                        enable_timestep_erosion: n.parameters?.enable_timestep_erosion ?? true,
+                        timestep_erosion_factor: Math.max(0.20, Number(n.parameters?.timestep_erosion_factor ?? 0.25)),
+                        min_volume_ratio: Math.max(0.05, Number(n.parameters?.min_volume_ratio ?? 0.10)),
+                        enable_damage_erosion: n.parameters?.enable_damage_erosion ?? true
+                    };
+                }
+            }
+        }
+
+        if (removedNodeIds.size > 0) {
+            targetModel.nodes = targetModel.nodes.filter(n => !removedNodeIds.has(n.id));
+            targetModel.connections = targetModel.connections.filter(c => !removedNodeIds.has(c.fromNode) && !removedNodeIds.has(c.toNode));
+        }
+
+        this.stateManager.healModelGraph(targetModel);
+
+        // Collapse original MPM model and focus/expand the new Voxel FEM model so the switch is unmistakable
+        this.collapsedModels.add(sourceModel.id);
+        this.collapsedModels.delete(targetModel.id);
+        this.activeModelId = targetModel.id;
+        this.saveSettings();
+
+        this.stateManager.setActiveModel(targetModel.id);
+        this.stateManager.pushAppState(appState);
+        if (newFemDomainId) {
+            this.stateManager.selectNode(targetModel.id, newFemDomainId);
+        }
+        this.stateManager.setModelStatus(targetModel.id, 'UNINITIALIZED');
+        this.render();
+
+        // Scroll the newly created FEM 3D model card into view
+        requestAnimationFrame(() => {
+            const cardEl = this.rootElement?.querySelector(`.pipeline-model-card[data-model-id="${targetModel.id}"]`) as HTMLElement | null;
+            cardEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
     }
 
     public destroy(): void {

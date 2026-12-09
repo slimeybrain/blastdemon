@@ -38,11 +38,11 @@
   <text x="627" y="408" text-anchor="middle" class="tick">0.8</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">1</text>
-  <path class="corridor-yellow" d="M 75 -1.49e+06 L 765 -1.49e+06 L 765 1.49e+06 L 75 1.49e+06 Z"/>
-  <path class="corridor-green" d="M 75 -2.98e+05 L 765 -2.98e+05 L 765 2.98e+05 L 75 2.98e+05 Z"/>
-  <path class="exact-curve" d="M 75 78.3 L 765 78.3 "/>
-  <path class="num-curve" d="M 75 85.4 L 765 362 "/>
-  <circle cx="75" cy="85.4" r="3.5" fill="#f0883e"/>
+  <path class="corridor-yellow" d="M 75 -1.44e+06 L 765 -1.44e+06 L 765 1.44e+06 L 75 1.44e+06 Z"/>
+  <path class="corridor-green" d="M 75 -2.87e+05 L 765 -2.87e+05 L 765 2.87e+05 L 75 2.87e+05 Z"/>
+  <path class="exact-curve" d="M 75 95.4 L 765 95.4 "/>
+  <path class="num-curve" d="M 75 78.3 L 765 362 "/>
+  <circle cx="75" cy="78.3" r="3.5" fill="#f0883e"/>
   <circle cx="765" cy="362" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>

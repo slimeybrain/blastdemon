@@ -38,6 +38,18 @@ PointCloud read_vtu_points(const std::string& path,
                            const std::vector<std::string>& requested_fields = {"all"},
                            bool verbose = false);
 
+struct VtuUnstructuredGrid {
+  std::vector<Vec3f> points;
+  std::vector<int32_t> connectivity;
+  std::vector<int32_t> offsets;
+  std::vector<uint8_t> types;
+  std::vector<FieldArray> point_fields;
+  std::vector<FieldArray> cell_fields;
+};
+
+// Full VTU UnstructuredGrid reader (Points + Cells connectivity/offsets/types + PointData + CellData).
+VtuUnstructuredGrid read_vtu_unstructured_grid(const std::string& path, bool verbose = false);
+
 std::string scalar_type_name(ScalarType t);
 
 }  // namespace blastpost

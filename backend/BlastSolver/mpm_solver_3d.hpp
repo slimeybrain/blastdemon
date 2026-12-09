@@ -35,6 +35,11 @@ enum class MPMContactMethod : int {
     MultiVelocityBardenhagen = 2
 };
 
+enum class MPMFormulation : int {
+    UpdatedLagrangian = 0, // Standard ULMPM (default)
+    TotalLagrangian = 1    // Reference-space TLMPM (zero tensile instability, crisp fracture)
+};
+
 struct MaterialTable3D {
     MPMMaterialModel material_model{MPMMaterialModel::Hypoelastic};
 
@@ -56,8 +61,6 @@ struct MaterialTable3D {
     float fc{35.0e6f};                   // Unconfined compressive strength (Pa)
     float ft{3.5e6f};                    // Unconfined tensile strength (Pa)
     float G_f{150.0f};                   // Mode I tensile fracture energy (N/m = J/m^2)
-    float G_fc{15000.0f};                // Compressive fracture energy (N/m)
-    float aggregate_size{0.016f};        // Maximum aggregate diameter (m)
     float moisture_content{0.0f};        // Pore water saturation ratio Sw in [0, 1]
     float dif_cap_compression{2.5f};     // Max compressive DIF rate enhancement cap
     float dif_cap_tension{8.0f};         // Max tensile DIF rate enhancement cap
@@ -108,6 +111,7 @@ struct MaterialTable3D {
     float jc_n{0.0f};            // Strain hardening exponent
     float jc_C{0.0f};            // Strain rate constant
     float jc_m{0.0f};            // Thermal softening exponent
+    float jc_eps0_dot{1.0f};     // Reference strain rate (1/s)
     float T_melt{1793.0f};       // Melting temperature (K)
     float T_room{293.0f};        // Room reference temperature (K)
     float Cp{477.0f};            // Specific heat capacity (J/(kg K))
@@ -207,6 +211,8 @@ struct MaterialTable3D {
     bool enable_stress_erosion{false};
     float erosion_stress{600.0e6f};       // Tensile hydrostatic stress threshold (Pa)
     bool enable_damage_erosion{false};
+    bool enable_failed_cohesion{false};   // Crack-band residual cohesion of failed JC debris (default off)
+    float failed_bulking_limit{1.5f};     // J at which failed-debris cohesion is fully released (>1)
     float max_damage{1.0f};               // Cumulative damage erosion threshold (damage >= max_damage)
     bool enable_timestep_erosion{false};
     float min_volume_ratio{0.02f};        // V / V0 minimum compression ratio limit
@@ -218,9 +224,10 @@ struct MaterialTable3D {
 
     // Directional Crack Band & Non-Local Damage Regularization
     bool directional_crack_band{true};   // Bažant crack band angle normalization against mesh bias
-    float nonlocal_radius{0.05f};         // Non-local damage interaction radius (m) (0.05m for concrete, 0.0 for metals)
+    float nonlocal_radius{0.0f};          // Non-local damage interaction radius (m); 0.0 = mesh-dependent (1.5*dx when smoothing enabled)
     int smooth_plastic_strain{-1};        // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material nonlocal smoothing)
     int enable_crack_splitting{-1};       // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material DFGS crack splitting)
+    int mpm_formulation{-1};              // -1 = inherit domain, 0 = ULMPM, 1 = TLMPM (per-material Total Lagrangian MPM)
     bool enable_cohesive_splitting{false};// Topological cohesive facet node-splitting per material
     float cohesive_fracture_energy{1000.0f}; // Mode-I/II cohesive fracture energy G_c (J/m^2)
 
@@ -254,7 +261,10 @@ struct MaterialTable3D {
     bool enable_heterogeneity{false};     // Enable spatial Weibull flaw scatter (false = homogeneous)
     float weibull_modulus{0.0f};          // Weibull flaw distribution shape parameter m (0.0 = homogeneous/disabled)
     float weibull_scale{1.0f};            // Weibull flaw distribution scale factor
-    float weibull_ref_volume{0.0f};       // Reference flaw volume V_ref (m^3): <= 0.0 = scale-free unit-mean scatter (V_ref = V0); > 0.0 = Griffith brittle size scaling (V_ref / V0)^(1/m)
+    float weibull_ref_volume{0.0f};       // Reference flaw volume V_ref (m^3): <= 0.0 = scale-free RVE scatter; > 0.0 = Griffith size scaling
+    float weibull_corr_length{0.0f};      // Physical microstructural correlation length l_corr (m); <= 0.0 = auto material-class default
+    uint32_t weibull_seed{42u};           // Deterministic PRNG realization seed
+    float weibull_origin[3]{0.0f, 0.0f, 0.0f}; // Object-local centroid origin for translation-invariant spatial sampling
 
     // Directional Material Anisotropy & Orientation
     bool enable_anisotropy{false};        // Enable directional material anisotropy (false = isotropic)
@@ -554,6 +564,67 @@ struct alignas(16) DFGSNode3D {
     float f_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
     float v_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
     float dv_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    int split_mat_id{-1};              // Material/velocity field index owning the split on multi-material nodes
+};
+
+// Total Lagrangian MPM (TLMPM, de Vaucorbeil et al. 2020) per-object reference grid metadata.
+// Allocated ONLY when at least one solid material uses TLMPM (0 bytes overhead for ULMPM).
+struct alignas(16) TLMPMBodyInfo3D {
+    int obj_id{-1};
+    int nx{0}, ny{0}, nz{0};
+    float ox{0.0f}, oy{0.0f}, oz{0.0f};
+    int node_offset{0};  // Offset into flat TLMPMRefNode3D pool
+    int num_nodes{0};    // nx * ny * nz
+    int is_tl{0};        // 1 = active TLMPM solid body, 0 = ULMPM
+    int _pad{0};
+};
+
+// Reference-space grid node for TLMPM (fixed at t = 0, zero cell-crossing or tensile instability).
+struct alignas(32) TLMPMRefNode3D {
+    float m0{0.0f};                    // Active reference nodal mass
+    float p[3]{0.0f, 0.0f, 0.0f};      // Momentum
+    float f_int[3]{0.0f, 0.0f, 0.0f};  // Internal force: -sum_p V0_p * P_p * grad_0 N_I(X_p)
+    float f_ext[3]{0.0f, 0.0f, 0.0f};  // External force (gravity + spatial contact/FSI impulse)
+    float v[3]{0.0f, 0.0f, 0.0f};      // Old velocity p / m0
+    float v_new[3]{0.0f, 0.0f, 0.0f};  // Updated velocity v + dt * (reg * f_int + f_ext) / m0
+    float a_int[3]{0.0f, 0.0f, 0.0f};  // Pure internal acceleration (reg * f_int) / m0
+    float w_sum{0.0f};                 // Reference nodal support completeness sum_p N_I(X_p)
+    float _pad{0.0f};
+};
+
+// Reference-space DFGS crack-splitting node for TLMPM (lazy-allocated ONLY when TLMPM + DFGS are both active).
+struct alignas(32) TLMPMDFGSNode3D {
+    float m_dmg_denom{0.0f};        // Total reference mass (intact + failed) for D_I normalization
+    float d_weighted{0.0f};         // sum w * m * D
+    float d_w{0.0f};                // sum w * m * D^2
+    float d_max{0.0f};              // max D touching this reference node
+    float x_d[3]{0.0f, 0.0f, 0.0f}; // Weighted crack ridge centroid in reference space X0
+    float g[3]{0.0f, 0.0f, 0.0f};   // Reference-space Sobel damage gradient grad_0 D_I
+    float n[3]{0.0f, 0.0f, 0.0f};   // Dominant crack normal in reference space X0
+    float alpha_sep{0.0f};          // Separation ramp [0, 1] for D_max in [0.70, 0.99]
+    float m_side[2]{0.0f, 0.0f};
+    float w_sum_side[2]{0.0f, 0.0f};
+    float p_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float f_int_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float f_ext_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float v_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float v_new_side[2][3]{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+};
+
+// Per-particle TLMPM state (lazy-allocated ONLY when TLMPM is active; 0 bytes for ULMPM).
+struct alignas(16) TLMPMParticleState3D {
+    float X0[3]{0.0f, 0.0f, 0.0f};         // Reference position at t = 0
+    float lp0[3]{0.0f, 0.0f, 0.0f};        // Initial particle half-lengths at t = 0 (for GIMP)
+    float F[9]{1,0,0, 0,1,0, 0,0,1};       // Total 3x3 deformation gradient F_p (row-major)
+    float B_ref[9]{0,0,0, 0,0,0, 0,0,0};   // Reference-space APIC affine matrix C_ref = dv/dX (row-major)
+    float f_int_p[3]{0.0f, 0.0f, 0.0f};    // Gathered internal force m_p * sum_I w_I * a_int_I
+    float dv_contact[3]{0.0f, 0.0f, 0.0f}; // Contact/FSI velocity impulse mapped from spatial grid
+    float grad_dv_contact[9]{0,0,0, 0,0,0, 0,0,0}; // Spatial gradient grad_x(dv_contact) (row-major 3x3)
+    float ep_nl{0.0f};                     // Smoothed nonlocal plastic strain gathered from spatial grid
+    float q_fric{0.0f};                    // Frictional heating increment gathered from spatial grid (J/kg)
+    float dT_cond{0.0f};                   // Grid thermal conduction increment gathered from spatial grid (K)
+    int body_idx{-1};                      // Index into TLMPMBodyInfo3D array (-1 if ULMPM)
+    int tl_active{0};                      // 1 = active TLMPM, 0 = ULMPM or handed-off failed/inverted
     float _pad{0.0f};
 };
 
@@ -586,8 +657,8 @@ struct MPMDetonator3D {
 };
 
 // Zero-overhead 3D Grid Accessor Abstraction supporting both Dense Flat and 8x8x8 Block-Sparse Tile Pools.
-// In Dense mode (tile_table == nullptr), slotIndex(i, j, k) compiles to (i * ny + j) * nz + k.
-// In Sparse mode (tile_table != nullptr), slotIndex(i, j, k) resolves 8x8x8 tile slot in O(1) via bit-shifts.
+// In Dense mode (tile_table == nullptr && tile_hash_mask == 0), slotIndex(i, j, k) compiles to (i * ny + j) * nz + k.
+// In Sparse mode, slotIndex(i, j, k) resolves 8x8x8 tile slot in O(1) via direct table (small grids) or 64-bit hash table (large >4B-cell grids).
 struct MPMGridView3D {
     int nx{0};
     int ny{0};
@@ -596,11 +667,31 @@ struct MPMGridView3D {
     int nty{0};
     int ntz{0};
     const int* tile_table{nullptr};
+    const uint64_t* tile_hash_keys{nullptr};
+    const int* tile_hash_vals{nullptr};
+    uint32_t tile_hash_mask{0};
 
     static constexpr int TILE_SHIFT = 3; // 2^3 = 8
     static constexpr int TILE_DIM   = 8; // 8x8x8 = 512 nodes per tile
     static constexpr int TILE_MASK  = 7;
     static constexpr int TILE_NODES = 512;
+    static constexpr size_t DIRECT_TILE_LIMIT = 4194304ULL; // 16 MB max direct tile directory; larger domains use hash table
+    static constexpr uint64_t EMPTY_TILE_KEY = 0xFFFFFFFFFFFFFFFFULL;
+
+    HD_MPM_FUNC static inline uint64_t packTileKey(int tx, int ty, int tz) {
+        return (static_cast<uint64_t>(static_cast<uint32_t>(tx) & 0x1FFFFFu) << 42) |
+               (static_cast<uint64_t>(static_cast<uint32_t>(ty) & 0x1FFFFFu) << 21) |
+               static_cast<uint64_t>(static_cast<uint32_t>(tz) & 0x1FFFFFu);
+    }
+
+    HD_MPM_FUNC static inline uint32_t hashTileKey(uint64_t k) {
+        k ^= k >> 30;
+        k *= 0xbf58476d1ce4e5b9ULL;
+        k ^= k >> 27;
+        k *= 0x94d049bb133111ebULL;
+        k ^= k >> 31;
+        return static_cast<uint32_t>(k);
+    }
 
     HD_MPM_FUNC inline bool isValidCoords(int i, int j, int k) const {
         return i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz;
@@ -608,13 +699,32 @@ struct MPMGridView3D {
 
     HD_MPM_FUNC inline long long slotIndex(int i, int j, int k) const {
         if (!isValidCoords(i, j, k)) return -1;
+        if (tile_hash_mask != 0u && tile_hash_keys != nullptr && tile_hash_vals != nullptr) {
+            const int tx = i >> TILE_SHIFT;
+            const int ty = j >> TILE_SHIFT;
+            const int tz = k >> TILE_SHIFT;
+            const uint64_t key = packTileKey(tx, ty, tz);
+            uint32_t h = hashTileKey(key) & tile_hash_mask;
+            int t_slot = -1;
+            for (uint32_t probe = 0; probe <= tile_hash_mask; ++probe) {
+                const uint64_t k_cur = tile_hash_keys[h];
+                if (k_cur == key) { t_slot = tile_hash_vals[h]; break; }
+                if (k_cur == EMPTY_TILE_KEY) break;
+                h = (h + 1u) & tile_hash_mask;
+            }
+            if (t_slot < 0) return -1;
+            const int lx = i & TILE_MASK;
+            const int ly = j & TILE_MASK;
+            const int lz = k & TILE_MASK;
+            return (static_cast<long long>(t_slot) << 9) | (lx << 6) | (ly << 3) | lz;
+        }
         if (tile_table == nullptr) {
             return (static_cast<long long>(i) * ny + j) * nz + k;
         }
         const int tx = i >> TILE_SHIFT;
         const int ty = j >> TILE_SHIFT;
         const int tz = k >> TILE_SHIFT;
-        const int t_slot = tile_table[(tx * nty + ty) * ntz + tz];
+        const int t_slot = tile_table[(static_cast<size_t>(tx) * static_cast<size_t>(nty) + static_cast<size_t>(ty)) * static_cast<size_t>(ntz) + static_cast<size_t>(tz)];
         if (t_slot < 0) return -1;
         const int lx = i & TILE_MASK;
         const int ly = j & TILE_MASK;
@@ -623,7 +733,7 @@ struct MPMGridView3D {
     }
 
     HD_MPM_FUNC inline long long slotIndexFromLogical(size_t logical_idx) const {
-        if (tile_table == nullptr) return static_cast<long long>(logical_idx);
+        if (tile_table == nullptr && tile_hash_mask == 0u) return static_cast<long long>(logical_idx);
         if (ny <= 0 || nz <= 0) return -1;
         const int k = static_cast<int>(logical_idx % static_cast<size_t>(nz));
         const size_t ij = logical_idx / static_cast<size_t>(nz);
@@ -655,7 +765,10 @@ public:
     bool isSparseGridMode() const { return m_sparse_grid_mode; }
     MPMGridView3D getGridView() const {
         return MPMGridView3D{m_nx, m_ny, m_nz, m_ntx, m_nty, m_ntz,
-                             (m_sparse_grid_mode && !m_tile_table.empty()) ? m_tile_table.data() : nullptr};
+                             (m_sparse_grid_mode && !m_tile_table.empty()) ? m_tile_table.data() : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u && !m_tile_hash_keys.empty()) ? m_tile_hash_keys.data() : nullptr,
+                             (m_sparse_grid_mode && m_tile_hash_mask != 0u && !m_tile_hash_vals.empty()) ? m_tile_hash_vals.data() : nullptr,
+                             m_sparse_grid_mode ? m_tile_hash_mask : 0u};
     }
     MPMGridView3D getHostGridView() const { return getGridView(); }
     size_t getNumActiveTiles() const { return m_active_tiles.size(); }
@@ -668,6 +781,8 @@ public:
     void setTimeScheme(MPMTimeIntegrationScheme scheme) { m_time_scheme = scheme; }
     void setSmoothPlasticStrain(bool smooth) { m_smooth_plastic_strain = smooth; }
     bool getSmoothPlasticStrain() const { return m_smooth_plastic_strain; }
+    void setNonlocalRadius(float r) { m_nonlocal_radius = (r > 0.0f) ? r : 0.0f; }
+    float getNonlocalRadius() const { return m_nonlocal_radius; }
     void setFlipBlend(float alpha) { m_flip_blend = alpha; }
     float getFlipBlend() const { return m_flip_blend; }
     float getXMin() const { return m_xmin; }
@@ -771,7 +886,7 @@ public:
     // Getters & Telemetry
     std::vector<MPMParticle3D>& getParticles() { return m_particles; }
     const std::vector<MPMParticle3D>& getParticles() const { return m_particles; }
-    MPMVTKSnapshot3D extractVTKSnapshot(bool has_vel = true, bool has_stress = true, bool has_strain = true, bool has_damage = true, bool has_temp = true, bool has_pressure = true, bool has_material_id = true, bool has_object_id = true, bool has_particle_density = true) const;
+    MPMVTKSnapshot3D extractVTKSnapshot(bool has_vel = true, bool has_stress = true, bool has_strain = true, bool has_damage = true, bool has_temp = true, bool has_pressure = true, bool has_material_id = true, bool has_object_id = true, bool has_particle_density = true, const MPMVTKDiagFlags& diag = MPMVTKDiagFlags{}) const;
     void extractDensityGrid(std::vector<float>& out_counts, std::vector<float>& out_density,
                             int i_start = 0, int i_end = 0,
                             int j_start = 0, int j_end = 0,
@@ -887,6 +1002,22 @@ public:
     bool getEnableThermalConduction() const { return m_enable_thermal_conduction; }
     void setCrackSplitting(bool enable) { m_enable_crack_splitting = enable; }
     bool getEnableCrackSplitting() const { return m_enable_crack_splitting; }
+    bool hasAnyCrackSplittingEnabled() const {
+        if (m_enable_crack_splitting) return true;
+        for (const auto& mt : m_material_tables) {
+            if (mt.enable_crack_splitting == 1) return true;
+        }
+        return false;
+    }
+    void setFormulation(MPMFormulation f) { m_formulation = f; m_tl_initialized = false; }
+    MPMFormulation getFormulation() const { return m_formulation; }
+    bool hasAnyTLMPM() const {
+        if (m_formulation == MPMFormulation::TotalLagrangian) return true;
+        for (const auto& mat : m_material_tables) {
+            if (mat.mpm_formulation == static_cast<int>(MPMFormulation::TotalLagrangian)) return true;
+        }
+        return false;
+    }
 
     // Retained for backward API compatibility (Clean Single-Grid Continuum Contact)
     void setSdfBarrier([[maybe_unused]] bool enable = false,
@@ -914,7 +1045,7 @@ public:
     // genuine production stress update with a prescribed velocity gradient L over dt. Used by
     // blast_verify to exercise the exact constitutive code path without grid transfer noise.
     void driveMaterialPoint(MPMParticle3D& p, float dt, const float L[3][3], const MaterialTable3D& mat) {
-        updateParticleStress(p, dt, L, mat, 0.0f);
+        updateParticleStress(p, dt, L, mat, -1.0f);
     }
 
 private:
@@ -925,7 +1056,7 @@ private:
     void gridToParticleAndStress(float dt);
     template <bool FUSE_STRESS>
     void gridToParticleInternal(float dt);
-    void updateParticleStress(MPMParticle3D& p, float dt, const float L[3][3], const MaterialTable3D& mat, float ep_smoothed = 0.0f);
+    void updateParticleStress(MPMParticle3D& p, float dt, const float L[3][3], const MaterialTable3D& mat, float ep_smoothed = 0.0f, float p_proj_sup = 0.0f, float p_proj_val = 0.0f);
     void syncMaterialFieldAllocation(size_t num_nodes);
 
     // Shape Function Evaluators (1D & 3D)
@@ -953,7 +1084,10 @@ private:
     bool m_defer_fv_erosion_to_coupler{false};
     mutable size_t m_tile_capacity{0};
     mutable std::vector<int> m_tile_table;
-    mutable std::vector<int> m_active_tiles;
+    mutable std::vector<uint64_t> m_tile_hash_keys;
+    mutable std::vector<int> m_tile_hash_vals;
+    mutable uint32_t m_tile_hash_mask{0};
+    mutable std::vector<size_t> m_active_tiles;
     float m_dx{0.01f};
     float m_dy{0.01f};
     float m_dz{0.01f};
@@ -968,6 +1102,7 @@ private:
     MPMTimeIntegrationScheme m_time_scheme{MPMTimeIntegrationScheme::Leapfrog};
     float m_flip_blend{0.95f};
     bool m_smooth_plastic_strain{true};
+    float m_nonlocal_radius{0.0f};
     bool m_enable_impact_welding{false};
     bool m_initial_contact_tie{true};
     int m_num_tied_pairs{0};
@@ -975,7 +1110,29 @@ private:
     bool m_enable_frictional_heating{false};
     bool m_enable_thermal_conduction{false};
     bool m_enable_crack_splitting{false};
+    bool m_dfgs_active_this_step{false};
     std::vector<DFGSNode3D> m_dfgs_grid;
+    MPMFormulation m_formulation{MPMFormulation::UpdatedLagrangian};
+    bool m_tl_initialized{false};
+    std::vector<TLMPMBodyInfo3D> m_tl_bodies;
+    std::vector<TLMPMRefNode3D> m_tl_ref_grid;
+    std::vector<TLMPMDFGSNode3D> m_tl_dfgs;
+    std::vector<TLMPMParticleState3D> m_tl_particles;
+    std::vector<float> m_tl_spatial_mp;
+    std::vector<std::vector<float>> m_mat_tl_mp;
+
+    void dfgsClearGrid();
+    void dfgsScatterSplitParticles();
+    bool runDFGSSplitPassCPU(float dt, float avg_p_mass);
+    void ensureTLMPMInitialized();
+    void tlClearRefGrid();
+    void tlParticleToRefGrid(bool include_gravity);
+    void tlComputeRefInternalAccel(float avg_p_mass);
+    void tlGatherInternalForcesToParticles();
+    void tlExtractSpatialContactImpulse(float dt);
+    void tlScatterContactImpulseToRefGrid(float dt);
+    void tlUpdateRefGrid(float dt, float avg_p_mass);
+    void tlGridToParticleAndStress(float dt);
     bool m_enable_dem_contact{false};
     float m_dem_friction{0.20f};
     float m_dem_restitution{0.0f};
@@ -1001,6 +1158,8 @@ private:
         float q_fric{0.0f};
         float t_interp{0.0f};
         float dt_cond{0.0f};
+        float p_proj_val{0.0f};
+        float p_proj_sup{0.0f};
     };
     MPMGatheredKinematics3D gatherParticleKinematics(const MPMParticle3D& p, float dt) const;
     MPMGatheredKinematics3D gatherParticleKinematicsBardenhagen(const MPMParticle3D& p, float dt) const;

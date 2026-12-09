@@ -6798,7 +6798,7 @@ __global__ void kernel_fsi_apply_penalty_active_gpu(
     ConservativeTile3D<RealType, IsMultiMaterial>* d_U,
     const Blast::MPMGridNode3D* d_grid,
     const GeometryTile3D* d_geom,
-    const int* d_active_nodes,
+    const uint64_t* d_active_nodes,
     int num_active_nodes,
     int nx_cfd, int ny_cfd, int nz_cfd,
     int ntx, int nty,
@@ -10025,10 +10025,10 @@ static __device__ inline void compute_fsi_smooth_normal_3x3x3(
     }
 }
 
-static __global__ void kernel_zero_fsi_grid_ext_forces(Blast::MPMGridNode3D* d_grid, const int* d_active_nodes, int num_active, Blast::MPMGridView3D gv = {}) {
+static __global__ void kernel_zero_fsi_grid_ext_forces(Blast::MPMGridNode3D* d_grid, const uint64_t* d_active_nodes, int num_active, Blast::MPMGridView3D gv = {}) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= num_active) return;
-    int idx = d_active_nodes[tid];
+    size_t idx = static_cast<size_t>(d_active_nodes[tid]);
     const long long slot = (gv.nx > 0) ? gv.slotIndexFromLogical(idx) : static_cast<long long>(idx);
     if (slot < 0) return;
     d_grid[slot].f_ext[0] = 0.0f;
@@ -10336,7 +10336,7 @@ static __global__ void kernel_fsi_couple_active_gpu(
     PrimitiveTile3D<RealType, IsMultiMaterial>* d_states,
     GeometryTile3D* d_geom,
     Blast::MPMGridNode3D* d_grid,
-    const int* d_active_nodes,
+    const uint64_t* d_active_nodes,
     int num_active_nodes,
     SolidVelocityTile3D* d_solid_vel,
     int nx_cfd, int ny_cfd, int nz_cfd,
@@ -10351,7 +10351,7 @@ static __global__ void kernel_fsi_couple_active_gpu(
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= num_active_nodes) return;
 
-    int mpm_idx = d_active_nodes[tid];
+    size_t mpm_idx = static_cast<size_t>(d_active_nodes[tid]);
     const long long mpm_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(mpm_idx) : static_cast<long long>(mpm_idx);
     if (mpm_slot < 0) return;
 
@@ -10368,9 +10368,10 @@ static __global__ void kernel_fsi_couple_active_gpu(
     float alpha_s = v_solid_self / cell_vol_mpm;
     bool is_solid = (solid_mass > 1.0e-8f) || (v_solid_self > 1.0e-20f);
 
-    int k_mpm = mpm_idx % nz_mpm;
-    int j_mpm = (mpm_idx / nz_mpm) % ny_mpm;
-    int i_mpm = mpm_idx / (ny_mpm * nz_mpm);
+    size_t nyz_mpm = static_cast<size_t>(ny_mpm) * static_cast<size_t>(nz_mpm);
+    int k_mpm = static_cast<int>(mpm_idx % static_cast<size_t>(nz_mpm));
+    int j_mpm = static_cast<int>((mpm_idx / static_cast<size_t>(nz_mpm)) % static_cast<size_t>(ny_mpm));
+    int i_mpm = static_cast<int>(mpm_idx / nyz_mpm);
 
     float x_node = xmin_mpm + (static_cast<float>(i_mpm) + 0.5f) * dx_mpm;
     float y_node = ymin_mpm + (static_cast<float>(j_mpm) + 0.5f) * dy_mpm;
@@ -10778,7 +10779,7 @@ __global__ void kernel_fsi_apply_penalty_active_gpu(
     ConservativeTile3D<RealType, IsMultiMaterial>* d_U,
     const Blast::MPMGridNode3D* d_grid,
     const GeometryTile3D* d_geom,
-    const int* d_active_nodes,
+    const uint64_t* d_active_nodes,
     int num_active_nodes,
     int nx_cfd, int ny_cfd, int nz_cfd,
     int ntx, int nty,
@@ -10793,7 +10794,7 @@ __global__ void kernel_fsi_apply_penalty_active_gpu(
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= num_active_nodes) return;
 
-    int mpm_idx = d_active_nodes[tid];
+    size_t mpm_idx = static_cast<size_t>(d_active_nodes[tid]);
     const long long mpm_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(mpm_idx) : static_cast<long long>(mpm_idx);
     if (mpm_slot < 0) return;
 
@@ -10804,9 +10805,10 @@ __global__ void kernel_fsi_apply_penalty_active_gpu(
     bool is_solid = (v_solid_self >= FSI_SOLID_WALL_ALPHA_THRESH * cell_vol_mpm);
     if (!is_solid || mass <= 1.0e-8f) return;
 
-    int k_mpm = mpm_idx % nz_mpm;
-    int j_mpm = (mpm_idx / nz_mpm) % ny_mpm;
-    int i_mpm = mpm_idx / (ny_mpm * nz_mpm);
+    size_t nyz_mpm = static_cast<size_t>(ny_mpm) * static_cast<size_t>(nz_mpm);
+    int k_mpm = static_cast<int>(mpm_idx % static_cast<size_t>(nz_mpm));
+    int j_mpm = static_cast<int>((mpm_idx / static_cast<size_t>(nz_mpm)) % static_cast<size_t>(ny_mpm));
+    int i_mpm = static_cast<int>(mpm_idx / nyz_mpm);
 
     float x_node = xmin_mpm + (static_cast<float>(i_mpm) + 0.5f) * dx_mpm;
     float y_node = ymin_mpm + (static_cast<float>(j_mpm) + 0.5f) * dy_mpm;
@@ -10961,7 +10963,7 @@ static __global__ void kernel_zonal_handoff_active_gpu(
     PrimitiveTile3D<RealType, IsMultiMaterial>* d_states,
     ConservativeTile3D<RealType, IsMultiMaterial>* d_U,
     const Blast::MPMGridNode3D* d_grid,
-    const int* d_active_nodes,
+    const uint64_t* d_active_nodes,
     int num_active_nodes,
     int nx, int ny, int nz,
     int ntx, int nty,
@@ -10975,7 +10977,7 @@ static __global__ void kernel_zonal_handoff_active_gpu(
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= num_active_nodes) return;
 
-    int mpm_idx = d_active_nodes[tid];
+    size_t mpm_idx = static_cast<size_t>(d_active_nodes[tid]);
     const long long mpm_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(mpm_idx) : static_cast<long long>(mpm_idx);
     if (mpm_slot < 0) return;
 
@@ -10986,9 +10988,10 @@ static __global__ void kernel_zonal_handoff_active_gpu(
     float cell_vol = dx * dy * dz;
     if (mass < 1.0e-5f * cell_vol) return;
 
-    int gx = mpm_idx / (ny * nz);
-    int gy = (mpm_idx / nz) % ny;
-    int gz = mpm_idx % nz;
+    size_t nyz = static_cast<size_t>(ny) * static_cast<size_t>(nz);
+    int gx = static_cast<int>(mpm_idx / nyz);
+    int gy = static_cast<int>((mpm_idx / static_cast<size_t>(nz)) % static_cast<size_t>(ny));
+    int gz = static_cast<int>(mpm_idx % static_cast<size_t>(nz));
 
     float x_c = xmin + (static_cast<float>(gx) + 0.5f) * dx;
     float y_c = ymin + (static_cast<float>(gy) + 0.5f) * dy;
@@ -11510,13 +11513,13 @@ __device__ __forceinline__ bool fsi_prepare_particle_voxel(
 
 static __global__ void kernel_fsi_clear_mpm_fext_gpu(
     Blast::MPMGridNode3D* d_grid,
-    const int* d_active_nodes,
+    const uint64_t* d_active_nodes,
     int num_active_nodes,
     Blast::MPMGridView3D gv
 ) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= num_active_nodes) return;
-    int mpm_idx = d_active_nodes[tid];
+    size_t mpm_idx = static_cast<size_t>(d_active_nodes[tid]);
     const long long mpm_slot = (gv.nx > 0) ? gv.slotIndexFromLogical(mpm_idx) : static_cast<long long>(mpm_idx);
     if (mpm_slot < 0) return;
     d_grid[mpm_slot].f_ext[0] = 0.0f;
@@ -12480,7 +12483,7 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithMPMGPU(void* mpm_s
     CHECK_CUDA(cudaMemsetAsync(d_fsi_drag_fsi, 0, drag_bytes));
     CHECK_CUDA(cudaMemsetAsync(d_fsi_Q_tmp, 0, q_tmp_bytes));
 
-    int* d_active_nodes = mpm_solver->getDeviceActiveNodes();
+    uint64_t* d_active_nodes = mpm_solver->getDeviceActiveNodes();
     int num_active_nodes = mpm_solver->getNumActiveNodes();
     size_t num_particles_sz = mpm_solver->getParticleCount();
     int num_particles = static_cast<int>(num_particles_sz);
@@ -13032,7 +13035,7 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleZonalHandoffWithMPMGPU(vo
     if (!mpm_solver_void || !m_zonal_handoff_params.enabled) return;
     Blast::MPMSolver3DCUDA* mpm_solver = static_cast<Blast::MPMSolver3DCUDA*>(mpm_solver_void);
     Blast::MPMGridNode3D* d_grid = mpm_solver->getDeviceGrid();
-    int* d_active_nodes = mpm_solver->getDeviceActiveNodes();
+    uint64_t* d_active_nodes = mpm_solver->getDeviceActiveNodes();
     int num_active_nodes = mpm_solver->getNumActiveNodes();
     if (!d_grid || !d_active_nodes || num_active_nodes <= 0) return;
     Blast::MPMGridView3D gv = mpm_solver->getDeviceGridView();
@@ -13113,7 +13116,7 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::synchronizeFluidSleeveWithMPMGP
 }
 
 template <typename RealType, bool IsMultiMaterial>
-void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithFEMGPU(void* fem_solver_void) {
+void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithFEMGPU(void* fem_solver_void, bool erosion_venting) {
     ensure_paged_in();
     bind_constants();
     if (!fem_solver_void) return;
@@ -13162,7 +13165,8 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithFEMGPU(void* fem_s
                 nx, ny, nz,
                 ntx, nty,
                 static_cast<float>(cellSize), static_cast<float>(cellSize), static_cast<float>(cellSize),
-                static_cast<float>(xmin), static_cast<float>(ymin), static_cast<float>(zmin)
+                static_cast<float>(xmin), static_cast<float>(ymin), static_cast<float>(zmin),
+                0, erosion_venting
             );
             CHECK_CUDA(cudaGetLastError());
         }
@@ -13242,7 +13246,8 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithFEMGPU(void* fem_s
                 nx, ny, nz,
                 ntx, nty,
                 static_cast<float>(cellSize), static_cast<float>(cellSize), static_cast<float>(cellSize),
-                static_cast<float>(xmin), static_cast<float>(ymin), static_cast<float>(zmin)
+                static_cast<float>(xmin), static_cast<float>(ymin), static_cast<float>(zmin),
+                0, erosion_venting
             );
             CHECK_CUDA(cudaGetLastError());
         }
@@ -13322,7 +13327,7 @@ void CFDSolver3DCuda<RealType, IsMultiMaterial>::coupleFSIWithFEMGPU(void* fem_s
 
     if (mpm_cuda && mpm_cuda->getParticleCount() > 0) {
         Blast::MPMGridNode3D* d_grid = mpm_cuda->getDeviceGrid();
-        int* d_active_nodes = mpm_cuda->getDeviceActiveNodes();
+        uint64_t* d_active_nodes = mpm_cuda->getDeviceActiveNodes();
         int num_active_nodes = mpm_cuda->getNumActiveNodes();
         Blast::MPMGridView3D gv_debris = mpm_cuda->getDeviceGridView();
         if (d_grid && num_active_nodes > 0 && d_active_nodes) {

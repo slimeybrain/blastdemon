@@ -257,7 +257,7 @@ HD_MAT_FUNC void update_constitutive_johnson_cook(
     T f_yield = sigma_eq_trial - current_yield;
     if (f_yield > static_cast<T>(0.0)) {
         T d_gamma = f_yield / (static_cast<T>(3.0) * G + H_jc);
-        T factor = current_yield / (sigma_eq_trial + static_cast<T>(1e-12));
+        T factor = std::max(static_cast<T>(0.0), static_cast<T>(1.0) - (static_cast<T>(3.0) * G * d_gamma) / (sigma_eq_trial + static_cast<T>(1e-12)));
 
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j) {

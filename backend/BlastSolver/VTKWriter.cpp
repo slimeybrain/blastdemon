@@ -1190,9 +1190,18 @@ FEMVTKSnapshot3D create_fem_snapshot(const Blast::FEMSolver3D<T>& solver,
     const auto& elements = solver.getElements();
     const auto& trusses = solver.getTrusses();
     const auto& beams = solver.getBeams();
+    const auto& pinballs = solver.getPinballs();
 
-    int num_points = static_cast<int>(nodes.size());
-    int num_cells = 0;
+    int num_mesh_points = static_cast<int>(nodes.size());
+    int num_free_pinballs = 0;
+    for (const auto& pb : pinballs) {
+        if ((pb.flags & Blast::FEM_PINBALL_ACTIVE) && (pb.flags & Blast::FEM_PINBALL_FREE_DEBRIS)) {
+            num_free_pinballs++;
+        }
+    }
+
+    int num_points = num_mesh_points + num_free_pinballs;
+    int num_cells = num_free_pinballs;
 
     for (const auto& elem : elements) {
         if (!elem.is_eroded) num_cells++;
@@ -1218,7 +1227,7 @@ FEMVTKSnapshot3D create_fem_snapshot(const Blast::FEMSolver3D<T>& solver,
     snap.disp.resize(num_points * 3, 0.0f);
     snap.vel.resize(num_points * 3, 0.0f);
 
-    for (int i = 0; i < num_points; ++i) {
+    for (int i = 0; i < num_mesh_points; ++i) {
         snap.points[i * 3 + 0] = static_cast<float>(nodes[i].x[0]);
         snap.points[i * 3 + 1] = static_cast<float>(nodes[i].x[1]);
         snap.points[i * 3 + 2] = static_cast<float>(nodes[i].x[2]);
@@ -1242,24 +1251,36 @@ FEMVTKSnapshot3D create_fem_snapshot(const Blast::FEMSolver3D<T>& solver,
     snap.pressure.resize(num_cells, 0.0f);
     snap.temperature.resize(num_cells, 0.0f);
     snap.damage.resize(num_cells, 0.0f);
+    if (num_free_pinballs > 0) {
+        snap.radius.resize(num_cells, 0.0f);
+    }
 
     snap.connectivity.reserve(num_cells * 8);
 
     int c_idx = 0;
 
-    // 1. Hex8 Solid Elements (VTK_HEXAHEDRON = 12)
+    // 1. Solid Elements (Hex8 = VTK_HEXAHEDRON 12, Tet4 = VTK_TETRA 10)
     for (const auto& elem : elements) {
         if (elem.is_eroded) continue;
 
-        for (int n = 0; n < 8; ++n) {
-            snap.connectivity.push_back(elem.node_ids[n]);
+        if (Blast::isTet4Element(elem)) {
+            for (int n = 0; n < 4; ++n) {
+                snap.connectivity.push_back(elem.node_ids[n]);
+            }
+            snap.offsets[c_idx] = static_cast<int32_t>(snap.connectivity.size());
+            snap.types[c_idx] = 10; // VTK_TETRA
+            snap.element_type[c_idx] = 3; // 3 = Solid Tet4
+        } else {
+            for (int n = 0; n < 8; ++n) {
+                snap.connectivity.push_back(elem.node_ids[n]);
+            }
+            snap.offsets[c_idx] = static_cast<int32_t>(snap.connectivity.size());
+            snap.types[c_idx] = 12; // VTK_HEXAHEDRON
+            snap.element_type[c_idx] = 0; // 0 = Solid Hex8
         }
-        snap.offsets[c_idx] = static_cast<int32_t>(snap.connectivity.size());
-        snap.types[c_idx] = 12; // VTK_HEXAHEDRON
 
         snap.material_id[c_idx] = elem.mat_id;
         snap.part_id[c_idx] = elem.part_id;
-        snap.element_type[c_idx] = 0; // 0 = Solid Hex8
 
         double mean_s = (elem.sigma[0][0] + elem.sigma[1][1] + elem.sigma[2][2]) / 3.0;
         double s00 = elem.sigma[0][0] - mean_s;
@@ -1332,6 +1353,39 @@ FEMVTKSnapshot3D create_fem_snapshot(const Blast::FEMSolver3D<T>& solver,
         snap.temperature[c_idx] = 300.0f;
         snap.damage[c_idx] = bm.is_eroded ? 1.0f : 0.0f;
         c_idx++;
+    }
+
+    // 4. Free Eroded DEM Pinball Debris (VTK_VERTEX = 1)
+    if (num_free_pinballs > 0) {
+        int p_idx = num_mesh_points;
+        for (size_t e = 0; e < pinballs.size(); ++e) {
+            const auto& pb = pinballs[e];
+            if (!((pb.flags & Blast::FEM_PINBALL_ACTIVE) && (pb.flags & Blast::FEM_PINBALL_FREE_DEBRIS))) continue;
+
+            snap.points[p_idx * 3 + 0] = static_cast<float>(pb.x[0]);
+            snap.points[p_idx * 3 + 1] = static_cast<float>(pb.x[1]);
+            snap.points[p_idx * 3 + 2] = static_cast<float>(pb.x[2]);
+            snap.vel[p_idx * 3 + 0] = static_cast<float>(pb.v[0]);
+            snap.vel[p_idx * 3 + 1] = static_cast<float>(pb.v[1]);
+            snap.vel[p_idx * 3 + 2] = static_cast<float>(pb.v[2]);
+
+            snap.connectivity.push_back(p_idx);
+            snap.offsets[c_idx] = static_cast<int32_t>(snap.connectivity.size());
+            snap.types[c_idx] = 1; // VTK_VERTEX
+
+            snap.material_id[c_idx] = pb.mat_id;
+            snap.part_id[c_idx] = pb.part_id;
+            snap.element_type[c_idx] = 4; // 4 = Free Pinball Vertex
+            snap.von_mises[c_idx] = 0.0f;
+            snap.plastic_strain[c_idx] = (e < elements.size()) ? static_cast<float>(elements[e].ep_bar) : 0.0f;
+            snap.pressure[c_idx] = 0.0f;
+            snap.temperature[c_idx] = (e < elements.size()) ? static_cast<float>(elements[e].temperature) : 300.0f;
+            snap.damage[c_idx] = 1.0f;
+            snap.radius[c_idx] = static_cast<float>(pb.R);
+
+            p_idx++;
+            c_idx++;
+        }
     }
 
     return snap;
@@ -1437,6 +1491,7 @@ void export_vtu_fem_3d_snapshot(const std::string& filename, const FEMVTKSnapsho
     if (snap.has_pressure && !snap.pressure.empty()) writeCellDataFloat("Hydrostatic_Pressure", snap.pressure);
     if (snap.has_temp && !snap.temperature.empty()) writeCellDataFloat("Temperature", snap.temperature);
     if (snap.has_damage && !snap.damage.empty()) writeCellDataFloat("Damage", snap.damage);
+    if (!snap.radius.empty()) writeCellDataFloat("Radius", snap.radius);
 
     out << "      </CellData>\n";
     out << "    </Piece>\n";
@@ -1502,7 +1557,7 @@ void export_vtu_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
     const int field_comp_level = (snap.num_particles > 50000) ? std::min(snap.compression_level, 1) : std::clamp(snap.compression_level, 1, 9);
 
     std::string points_raw, conn_raw, off_raw, types_raw;
-    std::string vel_raw, vm_raw, p_raw, ep_raw, dmg_raw, temp_raw, obj_raw, mat_raw, pd_raw;
+    std::string vel_raw, vm_raw, p_raw, ep_raw, dmg_raw, temp_raw, obj_raw, mat_raw, pd_raw, failed_raw, melted_raw, jac_raw;
 
     if (format != "ASCII") {
         #pragma omp parallel sections
@@ -1533,6 +1588,12 @@ void export_vtu_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
             { if (snap.has_material_id && !snap.material_id.empty()) mat_raw = zlib_encode_raw_block(snap.material_id, 1); }
             #pragma omp section
             { if (snap.has_particle_density && !snap.particle_density.empty()) pd_raw = zlib_encode_raw_block(snap.particle_density, 1); }
+            #pragma omp section
+            { if (snap.has_failed && !snap.failed_flag.empty()) failed_raw = zlib_encode_raw_block(snap.failed_flag, 1); }
+            #pragma omp section
+            { if (snap.has_melted && !snap.melted_flag.empty()) melted_raw = zlib_encode_raw_block(snap.melted_flag, 1); }
+            #pragma omp section
+            { if (snap.has_jacobian && !snap.jacobian.empty()) jac_raw = zlib_encode_raw_float_block(snap.jacobian, field_bits, field_comp_level); }
         }
     }
 
@@ -1613,6 +1674,9 @@ void export_vtu_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
     if (snap.has_object_id) writeUInt8PointData("ObjectID", snap.obj_id, obj_raw);
     if (snap.has_material_id) writeUInt8PointData("Material_ID", snap.material_id, mat_raw);
     if (snap.has_particle_density) writeUInt8PointData("Particle_Density", snap.particle_density, pd_raw);
+    if (snap.has_failed && !snap.failed_flag.empty()) writeUInt8PointData("Failed", snap.failed_flag, failed_raw);
+    if (snap.has_melted && !snap.melted_flag.empty()) writeUInt8PointData("Melted", snap.melted_flag, melted_raw);
+    if (snap.has_jacobian && !snap.jacobian.empty()) writeFloatPointData("Jacobian", snap.jacobian, jac_raw, 1);
 
     out << "      </PointData>\n";
     out << "    </Piece>\n";
@@ -1669,7 +1733,7 @@ void export_vtp_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
     const int field_comp_level = (snap.num_particles > 50000) ? std::min(snap.compression_level, 1) : std::clamp(snap.compression_level, 1, 9);
 
     std::string points_raw, conn_raw, off_raw;
-    std::string vel_raw, vm_raw, p_raw, ep_raw, dmg_raw, temp_raw, obj_raw, mat_raw, pd_raw;
+    std::string vel_raw, vm_raw, p_raw, ep_raw, dmg_raw, temp_raw, obj_raw, mat_raw, pd_raw, failed_raw, melted_raw, jac_raw;
 
     if (format != "ASCII") {
         #pragma omp parallel sections
@@ -1698,6 +1762,12 @@ void export_vtp_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
             { if (snap.has_material_id && !snap.material_id.empty()) mat_raw = zlib_encode_raw_block(snap.material_id, 1); }
             #pragma omp section
             { if (snap.has_particle_density && !snap.particle_density.empty()) pd_raw = zlib_encode_raw_block(snap.particle_density, 1); }
+            #pragma omp section
+            { if (snap.has_failed && !snap.failed_flag.empty()) failed_raw = zlib_encode_raw_block(snap.failed_flag, 1); }
+            #pragma omp section
+            { if (snap.has_melted && !snap.melted_flag.empty()) melted_raw = zlib_encode_raw_block(snap.melted_flag, 1); }
+            #pragma omp section
+            { if (snap.has_jacobian && !snap.jacobian.empty()) jac_raw = zlib_encode_raw_float_block(snap.jacobian, field_bits, field_comp_level); }
         }
     }
 
@@ -1778,6 +1848,9 @@ void export_vtp_mpm_3d_snapshot(const std::string& filename, const MPMVTKSnapsho
     if (snap.has_object_id) writeUInt8PointData("ObjectID", snap.obj_id, obj_raw);
     if (snap.has_material_id) writeUInt8PointData("Material_ID", snap.material_id, mat_raw);
     if (snap.has_particle_density) writeUInt8PointData("Particle_Density", snap.particle_density, pd_raw);
+    if (snap.has_failed && !snap.failed_flag.empty()) writeUInt8PointData("Failed", snap.failed_flag, failed_raw);
+    if (snap.has_melted && !snap.melted_flag.empty()) writeUInt8PointData("Melted", snap.melted_flag, melted_raw);
+    if (snap.has_jacobian && !snap.jacobian.empty()) writeFloatPointData("Jacobian", snap.jacobian, jac_raw, 1);
 
     out << "      </PointData>\n";
     out << "    </Piece>\n";

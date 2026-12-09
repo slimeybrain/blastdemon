@@ -262,7 +262,7 @@ int main() {
                   << iso_jit.phase_mod << "/" << iso_blue.phase_mod << "\n";
 
         if (err_jit > 1e-5 || err_blue > 1e-5 || !bounds_ok ||
-            iso_blue.min_dist_ratio < 0.65 || aniso_red < 0.85 || iso_blue.phase_mod > 0.50) {
+            iso_blue.min_dist_ratio < 0.65 || aniso_red < 0.85 || iso_blue.phase_mod > 0.50 || iso_jit.phase_mod > 0.65) {
             std::cerr << "[FAIL] 2D Box isotropy/conservation check failed!\n";
             all_pass = false;
         }
@@ -381,7 +381,7 @@ int main() {
                   << " (reduction=" << (aniso_red * 100.0) << "%)"
                   << " | phase_mod(Cart/Jit/Blue)=" << iso_cart.phase_mod << "/"
                   << iso_jit.phase_mod << "/" << iso_blue.phase_mod
-                  << " | P2G_mass_CV(Blue)=" << iso_blue.nodal_mass_cv << "\n";
+                  << " | P2G_mass_CV(Jit/Blue)=" << iso_jit.nodal_mass_cv << "/" << iso_blue.nodal_mass_cv << "\n";
 
         std::cout << "[3D Fine Wall Profile (0.2*p_sp bins 0..2)]:";
         for (int b = 0; b < 10; ++b) {
@@ -396,10 +396,81 @@ int main() {
 
         if (err_jit > 1e-5 || err_blue > 1e-5 || !bounds_ok ||
             iso_blue.min_dist_ratio < 0.65 || aniso_red < 0.80 ||
-            iso_blue.phase_mod > 0.50 || iso_blue.nodal_mass_cv > 0.08) {
-            std::cerr << "[FAIL] 3D Box isotropy/conservation check failed!\n";
+            iso_blue.phase_mod > 0.50 || iso_jit.phase_mod > 0.50 ||
+            iso_blue.nodal_mass_cv > 0.010 || iso_jit.nodal_mass_cv > 0.025) {
+            std::cerr << "[FAIL] 3D Box isotropy/quadrature-uniformity check failed!\n";
             all_pass = false;
         }
+
+        // Zero-Order GIMP Stress-Divergence & Non-Integer Plate Sub-Rear Uniformity Audit
+        // Tests a 6.35 mm plate (31.75 * p_dz at dx = 0.40 mm, PPC = 8) under uniform hydrostatic stress sigma = -p0 * I
+        auto auditPlateQuadrature = [&](MPMParticleDistribution dist, const char* name, double max_cv, double max_spur) {
+            const float dx_p = 0.0004f;
+            MPMSolver3D sp;
+            sp.initializeGrid(40, 40, 26, dx_p, dx_p, dx_p, -0.008f, -0.008f, -0.0052f);
+            sp.setTransferScheme(MPMTransferScheme::GIMP);
+            sp.addCylinderObject(1, 0.0f, 0.0f, 0.0f, 0.0064f, 0.0f, 0.00635f,
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                 7850.0f, 210e9f, 0.30f, 1620e6f, 920e6f, 0.72f, 1950e6f, 8,
+                                 dist, MPMBoundaryFilling::Partial);
+            const float p0 = 1.0e8f;
+            for (auto& pt : sp.getParticles()) {
+                pt.sigma.data[0] = -p0;
+                pt.sigma.data[1] = -p0;
+                pt.sigma.data[2] = -p0;
+            }
+            sp.particleToGrid();
+            const auto& gr = sp.getGrid();
+            const auto gv = sp.getGridView();
+            const double v_cell = static_cast<double>(dx_p) * dx_p * dx_p;
+            const double f_scale = p0 * (v_cell / dx_p);
+            std::vector<double> sub_rear_m;
+            double spur_sum = 0.0;
+            int spur_cnt = 0;
+            // Rear face is at z = +0.003175 m -> grid plane k where gz in [0.0020, 0.0028] m is sub-rear bending zone
+            for (int k = 0; k < sp.getNz(); ++k) {
+                const float gz = -0.0052f + (k + 0.5f) * dx_p;
+                const bool is_int_z = (std::abs(gz) < 0.0021f);
+                const bool is_sub_rear = (gz > 0.0021f && gz < 0.0027f);
+                if (!is_int_z && !is_sub_rear) continue;
+                for (int j = 0; j < sp.getNy(); ++j) {
+                    const float gy = -0.008f + (j + 0.5f) * dx_p;
+                    for (int i = 0; i < sp.getNx(); ++i) {
+                        const float gx = -0.008f + (i + 0.5f) * dx_p;
+                        if (std::hypot(gx, gy) > 0.0046f) continue;
+                        const long long sl = gv.slotIndex(i, j, k);
+                        if (sl < 0 || static_cast<size_t>(sl) >= gr.size()) continue;
+                        const auto& nd = gr[static_cast<size_t>(sl)];
+                        if (nd.m <= 0.0f) continue;
+                        if (is_sub_rear) sub_rear_m.push_back(nd.m);
+                        if (is_int_z) {
+                            const double fm = std::sqrt(double(nd.f_int[0])*nd.f_int[0] +
+                                                        double(nd.f_int[1])*nd.f_int[1] +
+                                                        double(nd.f_int[2])*nd.f_int[2]) / std::sqrt(3.0);
+                            spur_sum += fm / f_scale;
+                            spur_cnt++;
+                        }
+                    }
+                }
+            }
+            double cv_sr = 1.0;
+            if (sub_rear_m.size() > 4) {
+                double mn = std::accumulate(sub_rear_m.begin(), sub_rear_m.end(), 0.0) / sub_rear_m.size();
+                double vr = 0.0;
+                for (double v : sub_rear_m) vr += (v - mn) * (v - mn);
+                cv_sr = std::sqrt(vr / sub_rear_m.size()) / std::max(1.0e-20, mn);
+            }
+            const double mean_spur = (spur_cnt > 0) ? (spur_sum / spur_cnt) : 1.0;
+            std::cout << "[3D 6.35mm Plate GIMP Quadrature " << name << "] sub_rear_CV=" << cv_sr
+                      << " | spur_grad=" << mean_spur << "\n";
+            if (cv_sr > max_cv || mean_spur > max_spur) {
+                std::cerr << "[FAIL] 3D Plate GIMP Quadrature " << name << " exceeded tolerance (cv_sr="
+                          << cv_sr << ", spur=" << mean_spur << ")\n";
+                all_pass = false;
+            }
+        };
+        auditPlateQuadrature(MPMParticleDistribution::BlueNoise, "BlueNoise", 0.012, 0.020);
+        auditPlateQuadrature(MPMParticleDistribution::Jittered,  "Jittered",  0.022, 0.030);
 
         // 3D Hollow Sphere & Hollow Cylinder bounds check
         MPMSolver3D s_shapes;

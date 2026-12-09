@@ -19,6 +19,20 @@ import { applyPresetPhysicsToParameters, applyNonSolidPresetPhysicsToParameters,
 import { TRANSFER_SCHEME_INHERIT, MODEL_SCHEMA_VERSION, migrateLegacyMaterialTransferScheme, resolveTransferScheme, describeResolvedTransferScheme, ResolvedTransferScheme, isInheritScheme } from './transfer-scheme.js';
 export { canonicalizeQuantity, DEFAULT_QUANTITY_RANGES };
 
+/**
+ * Safely interpret boolean or string-encoded ('Enabled'/'Disabled', 'true'/'false', 1/0) node parameters.
+ * Never use raw `Boolean(val)` on node parameters, as `Boolean('Disabled') === true`.
+ */
+export function parseParamBool(value: any, defaultValue: boolean = false): boolean {
+    if (value === undefined || value === null || value === '') return defaultValue;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number') return value !== 0;
+    const s = String(value).trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes' || s === 'enabled' || s === 'on') return true;
+    if (s === 'false' || s === '0' || s === 'no' || s === 'disabled' || s === 'off') return false;
+    return defaultValue;
+}
+
 export interface MaterialPresetDiffItem {
     key: string;
     label: string;
@@ -35,7 +49,7 @@ export interface MaterialPresetDiff {
 const PRESET_METADATA_KEYS = new Set([
     'reference', 'category', 'provenance', 'test_method', 'description', 'notes', 'tags',
     'material_model', 'material_type', 'preset', 'base_preset', 'composition', 'name', 'color',
-    'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target',
+    'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target',
     'domain_target', 'body_target', 'afterburn_provenance'
 ]);
 
@@ -415,6 +429,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
             if (parameters['transfer_scheme'] === undefined) parameters['transfer_scheme'] = TRANSFER_SCHEME_INHERIT;
             if (parameters['smooth_plastic_strain'] === undefined) parameters['smooth_plastic_strain'] = 'Default';
             if (parameters['enable_crack_splitting'] === undefined) parameters['enable_crack_splitting'] = 'Default';
+            if (parameters['mpm_formulation'] === undefined) parameters['mpm_formulation'] = 'Default';
             parameters['provenance'] = presetData.provenance || 'experimental';
             parameters['reference'] = presetData.reference;
             if (presetData.test_method) parameters['test_method'] = presetData.test_method;
@@ -428,7 +443,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
         }
     } else {
         const materialKeys = [
-            'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume',
+            'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
             'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z',
             'density', 'youngs_modulus', 'poissons_ratio', 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P',
             'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'mr_c10', 'mr_c01', 'k_bulk',
@@ -466,6 +481,7 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
             'lt_I', 'lt_a', 'lt_b', 'lt_x', 'lt_G1', 'lt_c', 'lt_d', 'lt_y', 'lt_G2', 'lt_e', 'lt_g', 'lt_z',
             'lt_F_ig_max', 'lt_F_G1_max', 'lt_F_G2_min', 'jwlr_A', 'jwlr_B', 'jwlr_R1', 'jwlr_R2', 'jwlr_omega', 'jwlr_Cv', 'jwlr_T0',
             'directional_crack_band', 'nonlocal_radius',
+            'enable_damage_erosion', 'max_damage', 'min_volume_ratio', 'max_volume_ratio', 'enable_cohesive_splitting', 'cohesive_fracture_energy',
             'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant', 'tait_variant_str',
             'solid_model', 'burn_model', 'product_model'
         ];
@@ -626,10 +642,13 @@ export function syncMPMMaterialParameters(node: Node, parameters: Record<string,
     if (parameters['transfer_scheme'] === undefined) parameters['transfer_scheme'] = (node.type === 'Material') ? 'Default' : 'BSpline';
     if (node.type === 'Material' && parameters['smooth_plastic_strain'] === undefined) parameters['smooth_plastic_strain'] = 'Default';
     if (node.type === 'Material' && parameters['enable_crack_splitting'] === undefined) parameters['enable_crack_splitting'] = 'Default';
+    if (node.type === 'Material' && parameters['mpm_formulation'] === undefined) parameters['mpm_formulation'] = 'Default';
     if (parameters['enable_heterogeneity'] === undefined) parameters['enable_heterogeneity'] = false;
     if (parameters['weibull_modulus'] === undefined) parameters['weibull_modulus'] = 0.0;
     if (parameters['weibull_scale'] === undefined) parameters['weibull_scale'] = 1.0;
     if (parameters['weibull_ref_volume'] === undefined) parameters['weibull_ref_volume'] = 0.0;
+    if (parameters['weibull_corr_length'] === undefined) parameters['weibull_corr_length'] = 0.002;
+    if (parameters['weibull_seed'] === undefined) parameters['weibull_seed'] = 42;
     if (parameters['jc_d1'] === undefined) parameters['jc_d1'] = 0.0;
     if (parameters['jc_d2'] === undefined) parameters['jc_d2'] = 0.0;
     if (parameters['jc_d3'] === undefined) parameters['jc_d3'] = 0.0;
@@ -704,9 +723,6 @@ export function syncFEMObjectParameters(
         } else if (shape === 'STL' || shape === 'STL File' || parameters['stl_file']) {
             parameters['mesh_source'] = 'STL File';
             parameters['shape_type'] = 'STL';
-            if (!parameters['element_topology'] || parameters['element_topology'] === 'Hex8') {
-                parameters['element_topology'] = 'Tet4_ANP';
-            }
         } else if (shape === 'LS-DYNA File' || shape === 'LS-DYNA Keyword File' || parameters['k_file']) {
             parameters['mesh_source'] = 'LS-DYNA Keyword File';
             parameters['shape_type'] = 'LS-DYNA File';
@@ -722,9 +738,6 @@ export function syncFEMObjectParameters(
         } else if (src === 'STL File' || parameters['stl_file'] || parameters['shape_type'] === 'STL') {
             parameters['shape_type'] = 'STL';
             parameters['mesh_source'] = 'STL File';
-            if (!parameters['element_topology'] || parameters['element_topology'] === 'Hex8') {
-                parameters['element_topology'] = 'Tet4_ANP';
-            }
         } else if (src === 'LS-DYNA Keyword File' || parameters['k_file'] || parameters['shape_type'] === 'LS-DYNA File') {
             parameters['shape_type'] = 'LS-DYNA File';
             parameters['mesh_source'] = 'LS-DYNA Keyword File';
@@ -854,6 +867,127 @@ const HARDWARE_TARGET_NODE_TYPES = new Set([
     'CFDSolver2D',
     'MPMDomain2D'
 ]);
+
+/**
+ * Resolves the dedicated FEM Voxel Grid (DomainMesh3D / SparseDomainMesh3D) linked to a FEMDomain3D or FEMObject3D.
+ * In coupled FSI models (containing CFDSolver3D / MarineHarbourDomain), a DomainMesh3D wired exclusively to the CFD
+ * solver is NOT treated as a FEM Voxel Grid.
+ */
+export function resolveLinkedFEMVoxelMesh(
+    state: { nodes: Node[]; connections: Connection[] } | null | undefined,
+    targetNode: Node | null | undefined
+): Node | null {
+    if (!state || !targetNode) return null;
+    const isCFDMesh = (meshId: string): boolean =>
+        state.connections.some(c => {
+            const otherId = c.fromNode === meshId ? c.toNode : (c.toNode === meshId ? c.fromNode : null);
+            if (!otherId) return false;
+            const other = state.nodes.find(n => n.id === otherId);
+            return Boolean(other && (other.type === 'CFDSolver3D' || other.type === 'MarineHarbourDomain'));
+        });
+
+    const isExplicitlyLinkedToFEM = (meshId: string): boolean =>
+        state.connections.some(c => {
+            const otherId = c.fromNode === meshId ? c.toNode : (c.toNode === meshId ? c.fromNode : null);
+            if (!otherId) return false;
+            const other = state.nodes.find(n => n.id === otherId);
+            return Boolean(other && (other.type === 'FEMDomain3D' || other.type === 'FEMObject3D'));
+        }) || state.nodes.some(n => (n.type === 'FEMDomain3D' || n.type === 'FEMObject3D') && n.parameters?.voxel_grid === meshId);
+
+    const findDirectMesh = (node: Node): Node | null => {
+        const vgId = node.parameters?.voxel_grid;
+        if (vgId) {
+            const m = state.nodes.find(n => n.id === vgId && isDomainMesh3DNode(n.type));
+            if (m) return m;
+        }
+        const conn = state.connections.find(c =>
+            (c.toNode === node.id && (c.toPort === 'mesh' || c.toPort === 'grid' || c.toPort === 'voxel_grid')) ||
+            (c.fromNode === node.id && (c.fromPort === 'mesh' || c.fromPort === 'grid' || c.fromPort === 'voxel_grid'))
+        );
+        if (conn) {
+            const otherId = conn.toNode === node.id ? conn.fromNode : conn.toNode;
+            const m = state.nodes.find(n => n.id === otherId && isDomainMesh3DNode(n.type));
+            if (m) return m;
+        }
+        return null;
+    };
+
+    const direct = findDirectMesh(targetNode);
+    if (direct && (!isCFDMesh(direct.id) || isExplicitlyLinkedToFEM(direct.id))) {
+        return direct;
+    }
+
+    if (targetNode.type !== 'FEMDomain3D') {
+        const femDom = state.nodes.find(n => n.type === 'FEMDomain3D');
+        if (femDom) {
+            const domMesh = findDirectMesh(femDom);
+            if (domMesh && (!isCFDMesh(domMesh.id) || isExplicitlyLinkedToFEM(domMesh.id))) {
+                return domMesh;
+            }
+        }
+    }
+
+    // Pure FEM fallback: single DomainMesh3D not wired to CFD
+    const hasCFD = state.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
+    const femMeshes = state.nodes.filter(n => isDomainMesh3DNode(n.type) && (!hasCFD || !isCFDMesh(n.id)));
+    if (femMeshes.length === 1) {
+        return femMeshes[0];
+    }
+    return null;
+}
+
+function updateMeshGridDimensions(meshParams: Record<string, any>, cellSize: number): Record<string, any> {
+    if (!(isFinite(cellSize) && cellSize > 0)) return meshParams;
+    const next: Record<string, any> = { ...meshParams, cell_size: cellSize };
+    if (next.xmin !== undefined && next.xmax !== undefined) {
+        const dx = Number(next.xmax) - Number(next.xmin);
+        if (dx > 0) next.nx = Math.max(1, Math.round(dx / cellSize));
+    }
+    if (next.ymin !== undefined && next.ymax !== undefined) {
+        const dy = Number(next.ymax) - Number(next.ymin);
+        if (dy > 0) next.ny = Math.max(1, Math.round(dy / cellSize));
+    }
+    if (next.zmin !== undefined && next.zmax !== undefined) {
+        const dz = Number(next.zmax) - Number(next.zmin);
+        if (dz > 0) next.nz = Math.max(1, Math.round(dz / cellSize));
+    }
+    return next;
+}
+
+export function syncFEMVoxelGridSize(model: Model, updatedNode: Node, parameters: Record<string, any>): string[] {
+    if (!model || !updatedNode || !parameters) return [];
+    const syncedPeerIds: string[] = [];
+
+    // 1. Editing cell_size on a DomainMesh3D / SparseDomainMesh3D -> keep linked FEMDomain3D.voxel_size & nx/ny/nz in sync
+    if (isDomainMesh3DNode(updatedNode.type) && parameters['cell_size'] !== undefined) {
+        const newCellSize = Number(parameters['cell_size']);
+        if (isFinite(newCellSize) && newCellSize > 0) {
+            updatedNode.parameters = updateMeshGridDimensions(updatedNode.parameters, newCellSize);
+            const femDomains = model.nodes.filter(n => n.type === 'FEMDomain3D');
+            for (const femDom of femDomains) {
+                const linkedMesh = resolveLinkedFEMVoxelMesh(model, femDom);
+                if (linkedMesh && linkedMesh.id === updatedNode.id && Number(femDom.parameters?.voxel_size ?? 0) !== newCellSize) {
+                    femDom.parameters = { ...femDom.parameters, voxel_size: newCellSize };
+                    syncedPeerIds.push(femDom.id);
+                }
+            }
+        }
+    }
+
+    // 2. Editing voxel_size (> 0) on FEMDomain3D -> keep linked standalone FEM Voxel Grid cell_size & nx/ny/nz in sync
+    if (updatedNode.type === 'FEMDomain3D' && parameters['voxel_size'] !== undefined) {
+        const newVoxelSize = Number(parameters['voxel_size']);
+        if (isFinite(newVoxelSize) && newVoxelSize > 0) {
+            const linkedMesh = resolveLinkedFEMVoxelMesh(model, updatedNode);
+            if (linkedMesh && Number(linkedMesh.parameters?.cell_size ?? 0) !== newVoxelSize) {
+                linkedMesh.parameters = updateMeshGridDimensions(linkedMesh.parameters, newVoxelSize);
+                syncedPeerIds.push(linkedMesh.id);
+            }
+        }
+    }
+
+    return syncedPeerIds;
+}
 
 export function syncCoupledHardwareParameters(model: Model, updatedNode: Node, updatedKey?: string): boolean {
     if (!HARDWARE_TARGET_NODE_TYPES.has(updatedNode.type)) {
@@ -1249,6 +1383,7 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         transfer_scheme: 'Default',
         smooth_plastic_strain: 'Default',
         enable_crack_splitting: 'Default',
+        mpm_formulation: 'Default',
         solid_model: 'Mie-Grüneisen Shock Reactant',
         burn_model: 'Programmed Wavefront Burn',
         product_model: 'JWL Product Gas',
@@ -1334,24 +1469,35 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         erosion_min_density_ratio: 0.05,
         erode_to_fv_grid: true,
         enable_heterogeneity: false,
+        material_heterogeneity: 0.0,
         weibull_modulus: 0.0,
         weibull_scale: 1.0,
         weibull_ref_volume: 0.0,
+        weibull_corr_length: 0.002,
+        weibull_seed: 42,
         enable_anisotropy: false,
         anisotropy_ratio: 1.0,
         anisotropy_axis: 'X',
         anisotropy_dir_x: 1.0,
         anisotropy_dir_y: 0.0,
         anisotropy_dir_z: 0.0,
-        jc_A: 250.0e6,
+        jc_A: 792.0e6,
         jc_B: 510.0e6,
         jc_n: 0.26,
         jc_C: 0.014,
         jc_m: 1.03,
+        jc_eps0_dot: 1.0,
+        enable_failed_cohesion: false,
+        failed_bulking_limit: 1.5,
+        jc_d1: 0.0,
+        jc_d2: 0.0,
+        jc_d3: 0.0,
+        jc_d4: 0.0,
+        jc_d5: 0.0,
         T_melt: 1793.0,
         T_room: 293.0,
         initial_temperature: 293.0,
-        Cp: 486.0,
+        Cp: 477.0,
         mg_gamma0: 1.81,
         mg_c0: 4570.0,
         mg_s: 1.49,
@@ -1756,6 +1902,9 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         qty_mpm_material_id: true,
         qty_mpm_object_id: true,
         qty_mpm_particle_density: true,
+        qty_mpm_failed: false,
+        qty_mpm_melted: false,
+        qty_mpm_jacobian: false,
         qty_mpm_temp: true,
         qty_mpm_vel: true,
         roi_enabled: false,
@@ -1997,13 +2146,13 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         space_time_scheme: 'Leapfrog',
         flip_blend: 0.95,
         smooth_plastic_strain: true,
+        nonlocal_radius: 0.0,
         ppc: 4,
         cfl: 0.6,
         endtime: 1.0
     },
     'MPMDomain3D': {
         device: 'gpu',
-        precision: 'single',
         transfer_scheme: 'BSpline',
         particle_distribution: 'Cartesian',
         boundary_filling: 'Stairstepped',
@@ -2011,7 +2160,9 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         space_time_scheme: 'Leapfrog',
         flip_blend: 0.95,
         smooth_plastic_strain: true,
+        nonlocal_radius: 0.0,
         enable_crack_splitting: false,
+        mpm_formulation: 'Updated Lagrangian (ULMPM)',
         contact_method: 'Single-Velocity',
         bardenhagen_grouping_policy: 'Per-Object Independent',
         bardenhagen_initial_tie: true,
@@ -2031,9 +2182,9 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
     'MPMObject2D': {
         material: '',
         shape_type: 'Rectangle',
-        particle_distribution: 'Cartesian',
-        boundary_filling: 'Stairstepped',
-        ppc: 4,
+        particle_distribution: 'Default',
+        boundary_filling: 'Default',
+        ppc: 0,
         pos_x: 0.5,
         pos_y: 0.5,
         size_x: 0.2,
@@ -2049,9 +2200,9 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         material: '',
         velocity_group: 'Independent (Auto)',
         shape_type: 'Box',
-        particle_distribution: 'Cartesian',
-        boundary_filling: 'Stairstepped',
-        ppc: 8,
+        particle_distribution: 'Default',
+        boundary_filling: 'Default',
+        ppc: 0,
         pos_x: 0.0, pos_y: 0.0, pos_z: 0.0,
         size_x: 0.2, size_y: 0.2, size_z: 0.2,
         radius: 0.1, inner_radius: 0.0, height: 0.2,
@@ -2094,24 +2245,39 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         rebar_formulation: 'TimoshenkoBeam3D',
         merge_coincident_nodes: false,
         node_merge_tolerance: 1.0e-4,
+        element_topology: 'Hex8',
         integration_scheme: 'OnePointFB',
         hourglass_model: 'FlanaganBelytschkoViscous',
         hourglass_coeff: 0.10,
         bulk_viscosity_b1: 0.06,
         bulk_viscosity_b2: 1.20,
         contact_search_method: 'Hierarchical Octave Hash Grid',
+        pinball_radius_scale: 1.0,
+        erode_to_pinballs: false,
+        crack_open_erosion_ratio: 1.30,
         contact_penalty_scale: 1.0,
         contact_damping: 0.2,
         friction_static: 0.3,
         friction_kinetic: 0.2,
+        bc_x_min: 'Infinite',
+        bc_x_max: 'Infinite',
+        bc_y_min: 'Infinite',
+        bc_y_max: 'Infinite',
+        bc_z_min: 'Infinite',
+        bc_z_max: 'Infinite',
+        voxel_size: 0.0,
         convert_failed_elements_to_mpm: false,
         mpm_particles_per_failed_element: 8,
         debris_velocity_smoothing: 0.50,
         debris_clumping: 0.60,
         debris_max_clump_size: 8,
+        material_heterogeneity: 0.0,
         random_seed: 42,
         enable_directional_crack_band: true,
         enable_nonlocal_damage: true,
+        enable_timestep_erosion: true,
+        timestep_erosion_factor: 0.25,
+        min_volume_ratio: 0.10,
         cfl: 0.6,
         endtime: 1.0
     },
@@ -2119,14 +2285,16 @@ export const NODE_DEFAULT_PARAMETERS: Record<string, Record<string, any>> = {
         material: '',
         shape_type: 'Box',
         mesh_source: 'Box Generator',
-        element_topology: 'Hex8',
+        element_topology: 'Inherit Domain',
         origin_mode: 'Center',
         boundary_condition: 'Free',
         pos_x: 0.0, pos_y: 0.0, pos_z: 0.0,
         size_x: 1.0, size_y: 1.0, size_z: 1.0,
         radius: 0.1, inner_radius: 0.0, height: 0.2,
         nx: 10, ny: 10, nz: 10,
+        voxel_size: 0.0,
         vel_x: 0.0, vel_y: 0.0, vel_z: 0.0,
+        angular_vel_x: 0.0, angular_vel_y: 0.0, angular_vel_z: 0.0,
         scale_x: 1.0, scale_y: 1.0, scale_z: 1.0,
         rot_x: 0.0, rot_y: 0.0, rot_z: 0.0,
         stl_file: '',
@@ -4104,6 +4272,7 @@ export class StateManager {
                 syncQuantityRanges(node, parameters, merged);
                 node.parameters = merged;
                 syncCoupledHardwareParameters(model, node, updatedKey);
+                syncFEMVoxelGridSize(model, node, parameters);
                 console.log("[DEBUG] Node parameters updated in memory. New parameters:", node.parameters);
                 
                 if (parameters['refresh_rate'] !== undefined) {
@@ -4307,6 +4476,17 @@ export class StateManager {
                     changed = true;
                     if (updatedKey === 'device' || updatedKey === 'precision') {
                         isPhysicalChange = true;
+                    }
+                }
+                const syncedFemPeers = syncFEMVoxelGridSize(model, node, parameters);
+                if (syncedFemPeers.length > 0) {
+                    changed = true;
+                    isPhysicalChange = true;
+                    for (const peerId of syncedFemPeers) {
+                        const peerNode = model.nodes.find(n => n.id === peerId);
+                        if (peerNode) {
+                            this.notifyInPlaceParameterListeners(peerId, peerNode.parameters);
+                        }
                     }
                 }
 
@@ -5918,10 +6098,53 @@ export class StateManager {
             changed = true;
         }
 
-        // Auto-heal Material parameters (ensuring guaranteed afterburn & EOS defaults)
+        // Auto-heal Material and MPMDomain parameters
         for (const node of model.nodes) {
             if (node.type === 'Material') {
                 syncMPMMaterialParameters(node, node.parameters);
+            } else if ((node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') && node.parameters) {
+                const p = node.parameters;
+                if (p['space_time_scheme'] === 'USL' || p['space_time_scheme'] === 'USF') {
+                    console.warn(`[Migration] ${node.type} '${p['name'] ?? node.id}': unsupported 1st-order space_time_scheme '${p['space_time_scheme']}' -> 'Leapfrog'.`);
+                    p['space_time_scheme'] = 'Leapfrog';
+                    changed = true;
+                }
+                if (node.type === 'MPMDomain3D') {
+                    for (const deadKey of ['precision', 'enable_sdf_barrier', 'sdf_barrier_restitution', 'sdf_barrier_friction', 'sdf_barrier_skin']) {
+                        if (deadKey in p) {
+                            console.warn(`[Migration] MPMDomain3D '${p['name'] ?? node.id}': removed unused parameter '${deadKey}'.`);
+                            delete p[deadKey];
+                            changed = true;
+                        }
+                    }
+                    const defs = NODE_DEFAULT_PARAMETERS['MPMDomain3D'] || {};
+                    const missing: string[] = [];
+                    for (const [dk, dv] of Object.entries(defs)) {
+                        if (p[dk] === undefined) {
+                            p[dk] = dv;
+                            missing.push(dk);
+                            changed = true;
+                        }
+                    }
+                    if (missing.length > 0) {
+                        console.warn(`[Migration] MPMDomain3D '${p['name'] ?? node.id}': filled missing defaults (${missing.join(', ')}).`);
+                    }
+                }
+            }
+        }
+
+        // Auto-heal FEM Voxel Grid synchronization: if a FEMDomain3D is linked to a dedicated FEM DomainMesh3D
+        // whose cell_size > 0, reconcile stale FEMDomain3D.voxel_size so the domain & voxel grid never diverge.
+        for (const femDom of model.nodes) {
+            if (femDom.type === 'FEMDomain3D') {
+                const linkedMesh = resolveLinkedFEMVoxelMesh(model, femDom);
+                const gridCellSize = Number(linkedMesh?.parameters?.cell_size ?? 0);
+                if (linkedMesh && isFinite(gridCellSize) && gridCellSize > 0) {
+                    if (Number(femDom.parameters?.voxel_size ?? 0) !== gridCellSize) {
+                        femDom.parameters = { ...femDom.parameters, voxel_size: gridCellSize };
+                        changed = true;
+                    }
+                }
             }
         }
 
@@ -6093,6 +6316,10 @@ export class StateManager {
                     }
                 }
 
+                if (!targetMat) {
+                    targetMat = matNodes.find(m => m.parameters?.body_target === obj.id) || null;
+                }
+
                 // 2. If not found, inspect object name, id, and stl_file for explosive indicators
                 if (!targetMat) {
                     const objNameStr = ((obj as any).name || obj.parameters?.name || obj.parameters?.stl_file || obj.id).toLowerCase();
@@ -6121,6 +6348,7 @@ export class StateManager {
                     if (objBaseName) {
                         targetMat = matNodes.find(m => {
                             const matBaseName = ((m as any).name || m.parameters?.name || m.parameters?.preset || '').toLowerCase().trim();
+                            if (!matBaseName) return false;
                             return matBaseName.includes(objBaseName) || objBaseName.includes(matBaseName);
                         }) || null;
                     }
@@ -7187,7 +7415,7 @@ export class StateManager {
                 const st = node.parameters['shape_type'];
                 node.parameters['mesh_source'] = st === 'Cylinder' ? 'Cylinder Generator' : (st === 'STL' ? 'STL File' : (st === 'Plate' || st === 'Shell' ? 'Plate Generator' : (st === 'LS-DYNA File' ? 'LS-DYNA Keyword File' : 'Box Generator')));
                 if (!node.parameters['origin_mode']) node.parameters['origin_mode'] = 'Center';
-                if (!node.parameters['element_topology']) node.parameters['element_topology'] = st === 'STL' ? 'Tet4_ANP' : 'Hex8';
+                if (!node.parameters['element_topology']) node.parameters['element_topology'] = 'Inherit Domain';
             }
             if (node.type === 'DomainMesh') {
                 delete node.parameters['dimension'];
@@ -8250,20 +8478,43 @@ export function getMeshDisplayHTML(node: Node, state?: SimulationState): string 
         const total = counts.totalCells;
         const vol = counts.volume;
 
-        const isMPM = node.type === 'MPMDomain3D';
-        const title = isSparse ? '🟣 3D Sparse Tile (8×8×8) Grid Specification' : (isMPM ? '📐 MPM Background Grid Specification' : '📐 3D Cartesian Grid Specification');
+        const isMPM = node.type === 'MPMDomain3D' || Boolean(state?.nodes.some(n => n.type === 'MPMDomain3D') && !state?.nodes.some(n => n.type === 'FEMDomain3D'));
+        const femDomain = state?.nodes.find(n => n.type === 'FEMDomain3D');
+        const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D');
+        const isFEMVoxel = Boolean(femDomain && !state?.nodes.some(n => n.type === 'CFDSolver3D') && !mpmDomain);
+        const title = isFEMVoxel
+            ? '🧱 3D FEM Voxel Lattice Specification'
+            : (isSparse ? '🟣 3D Sparse Tile (8×8×8) MPM Grid Specification' : (isMPM ? '📐 MPM Background Grid Specification' : '📐 3D Cartesian Grid Specification'));
+        const accentColor = isFEMVoxel ? '#4ade80' : (isSparse ? '#c084fc' : '#38bdf8');
         const ntx = Math.floor((nx + 7) / 8);
         const nty = Math.floor((ny + 7) / 8);
         const ntz = Math.floor((nz + 7) / 8);
-        const dirMB = (ntx * nty * ntz * 4) / (1024 * 1024);
-        const memLine = isSparse
-            ? `<div>Sparse 8×8×8 Tile Directory: <b style="color: #c084fc;">${ntx}×${nty}×${ntz} tiles</b> (Dir: <b>${dirMB.toFixed(2)} MB</b> vs Dense MPM: <b>${((total * 104) / (1024 * 1024)).toFixed(1)} MB</b>)</div>`
-            : (!isMPM ? `<div>Est. CFD State ${mem.isCpu ? 'RAM (CPU)' : 'VRAM'}: <b style="color: #4ec9b0;">${mem.formattedMemory}</b> <span style="font-size: 10px; color: #94a3b8;">(${mem.schemeShort} · ${mem.matShort} · ${mem.precShort} · ${mem.fluxShort})</span></div>` : '');
+        const totalTiles = ntx * nty * ntz;
+        let dirMB = (totalTiles * 4) / (1024 * 1024);
+        if (totalTiles > 4194304) {
+            const estP = mpmDomain ? (resolveMPMCounts(mpmDomain, state).connectedParticles ?? 0) : 0;
+            const estActiveTiles = Math.min(totalTiles, Math.max(512, Math.ceil((estP + 255) / 256) * 3 + 256));
+            let hashCap = 1024;
+            while (hashCap < estActiveTiles * 4) hashCap *= 2;
+            dirMB = (hashCap * 12) / (1024 * 1024);
+        }
+        let memLine = '';
+        if (isFEMVoxel && femDomain) {
+            const fCounts = resolveFEMCounts(femDomain, state);
+            const topoLbl = (fCounts.elementTopology === 'Tet4_ANP' || fCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+            memLine = `<div>Discretized Solid Mesh: <b style="color: #4ade80;">${fCounts.totalElements.toLocaleString()} ${topoLbl} elements</b> · ~${fCounts.totalNodes.toLocaleString()} nodes (${fCounts.objCount} bodies)</div>`;
+        } else if (isSparse) {
+            const pLine = mpmDomain ? ` · <b style="color: #fff;">${(resolveMPMCounts(mpmDomain, state).connectedParticles ?? 0).toLocaleString()} particles</b>` : '';
+            const dirLabel = totalTiles > 4194304 ? 'Hash Dir' : 'Dir';
+            memLine = `<div>Sparse 8×8×8 Tile Directory: <b style="color: #c084fc;">${ntx}×${nty}×${ntz} tiles</b> (${dirLabel}: <b>${dirMB.toFixed(2)} MB</b> vs Dense MPM: <b>${((total * 104) / (1024 * 1024)).toFixed(1)} MB</b>)${pLine}</div>`;
+        } else if (!isMPM) {
+            memLine = `<div>Est. CFD State ${mem.isCpu ? 'RAM (CPU)' : 'VRAM'}: <b style="color: #4ec9b0;">${mem.formattedMemory}</b> <span style="font-size: 10px; color: #94a3b8;">(${mem.schemeShort} · ${mem.matShort} · ${mem.precShort} · ${mem.fluxShort})</span></div>`;
+        }
 
-        return `<div style="background: rgba(56, 189, 248, 0.08); border: 1px solid ${isSparse ? '#c084fc' : '#38bdf8'}; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
-               `<div style="color: ${isSparse ? '#c084fc' : '#38bdf8'}; font-weight: bold; margin-bottom: 2px;">${title}</div>` +
-               `<div>Grid Discretization: <b style="color: #fff;">${nx} x ${ny} x ${nz} cells</b> (Total: <b style="color: #38bdf8;">${total.toLocaleString()}</b>)</div>` +
-               `<div>Cell Size: <b>dx = dy = dz = ${(counts.cellSize * 1000).toFixed(2)} mm</b></div>` +
+        return `<div style="background: rgba(56, 189, 248, 0.08); border: 1px solid ${accentColor}; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
+               `<div style="color: ${accentColor}; font-weight: bold; margin-bottom: 2px;">${title}</div>` +
+               `<div>${isFEMVoxel ? 'Background Voxel Lattice' : 'Grid Discretization'}: <b style="color: #fff;">${nx} x ${ny} x ${nz} cells</b> (Total: <b style="color: #38bdf8;">${total.toLocaleString()}</b>)</div>` +
+               `<div>${isFEMVoxel ? 'Voxel Element Size' : 'Cell Size'}: <b>dx = dy = dz = ${(counts.cellSize * 1000).toFixed(2)} mm</b></div>` +
                `<div>Domain Box: <b>${(counts.dim_x ?? 1).toFixed(2)}m × ${(counts.dim_y ?? 1).toFixed(2)}m × ${(counts.dim_z ?? 1).toFixed(2)}m</b> (Vol: ${vol.toFixed(4)} m³)</div>` +
                memLine +
                `</div>`;
@@ -8707,6 +8958,8 @@ export interface FEMCounts {
     numNodes: number;
     numSolids?: number;
     numBeams?: number;
+    elementTopology?: string;
+    isVoxelized?: boolean;
     dx: number;
     dy: number;
     dz: number;
@@ -8725,6 +8978,32 @@ export interface FEMCounts {
     rebarDiameter?: number;
 }
 
+export function resolveFEMObjectVoxelAndTopology(node: Node, state?: SimulationState): { voxelH: number; effTopo: string; isTet: boolean } {
+    const domNode = state?.nodes.find(n => n.type === 'FEMDomain3D');
+    const rawTopo = String(node.parameters['element_topology'] || 'Inherit Domain');
+    const effTopo = (!rawTopo || rawTopo === 'Inherit Domain' || rawTopo === 'Inherit')
+        ? String(domNode?.parameters?.['element_topology'] || 'Hex8')
+        : rawTopo;
+    const isTet = effTopo === 'Tet4_ANP' || effTopo === 'Tet4';
+
+    // Strict unified precedence matching serialization.ts:
+    // per-object voxel_size (>0) > linked FEM DomainMesh3D/SparseDomainMesh3D cell_size (>0) > FEMDomain3D voxel_size (>0)
+    let voxelH = Number(node.parameters['voxel_size'] ?? 0);
+    if (!(voxelH > 1e-9) && state) {
+        const gridNode = resolveLinkedFEMVoxelMesh(state, node);
+        const gridH = Number(gridNode?.parameters?.['cell_size'] ?? 0);
+        if (gridH > 1e-9) {
+            voxelH = gridH;
+        } else {
+            const domH = Number(domNode?.parameters?.['voxel_size'] ?? 0);
+            if (domH > 1e-9) {
+                voxelH = domH;
+            }
+        }
+    }
+    return { voxelH: voxelH > 1e-9 ? voxelH : 0, effTopo, isTet };
+}
+
 export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts {
     let numElements = 0;
     let numNodes = 0;
@@ -8735,6 +9014,8 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
     let objCount = 0;
     let shapeType = 'Box';
     let meshSource = 'Box Generator';
+    let elementTopology = 'Hex8';
+    let isVoxelized = false;
     let dx = 0.01, dy = 0.01, dz = 0.01;
     let volume = 0.0;
     let vramMB = 0.0;
@@ -8750,24 +9031,35 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
     if (node.type === 'FEMObject3D') {
         meshSource = String(node.parameters['mesh_source'] || 'Box Generator');
         shapeType = String(node.parameters['shape_type'] || 'Box');
-        const elemTopo = String(node.parameters['element_topology'] || 'Hex8');
-        const tetMult = (elemTopo === 'Tet4_ANP' || elemTopo === 'Tet4' || shapeType === 'STL' || meshSource === 'STL File') ? 6 : 1;
+        const { voxelH, effTopo, isTet } = resolveFEMObjectVoxelAndTopology(node, state);
+        elementTopology = effTopo;
+        const tetMult = isTet ? 6 : 1;
 
         if (shapeType === 'Cylinder' || meshSource === 'Cylinder Generator') {
-            const nr = Math.max(1, Number(node.parameters['nr'] ?? node.parameters['nx'] ?? 6));
-            const ntheta = Math.max(4, Number(node.parameters['ntheta'] ?? node.parameters['ny'] ?? 16));
-            const nz = Math.max(1, Number(node.parameters['nz'] ?? 10));
-            numElements = nr * ntheta * nz * tetMult;
-            numNodes = (nr + 1) * ntheta * (nz + 1);
-            numSolids = numElements;
-
-            const r = Number(node.parameters['radius'] ?? 0.1);
+            const r = Math.max(1e-6, Number(node.parameters['radius'] ?? 0.1));
             const rInner = Math.max(0.0, Number(node.parameters['inner_radius'] ?? 0.0));
-            const h = Number(node.parameters['height'] ?? 0.2);
-            volume = Math.PI * (r * r - rInner * rInner) * h;
-            dx = (r - rInner) / nr;
-            dy = r / nr;
-            dz = h / nz;
+            const h = Math.max(1e-6, Number(node.parameters['height'] ?? 0.2));
+            volume = Math.PI * Math.max(0, r * r - rInner * rInner) * h;
+
+            if (voxelH > 1e-9) {
+                isVoxelized = true;
+                const voxelVol = voxelH * voxelH * voxelH;
+                const numHexes = Math.max(1, Math.round(volume / Math.max(1e-18, voxelVol)));
+                numElements = numHexes * tetMult;
+                const surfaceArea = 2 * Math.PI * (r + rInner) * h + 2 * Math.PI * Math.max(0, r * r - rInner * rInner);
+                numNodes = Math.max(8, Math.round(numHexes + 0.5 * (surfaceArea / (voxelH * voxelH))));
+                dx = voxelH; dy = voxelH; dz = voxelH;
+            } else {
+                const nr = Math.max(1, Number(node.parameters['nr'] ?? node.parameters['nx'] ?? 6));
+                const ntheta = Math.max(4, Number(node.parameters['ntheta'] ?? node.parameters['ny'] ?? 16));
+                const nz = Math.max(1, Number(node.parameters['nz'] ?? 10));
+                numElements = nr * ntheta * nz * tetMult;
+                numNodes = (nr + 1) * ntheta * (nz + 1);
+                dx = (r - rInner) / nr;
+                dy = r / nr;
+                dz = h / nz;
+            }
+            numSolids = numElements;
 
             const px = Number(node.parameters['pos_x'] ?? 0.0);
             const py = Number(node.parameters['pos_y'] ?? 0.0);
@@ -8778,33 +9070,55 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
             bounds = [px - r, px + r, py - r, py + r, startZ, startZ + h];
         } else if (shapeType === 'STL' || meshSource === 'STL File') {
             let stlFile = String(node.parameters['stl_file'] || '');
-            if (!stlFile && state) {
+            let stlNode: Node | undefined;
+            if (state) {
                 const stlConn = state.connections.find(c => c.toNode === node.id && c.toPort === 'stl');
                 if (stlConn) {
-                    const stlNode = state.nodes.find(n => n.id === stlConn.fromNode);
-                    if (stlNode) stlFile = String(stlNode.parameters['stl_file'] || '');
+                    stlNode = state.nodes.find(n => n.id === stlConn.fromNode);
+                    if (!stlFile && stlNode) stlFile = String(stlNode.parameters['stl_file'] || '');
                 }
             }
-            const nx = Math.max(2, Number(node.parameters['nx'] ?? 12));
-            const ny = Math.max(2, Number(node.parameters['ny'] ?? 12));
-            const nz = Math.max(2, Number(node.parameters['nz'] ?? 12));
+            const scaleX = Math.abs(Number(node.parameters['scale_x'] ?? stlNode?.parameters['scale_x'] ?? 1.0)) || 1.0;
+            const scaleY = Math.abs(Number(node.parameters['scale_y'] ?? stlNode?.parameters['scale_y'] ?? 1.0)) || 1.0;
+            const scaleZ = Math.abs(Number(node.parameters['scale_z'] ?? stlNode?.parameters['scale_z'] ?? 1.0)) || 1.0;
             const stlMeta = stlFile ? getSTLGeometryMeta(stlFile) : undefined;
+
             if (stlMeta && stlMeta.bounds) {
-                const sx = (stlMeta.bounds[1] - stlMeta.bounds[0]) * Number(node.parameters['scale_x'] ?? 1.0);
-                const sy = (stlMeta.bounds[3] - stlMeta.bounds[2]) * Number(node.parameters['scale_y'] ?? 1.0);
-                const sz = (stlMeta.bounds[5] - stlMeta.bounds[4]) * Number(node.parameters['scale_z'] ?? 1.0);
-                dx = sx / nx;
-                dy = sy / ny;
-                dz = sz / nz;
-                volume = Math.max(1e-9, stlMeta.volume * Number(node.parameters['scale_x'] ?? 1.0) * Number(node.parameters['scale_y'] ?? 1.0) * Number(node.parameters['scale_z'] ?? 1.0));
-                const fillFrac = Math.min(1.0, Math.max(0.15, volume / Math.max(1e-9, sx * sy * sz)));
-                numElements = Math.max(6, Math.round(nx * ny * nz * 6 * fillFrac));
-                numNodes = Math.max(4, Math.round((nx + 1) * (ny + 1) * (nz + 1) * fillFrac));
+                const sx = Math.max(1e-9, (stlMeta.bounds[1] - stlMeta.bounds[0]) * scaleX);
+                const sy = Math.max(1e-9, (stlMeta.bounds[3] - stlMeta.bounds[2]) * scaleY);
+                const sz = Math.max(1e-9, (stlMeta.bounds[5] - stlMeta.bounds[4]) * scaleZ);
+                volume = Math.max(1e-12, stlMeta.volume * scaleX * scaleY * scaleZ);
+                const fillFrac = Math.min(1.0, Math.max(0.10, volume / Math.max(1e-12, sx * sy * sz)));
+
+                if (voxelH > 1e-9) {
+                    isVoxelized = true;
+                    const voxelVol = voxelH * voxelH * voxelH;
+                    const numHexes = Math.max(1, Math.round(volume / Math.max(1e-18, voxelVol)));
+                    numElements = numHexes * tetMult;
+                    const surfEst = 2 * (sx * sy + sy * sz + sz * sx) * Math.pow(fillFrac, 2 / 3);
+                    numNodes = Math.max(8, Math.round(numHexes + 0.5 * (surfEst / (voxelH * voxelH))));
+                    dx = voxelH; dy = voxelH; dz = voxelH;
+                } else {
+                    const nx = Math.max(2, Number(node.parameters['nx'] ?? 12));
+                    const ny = Math.max(2, Number(node.parameters['ny'] ?? 12));
+                    const nz = Math.max(2, Number(node.parameters['nz'] ?? 12));
+                    dx = sx / nx;
+                    dy = sy / ny;
+                    dz = sz / nz;
+                    numElements = Math.max(1, Math.round(nx * ny * nz * tetMult * fillFrac));
+                    numNodes = Math.max(8, Math.round((nx + 1) * (ny + 1) * (nz + 1) * fillFrac));
+                }
             } else {
-                numElements = Math.round(nx * ny * nz * 6 * 0.45);
-                numNodes = Math.round((nx + 1) * (ny + 1) * (nz + 1) * 0.55);
+                const nx = Math.max(2, Number(node.parameters['nx'] ?? 12));
+                const ny = Math.max(2, Number(node.parameters['ny'] ?? 12));
+                const nz = Math.max(2, Number(node.parameters['nz'] ?? 12));
+                isVoxelized = voxelH > 1e-9;
+                numElements = Math.max(1, Math.round(nx * ny * nz * tetMult * 0.45));
+                numNodes = Math.max(8, Math.round((nx + 1) * (ny + 1) * (nz + 1) * 0.55));
                 volume = 0.001;
-                dx = 0.01; dy = 0.01; dz = 0.01;
+                dx = isVoxelized ? voxelH : 0.01;
+                dy = isVoxelized ? voxelH : 0.01;
+                dz = isVoxelized ? voxelH : 0.01;
             }
             numSolids = numElements;
         } else if (shapeType === 'LS-DYNA File' || meshSource === 'LS-DYNA Keyword File') {
@@ -8846,21 +9160,30 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
                 vramMB = (numElements * 1024 + numNodes * 128) / (1024 * 1024);
             }
         } else {
-            // Box
-            const nx = Math.max(1, Number(node.parameters['nx'] ?? 10));
-            const ny = Math.max(1, Number(node.parameters['ny'] ?? 10));
-            const nz = Math.max(1, Number(node.parameters['nz'] ?? 10));
+            // Box / Plate
+            const sx = Math.max(1e-6, Number(node.parameters['size_x'] ?? 1.0));
+            const sy = Math.max(1e-6, Number(node.parameters['size_y'] ?? 1.0));
+            const sz = Math.max(1e-6, Number(node.parameters['size_z'] ?? 1.0));
+            volume = sx * sy * sz;
+
+            let nx: number, ny: number, nz: number;
+            if (voxelH > 1e-9) {
+                isVoxelized = true;
+                nx = Math.max(1, Math.min(512, Math.round(sx / voxelH)));
+                ny = Math.max(1, Math.min(512, Math.round(sy / voxelH)));
+                nz = Math.max(1, Math.min(512, Math.round(sz / voxelH)));
+                dx = voxelH; dy = voxelH; dz = voxelH;
+            } else {
+                nx = Math.max(1, Number(node.parameters['nx'] ?? 10));
+                ny = Math.max(1, Number(node.parameters['ny'] ?? 10));
+                nz = Math.max(1, Number(node.parameters['nz'] ?? 10));
+                dx = sx / nx;
+                dy = sy / ny;
+                dz = sz / nz;
+            }
             numElements = nx * ny * nz * tetMult;
             numNodes = (nx + 1) * (ny + 1) * (nz + 1);
             numSolids = numElements;
-
-            const sx = Number(node.parameters['size_x'] ?? 1.0);
-            const sy = Number(node.parameters['size_y'] ?? 1.0);
-            const sz = Number(node.parameters['size_z'] ?? 1.0);
-            volume = sx * sy * sz;
-            dx = sx / nx;
-            dy = sy / ny;
-            dz = sz / nz;
 
             const px = Number(node.parameters['pos_x'] ?? 0.0);
             const py = Number(node.parameters['pos_y'] ?? 0.0);
@@ -8879,22 +9202,26 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
         totalNodes = numNodes;
         totalVramMB = vramMB;
     } else if (node.type === 'FEMDomain3D') {
+        elementTopology = String(node.parameters['element_topology'] || 'Hex8');
         if (state) {
             const objConns = state.connections.filter(c => c.toNode === node.id && (c.toPort === 'objects' || c.toPort === 'mesh' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'in'));
-            objCount = objConns.length;
+            const seenObjIds = new Set<string>();
             for (const conn of objConns) {
                 const objNode = state.nodes.find(n => n.id === conn.fromNode);
-                if (objNode && (objNode.type === 'FEMObject3D' || objNode.type === 'LSDynaImporter3D' || objNode.type === 'FEMBeam3D' || objNode.type === 'FEMRebar3D')) {
+                if (objNode && !seenObjIds.has(objNode.id) && (objNode.type === 'FEMObject3D' || objNode.type === 'LSDynaImporter3D' || objNode.type === 'FEMBeam3D' || objNode.type === 'FEMRebar3D')) {
+                    seenObjIds.add(objNode.id);
                     const objCounts = resolveFEMCounts(objNode, state);
                     totalElements += (objCounts.totalElements || objCounts.numElements);
                     totalNodes += (objCounts.totalNodes || objCounts.numNodes);
                     numSolids += (objCounts.numSolids || 0);
                     numBeams += (objCounts.numBeams || 0);
+                    if (objCounts.isVoxelized) isVoxelized = true;
                     if (objCounts.rebarDiameter && !rebarDiameter) {
                         rebarDiameter = objCounts.rebarDiameter;
                     }
                 }
             }
+            objCount = seenObjIds.size;
             if (objCount === 0) {
                 const modelStructuralNodes = state.nodes.filter(n => n.id !== node.id && (n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMBeam3D' || n.type === 'FEMRebar3D'));
                 objCount = modelStructuralNodes.length;
@@ -8904,6 +9231,7 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
                     totalNodes += (objCounts.totalNodes || objCounts.numNodes);
                     numSolids += (objCounts.numSolids || 0);
                     numBeams += (objCounts.numBeams || 0);
+                    if (objCounts.isVoxelized) isVoxelized = true;
                     if (objCounts.rebarDiameter && !rebarDiameter) {
                         rebarDiameter = objCounts.rebarDiameter;
                     }
@@ -8982,6 +9310,8 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
         numNodes,
         numSolids,
         numBeams,
+        elementTopology,
+        isVoxelized,
         dx,
         dy,
         dz,
@@ -9007,7 +9337,8 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
 
     if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
         const shapeType = String(node.parameters['shape_type'] || (is3D ? 'Box' : 'Rectangle'));
-        const ppc = Number(node.parameters['ppc'] ?? domainPpc);
+        const rawObjPpc = Number(node.parameters['ppc']);
+        const ppc = (Number.isFinite(rawObjPpc) && rawObjPpc > 0) ? Math.round(rawObjPpc) : (domainPpc > 0 ? domainPpc : (is3D ? 8 : 4));
         const particlesPerDim = is3D ? Math.max(1, Math.round(Math.cbrt(ppc))) : Math.max(1, Math.round(Math.sqrt(ppc)));
         const p_dx = cellSize / particlesPerDim;
         const p_vol = is3D ? Math.pow(p_dx, 3) : Math.pow(p_dx, 2);
@@ -9033,7 +9364,8 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
         return { is3D, shapeType, ppc, p_dx, p_vol, volume, estParticles, ramMB, vramMB, stlFile, stlMeta, isStlEstimated };
     } else {
         // MPMDomain3D or MPMDomain2D
-        const ppc = Number(node.parameters['ppc'] ?? domainPpc);
+        const rawDomPpc = Number(node.parameters['ppc']);
+        const ppc = (Number.isFinite(rawDomPpc) && rawDomPpc > 0) ? Math.round(rawDomPpc) : (domainPpc > 0 ? domainPpc : (is3D ? 8 : 4));
         const particlesPerDim = is3D ? Math.max(1, Math.round(Math.cbrt(ppc))) : Math.max(1, Math.round(Math.sqrt(ppc)));
         const p_dx = cellSize / particlesPerDim;
         const p_vol = is3D ? Math.pow(p_dx, 3) : Math.pow(p_dx, 2);
@@ -9199,21 +9531,24 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
 export function getFEMDisplayHTML(node: Node, state?: SimulationState): string {
     if (node.type === 'FEMObject3D') {
         const counts = resolveFEMCounts(node, state);
+        const topoLbl = (counts.elementTopology === 'Tet4_ANP' || counts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
+        const voxBadge = counts.isVoxelized ? ` · Voxelized` : '';
         return `<div style="background: rgba(34, 197, 94, 0.08); border: 1px solid #22c55e; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
-               `<div style="color: #4ade80; font-weight: bold; margin-bottom: 3px;">🧱 3D FEM Structural Mesh Spec</div>` +
-               `<div>Discretized Elements: <b style="color: #fff;">${counts.numElements.toLocaleString()} elements</b></div>` +
+               `<div style="color: #4ade80; font-weight: bold; margin-bottom: 3px;">🧱 3D FEM Structural Mesh Spec (${topoLbl}${voxBadge})</div>` +
+               `<div>Discretized Elements: <b style="color: #fff;">${counts.numElements.toLocaleString()} ${topoLbl} elements</b></div>` +
                `<div>Nodal Vertices: <b style="color: #4ade80;">${counts.numNodes.toLocaleString()} nodes</b></div>` +
                `<div>Element Dimensions: <b>${((counts.dx ?? 0.01) * 1000).toFixed(2)} × ${((counts.dy ?? 0.01) * 1000).toFixed(2)} × ${((counts.dz ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
                `<div>Discretized Volume: <b>${(counts.volume ?? 0.001).toFixed(6)} m³</b> | VRAM: <b>${(counts.vramMB ?? 0).toFixed(2)} MB</b></div>` +
                `</div>`;
     } else if (node.type === 'FEMDomain3D') {
         const counts = resolveFEMCounts(node, state);
+        const topoLbl = (counts.elementTopology === 'Tet4_ANP' || counts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
         let debrisInfo = '';
         if (counts.convertToMpm) {
             debrisInfo = `<div>Debris Particle Conversion: <b style="color: #eab308;">${counts.mpmParticlesPerElem} pts/elem</b> (Max: ${counts.maxDebrisParticles.toLocaleString()} particles)</div>`;
         }
         const breakdown = (counts.numSolids || counts.numBeams)
-            ? ` (<span style="color: #fff;">${(counts.numSolids ?? 0).toLocaleString()} solids</span>, <span style="color: #38bdf8;">${(counts.numBeams ?? 0).toLocaleString()} beams</span>)`
+            ? ` (<span style="color: #fff;">${(counts.numSolids ?? 0).toLocaleString()} ${topoLbl} solids</span>${counts.numBeams ? `, <span style="color: #38bdf8;">${counts.numBeams.toLocaleString()} beams</span>` : ''})`
             : '';
         const rebarLine = (counts.numBeams && counts.numBeams > 0)
             ? `<div>Rebar Reinforcement: <b style="color: #f59e0b;">Ø${((counts.rebarDiameter ?? 0.00953) * 1000).toFixed(2)} mm</b> (${counts.numBeams.toLocaleString()} beams)</div>`
@@ -9327,8 +9662,12 @@ export function resolveCouplerCounts(node: Node, state?: SimulationState) {
             fluidCells = meshCounts.totalCells;
         }
 
-        const femNodes = state.nodes.filter(n => n.type === 'FEMObject3D' || n.type === 'FEMDomain3D' || n.type === 'LSDynaImporter3D');
-        femNodes.forEach(n => {
+        // Sum FEMDomain3D nodes (which already aggregate their connected bodies) OR standalone FEM bodies — never both!
+        const femDomainNodes = state.nodes.filter(n => n.type === 'FEMDomain3D');
+        const femSources = femDomainNodes.length > 0
+            ? femDomainNodes
+            : state.nodes.filter(n => n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMBeam3D' || n.type === 'FEMRebar3D');
+        femSources.forEach(n => {
             const femCounts = resolveFEMCounts(n, state);
             solidElements += (femCounts.totalElements || femCounts.numElements);
         });

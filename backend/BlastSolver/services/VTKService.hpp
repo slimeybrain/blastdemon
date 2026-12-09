@@ -61,6 +61,10 @@ struct VTKOutputConfig {
     bool qty_mpm_material_id = true;
     bool qty_mpm_object_id = true;
     bool qty_mpm_particle_density = true;
+    // Optional MPM failure/melt diagnostics (default OFF)
+    bool qty_mpm_failed = false;
+    bool qty_mpm_melted = false;
+    bool qty_mpm_jacobian = false;
     // Spatial ROI & Strides
     bool roi_enabled = false;
     double roi_xmin = 0.0;

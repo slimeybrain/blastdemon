@@ -43,7 +43,7 @@ static MaterialTable3D makeSteelMat() {
     mat.jc_d3 = -1.5f;
     mat.jc_d4 = 0.0f;
     mat.jc_d5 = 0.0f;
-    mat.enable_damage_erosion = true;
+    mat.enable_damage_erosion = false;
     mat.max_damage = 1.0f;
     mat.smooth_plastic_strain = 0; // Local crisp fracture for bar test
     return mat;
@@ -339,6 +339,220 @@ int main() {
         }
         if (hy_on > 10) {
             std::printf("  [FAIL] %s ballistic coupon produced %d hypervelocity (>1.2 v0) particles with DFGS=ON!\n", s_names[si], hy_on);
+            ++failures;
+        }
+    }
+
+    // --- 4. CPU vs CUDA DFGS Parity Verification (Mode-I Opening & Closing) ---
+    {
+        auto runNotchedBarCPU = [&](MPMTransferScheme scheme, float v0_sign, int n_steps) -> BarResult {
+            const float dx = 0.001f;
+            MPMSolver3D solver;
+            solver.initializeGrid(40, 20, 20, dx, dx, dx, -0.02f, -0.01f, -0.01f);
+            solver.setTransferScheme(scheme);
+            solver.setVelocityScheme(MPMVelocityScheme::APIC);
+            solver.setTimeScheme(MPMTimeIntegrationScheme::Leapfrog);
+            solver.setContactMethod(MPMContactMethod::SingleVelocity);
+            solver.setSmoothPlasticStrain(false);
+            solver.setCrackSplitting(true);
+            solver.setBoundaryConditions(
+                MPMBoundaryCondition3D::FreeSlip, MPMBoundaryCondition3D::FreeSlip,
+                MPMBoundaryCondition3D::FreeSlip, MPMBoundaryCondition3D::FreeSlip,
+                MPMBoundaryCondition3D::FreeSlip, MPMBoundaryCondition3D::FreeSlip);
+            MaterialTable3D mat0 = makeSteelMat();
+            solver.setMaterialTable(0, mat0);
+
+            const float v0 = 25.0f, dp = 0.5f * dx, Vp = dp * dp * dp, mp = mat0.density * Vp;
+            std::vector<MPMParticle3D> parts;
+            for (int ix = -16; ix < 16; ++ix) {
+                float x = (ix + 0.5f) * dp;
+                for (int iy = -6; iy < 6; ++iy) {
+                    float y = (iy + 0.5f) * dp;
+                    for (int iz = -6; iz < 6; ++iz) {
+                        float z = (iz + 0.5f) * dp;
+                        MPMParticle3D p{};
+                        p.x[0] = x; p.x[1] = y; p.x[2] = z;
+                        p.m = mp; p.V = Vp; p.V0 = Vp;
+                        p.lp[0] = 0.5f * dp; p.lp[1] = 0.5f * dp; p.lp[2] = 0.5f * dp;
+                        p.object_id = 0; p.material_id = 0; p.temperature = 293.0f;
+                        if (std::fabs(x) < 0.5f * dx) { p.damage = 1.0f; p.has_failed = 1; p.v[0] = 0.0f; }
+                        else { p.v[0] = (x > 0.0f ? 1.0f : -1.0f) * v0_sign * v0; }
+                        parts.push_back(p);
+                    }
+                }
+            }
+            double P0[3] = {0,0,0}, P_scale = 0.0;
+            for (const auto& p : parts) {
+                P0[0] += p.m * p.v[0]; P0[1] += p.m * p.v[1]; P0[2] += p.m * p.v[2];
+                P_scale += p.m * std::fabs(p.v[0]);
+            }
+            solver.getParticles() = parts;
+            solver.setObjectMaterialMapping({0}, 1);
+            for (int s = 0; s < n_steps; ++s) solver.stepWithDt(5.0e-8f);
+            const auto& out = solver.getParticles();
+
+            BarResult r{};
+            double P1[3] = {0,0,0}, v_sum = 0.0; int n_intact = 0;
+            double max_left_x = -1e9, min_right_x = 1e9;
+            for (size_t i = 0; i < out.size(); ++i) {
+                const auto& p = out[i];
+                P1[0] += p.m * p.v[0]; P1[1] += p.m * p.v[1]; P1[2] += p.m * p.v[2];
+                if (parts[i].has_failed == 0) {
+                    bool was_right = (parts[i].x[0] > 0.0f);
+                    v_sum += (was_right ? p.v[0] : -p.v[0]);
+                    ++n_intact;
+                    if (p.ep_bar > r.edge_ep_max) r.edge_ep_max = p.ep_bar;
+                    if (was_right) { min_right_x = std::min(min_right_x, (double)p.x[0]); if (p.x[0] < 0.0f) r.interpenetrated++; }
+                    else           { max_left_x = std::max(max_left_x, (double)p.x[0]);   if (p.x[0] > 0.0f) r.interpenetrated++; }
+                }
+            }
+            r.v_sep_ratio = (n_intact > 0) ? (v_sum / (n_intact * v0)) : 0.0;
+            r.mom_err = std::sqrt((P1[0]-P0[0])*(P1[0]-P0[0]) + (P1[1]-P0[1])*(P1[1]-P0[1]) + (P1[2]-P0[2])*(P1[2]-P0[2])) / std::max(P_scale, 1e-12);
+            r.min_gap_x = min_right_x - max_left_x;
+            return r;
+        };
+
+        BarResult open_cpu = runNotchedBarCPU(MPMTransferScheme::BSpline, +1.0f, 400);
+        BarResult open_gpu = runNotchedBarTest(MPMTransferScheme::BSpline, true, +1.0f, 400);
+        BarResult close_cpu = runNotchedBarCPU(MPMTransferScheme::BSpline, -1.0f, 400);
+        BarResult close_gpu = runNotchedBarTest(MPMTransferScheme::BSpline, true, -1.0f, 400);
+
+        std::printf("[CPU-GPU Parity Opening] CPU: v_sep=%.4f gap=%.3fmm mom=%.2e | GPU: v_sep=%.4f gap=%.3fmm mom=%.2e\n",
+                    open_cpu.v_sep_ratio, open_cpu.min_gap_x * 1e3, open_cpu.mom_err,
+                    open_gpu.v_sep_ratio, open_gpu.min_gap_x * 1e3, open_gpu.mom_err);
+        std::printf("[CPU-GPU Parity Closing] CPU: interpen=%d gap=%.3fmm mom=%.2e | GPU: interpen=%d gap=%.3fmm mom=%.2e\n",
+                    close_cpu.interpenetrated, close_cpu.min_gap_x * 1e3, close_cpu.mom_err,
+                    close_gpu.interpenetrated, close_gpu.min_gap_x * 1e3, close_gpu.mom_err);
+
+        if (std::fabs(open_cpu.v_sep_ratio - open_gpu.v_sep_ratio) > 0.02 ||
+            std::fabs(open_cpu.min_gap_x - open_gpu.min_gap_x) > 1.0e-4 ||
+            open_cpu.mom_err > 1.0e-4 || close_cpu.mom_err > 1.0e-4 ||
+            close_cpu.interpenetrated > 0) {
+            std::printf("  [FAIL] CPU-GPU DFGS parity mismatch!\n");
+            ++failures;
+        }
+    }
+
+    // --- 5. Genuine 3D Blunt-Projectile Ballistic Shear-Plug Perforation ---
+    // Hardened steel blunt cylinder (R=3.0 mm, L=6.0 mm, v0=600 m/s) -> 2.0 mm Weldox 460E plate (R=9.0 mm),
+    // dx=0.25 mm, BlueNoise + Weibull m=10, smooth_plastic_strain=OFF, DFGS=ON, 300 steps.
+    std::printf("\n--- Test 5: 3D Blunt-Projectile Shear-Plug Perforation (600 m/s -> 2.0 mm Steel, dx=0.25 mm, BlueNoise+Weibull+DFGS, 300 steps) ---\n");
+    {
+        const float dx = 0.00025f;
+        const float R_proj = 0.0030f;
+        const float v0 = 600.0f;
+        MPMSolver3DCUDA solver;
+        solver.setSparseGridMode(true);
+        solver.initializeGrid(88, 88, 88, dx, dx, dx, -0.0110f, -0.0110f, -0.0110f);
+        solver.setTransferScheme(MPMTransferScheme::GIMP);
+        solver.setVelocityScheme(MPMVelocityScheme::APIC);
+        solver.setTimeScheme(MPMTimeIntegrationScheme::Leapfrog);
+        solver.setContactMethod(MPMContactMethod::MultiVelocityBardenhagen);
+        solver.setSmoothPlasticStrain(false);
+        solver.setCrackSplitting(true);
+        solver.setBoundaryConditions(
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting);
+
+        // Blunt cylindrical projectile along +X (cylinder axis Z rotated 90 deg about Y -> X)
+        solver.addCylinderObject(
+            1, -0.0031f, 0.0f, 0.0f, R_proj, 0.0f, 0.0060f,
+            v0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            7850.0f, 210.0e9f, 0.29f, 2150.0e6f, 2.2e9f, 0.224f, 2450.0e6f,
+            8, MPMParticleDistribution::Hexagonal, MPMBoundaryFilling::Partial,
+            0.0f, 90.0f, 0.0f);
+        // 2.0 mm Weldox 460E steel target plate
+        solver.addCylinderObject(
+            2, 0.0011f, 0.0f, 0.0f, 0.0090f, 0.0f, 0.0020f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            7850.0f, 200.0e9f, 0.30f, 490.0e6f, 807.0e6f, 0.73f, 1200.0e6f,
+            8, MPMParticleDistribution::BlueNoise, MPMBoundaryFilling::Partial,
+            0.0f, 90.0f, 0.0f);
+
+        auto& mats = solver.getMaterialTables();
+        mats.resize(3);
+        mats[1].material_model = MPMMaterialModel::JohnsonCookMieGruneisen;
+        mats[1].density = 7850.0f; mats[1].youngs_modulus = 210.0e9f; mats[1].poissons_ratio = 0.29f;
+        mats[1].jc_A = 2150.0e6f; mats[1].jc_B = 850.0e6f; mats[1].jc_n = 0.15f; mats[1].jc_C = 0.007f; mats[1].jc_m = 1.0f;
+        mats[1].jc_d1 = 0.008f; mats[1].jc_d2 = 0.45f; mats[1].jc_d3 = -2.20f; mats[1].jc_d4 = 0.0015f; mats[1].jc_d5 = 0.55f;
+        mats[1].failure_strain = 0.224f; mats[1].tensile_failure_stress = 2450.0e6f;
+        mats[1].T_room = 293.0f; mats[1].T_melt = 1740.0f; mats[1].Cp = 465.0f;
+        mats[1].mg_gamma0 = 1.81f; mats[1].mg_c0 = 4570.0f; mats[1].mg_s = 1.49f;
+        mats[1].smooth_plastic_strain = 0;
+        mats[1].enable_crack_splitting = 0;
+        mats[1].synchronizePillars();
+
+        mats[2].material_model = MPMMaterialModel::JohnsonCookMieGruneisen;
+        mats[2].density = 7850.0f; mats[2].youngs_modulus = 200.0e9f; mats[2].poissons_ratio = 0.30f;
+        mats[2].jc_A = 490.0e6f; mats[2].jc_B = 807.0e6f; mats[2].jc_n = 0.73f; mats[2].jc_C = 0.0114f; mats[2].jc_m = 0.94f;
+        mats[2].jc_d1 = 0.0705f; mats[2].jc_d2 = 1.732f; mats[2].jc_d3 = -0.54f; mats[2].jc_d4 = -0.015f; mats[2].jc_d5 = 0.0f;
+        mats[2].failure_strain = 0.80f; mats[2].tensile_failure_stress = 1200.0e6f;
+        mats[2].T_room = 293.0f; mats[2].T_melt = 1800.0f; mats[2].Cp = 452.0f;
+        mats[2].mg_gamma0 = 1.81f; mats[2].mg_c0 = 4570.0f; mats[2].mg_s = 1.49f;
+        mats[2].enable_heterogeneity = true; mats[2].weibull_modulus = 10.0f; mats[2].weibull_scale = 1.0f;
+        mats[2].smooth_plastic_strain = 0;
+        mats[2].enable_crack_splitting = 1;
+        mats[2].synchronizePillars();
+
+        const char* dump_csv = std::getenv("BLAST_DUMP_SHEAR_PLUG");
+        const int n_steps_t5 = dump_csv ? 800 : 300;
+        solver.initMaterialHeterogeneity(2);
+        solver.syncToDevice();
+        for (int s = 0; s < n_steps_t5; ++s) solver.step(0.6f);
+        solver.syncParticlesToHost();
+        if (dump_csv && dump_csv[0] != '\0') {
+            FILE* fp = std::fopen(dump_csv, "w");
+            if (fp) {
+                std::fprintf(fp, "object_id,x,y,z,vx,vy,vz,damage,ep_bar,has_failed\n");
+                for (const auto& p : solver.getParticles()) {
+                    if (std::fabs(p.x[2]) <= 1.5f * dx || p.object_id == 2) {
+                        std::fprintf(fp, "%d,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%d\n",
+                                     p.object_id, p.x[0], p.x[1], p.x[2], p.v[0], p.v[1], p.v[2],
+                                     p.damage, p.ep_bar, p.has_failed ? 1 : 0);
+                    }
+                }
+                std::fclose(fp);
+            }
+        }
+
+        int n_target = 0, n_plug = 0, n_failed = 0, n_ring_failed = 0, n_hyper = 0, n_nan = 0;
+        double plug_vx_sum = 0.0, plug_dmg_sum = 0.0;
+        for (const auto& p : solver.getParticles()) {
+            if (!std::isfinite(p.v[0]) || !std::isfinite(p.v[1]) || !std::isfinite(p.v[2])) { ++n_nan; continue; }
+            if (p.object_id != 2) continue;
+            ++n_target;
+            const double r_yz = std::sqrt(double(p.x[1])*p.x[1] + double(p.x[2])*p.x[2]);
+            const double sp = std::sqrt(double(p.v[0])*p.v[0] + double(p.v[1])*p.v[1] + double(p.v[2])*p.v[2]);
+            if (sp > 1.2 * v0) ++n_hyper;
+            if (r_yz < 0.70 * R_proj) {
+                ++n_plug;
+                plug_vx_sum += p.v[0];
+                plug_dmg_sum += p.damage;
+            }
+            if (p.has_failed || p.damage >= 0.99f) {
+                ++n_failed;
+                if (r_yz >= 0.60 * R_proj && r_yz <= 1.65 * R_proj) {
+                    ++n_ring_failed;
+                }
+            }
+        }
+        const double plug_vx_mean = (n_plug > 0) ? (plug_vx_sum / n_plug) : 0.0;
+        const double plug_dmg_mean = (n_plug > 0) ? (plug_dmg_sum / n_plug) : 1.0;
+        const double ring_frac = (n_failed > 0) ? (static_cast<double>(n_ring_failed) / n_failed) : 0.0;
+        std::printf("[ShearPlug 3D] t=%.2f us | N_target=%d N_plug=%d | plug_vx=%.1f m/s plug_dmg=%.3f | N_failed=%d ring_frac=%.3f | N_hyper=%d N_nan=%d\n",
+                    solver.getSimTime() * 1e6, n_target, n_plug, plug_vx_mean, plug_dmg_mean, n_failed, ring_frac, n_hyper, n_nan);
+
+        if (n_nan > 0 || n_hyper > 0) {
+            std::printf("  [FAIL] Shear-plug test produced NaN (%d) or hypervelocity (%d) particles!\n", n_nan, n_hyper);
+            ++failures;
+        }
+        if (plug_vx_mean < 150.0 || plug_dmg_mean > 0.75) {
+            std::printf("  [FAIL] Coherent shear plug did not detach cleanly (plug_vx=%.1f m/s, plug_dmg=%.3f)!\n", plug_vx_mean, plug_dmg_mean);
+            ++failures;
+        }
+        if (n_failed < 100 || ring_frac < 0.60) {
+            std::printf("  [FAIL] Shear-band localization insufficient (N_failed=%d, ring_frac=%.3f)!\n", n_failed, ring_frac);
             ++failures;
         }
     }

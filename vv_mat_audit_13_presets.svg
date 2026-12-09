@@ -15,17 +15,17 @@
   <rect width="800" height="450" fill="#0d1117" rx="8"/>
   <text x="400" y="30" text-anchor="middle" class="title">VV-MAT-13: 16 Audited Alloy Presets Flow Stress vs Primary Literature (ep=0.15, edot=1000/s)</text>
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
-  <text x="67" y="394" text-anchor="end" class="tick">8.48e+07</text>
+  <text x="67" y="394" text-anchor="end" class="tick">8.23e+07</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">5.91e+08</text>
+  <text x="67" y="326" text-anchor="end" class="tick">5.95e+08</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">1.1e+09</text>
+  <text x="67" y="258" text-anchor="end" class="tick">1.11e+09</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">1.6e+09</text>
+  <text x="67" y="190" text-anchor="end" class="tick">1.62e+09</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">2.11e+09</text>
+  <text x="67" y="122" text-anchor="end" class="tick">2.13e+09</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">2.62e+09</text>
+  <text x="67" y="54" text-anchor="end" class="tick">2.64e+09</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">1</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
@@ -38,26 +38,26 @@
   <text x="627" y="408" text-anchor="middle" class="tick">13</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">16</text>
-  <path class="corridor-yellow" d="M 75 264 L 121 230 L 167 303 L 213 116 L 259 62.2 L 305 231 L 351 322 L 397 300 L 443 348 L 489 348 L 535 302 L 581 360 L 627 203 L 673 143 L 719 139 L 765 182 L 765 203 L 719 164 L 673 168 L 627 222 L 581 364 L 535 312 L 489 353 L 443 353 L 397 310 L 351 330 L 305 247 L 259 94.5 L 213 143 L 167 313 L 121 246 L 75 277 Z"/>
-  <path class="corridor-green" d="M 75 269 L 121 236 L 167 307 L 213 127 L 259 75.1 L 305 237 L 351 325 L 397 304 L 443 350 L 489 350 L 535 306 L 581 361 L 627 210 L 673 153 L 719 149 L 765 191 L 765 195 L 719 154 L 673 158 L 627 214 L 581 362 L 535 308 L 489 351 L 443 351 L 397 306 L 351 326 L 305 240 L 259 81.6 L 213 132 L 167 309 L 121 240 L 75 272 Z"/>
-  <path class="exact-curve" d="M 75 271 L 121 238 L 167 308 L 213 129 L 259 78.3 L 305 239 L 351 326 L 397 305 L 443 350 L 489 350 L 535 307 L 581 362 L 627 212 L 673 156 L 719 151 L 765 193 "/>
-  <path class="num-curve" d="M 75 271 L 121 238 L 167 308 L 213 129 L 259 78.3 L 305 239 L 351 326 L 397 305 L 443 350 L 489 350 L 535 307 L 581 362 L 627 212 L 673 156 L 719 151 L 765 193 "/>
-  <circle cx="75" cy="271" r="3.5" fill="#f0883e"/>
-  <circle cx="121" cy="238" r="3.5" fill="#f0883e"/>
-  <circle cx="167" cy="308" r="3.5" fill="#f0883e"/>
+  <path class="corridor-yellow" d="M 75 265 L 121 231 L 167 304 L 213 119 L 259 65.7 L 305 232 L 351 322 L 397 301 L 443 348 L 489 348 L 535 303 L 581 360 L 627 204 L 673 146 L 719 141 L 765 184 L 765 205 L 719 166 L 673 170 L 627 223 L 581 364 L 535 312 L 489 353 L 443 353 L 397 311 L 351 330 L 305 248 L 259 97.6 L 213 145 L 167 313 L 121 248 L 75 278 Z"/>
+  <path class="corridor-green" d="M 75 271 L 121 238 L 167 308 L 213 129 L 259 78.5 L 305 239 L 351 325 L 397 305 L 443 350 L 489 350 L 535 307 L 581 361 L 627 212 L 673 156 L 719 151 L 765 193 L 765 197 L 719 156 L 673 161 L 627 216 L 581 362 L 535 309 L 489 351 L 443 351 L 397 307 L 351 327 L 305 242 L 259 84.9 L 213 135 L 167 310 L 121 241 L 75 273 Z"/>
+  <path class="exact-curve" d="M 75 272 L 121 239 L 167 309 L 213 132 L 259 81.7 L 305 240 L 351 326 L 397 306 L 443 350 L 489 351 L 535 308 L 581 362 L 627 214 L 673 158 L 719 154 L 765 195 "/>
+  <path class="num-curve" d="M 75 270 L 121 237 L 167 306 L 213 129 L 259 78.3 L 305 238 L 351 324 L 397 298 L 443 350 L 489 347 L 535 305 L 581 360 L 627 209 L 673 158 L 719 149 L 765 191 "/>
+  <circle cx="75" cy="270" r="3.5" fill="#f0883e"/>
+  <circle cx="121" cy="237" r="3.5" fill="#f0883e"/>
+  <circle cx="167" cy="306" r="3.5" fill="#f0883e"/>
   <circle cx="213" cy="129" r="3.5" fill="#f0883e"/>
   <circle cx="259" cy="78.3" r="3.5" fill="#f0883e"/>
-  <circle cx="305" cy="239" r="3.5" fill="#f0883e"/>
-  <circle cx="351" cy="326" r="3.5" fill="#f0883e"/>
-  <circle cx="397" cy="305" r="3.5" fill="#f0883e"/>
+  <circle cx="305" cy="238" r="3.5" fill="#f0883e"/>
+  <circle cx="351" cy="324" r="3.5" fill="#f0883e"/>
+  <circle cx="397" cy="298" r="3.5" fill="#f0883e"/>
   <circle cx="443" cy="350" r="3.5" fill="#f0883e"/>
-  <circle cx="489" cy="350" r="3.5" fill="#f0883e"/>
-  <circle cx="535" cy="307" r="3.5" fill="#f0883e"/>
-  <circle cx="581" cy="362" r="3.5" fill="#f0883e"/>
-  <circle cx="627" cy="212" r="3.5" fill="#f0883e"/>
-  <circle cx="673" cy="156" r="3.5" fill="#f0883e"/>
-  <circle cx="719" cy="151" r="3.5" fill="#f0883e"/>
-  <circle cx="765" cy="193" r="3.5" fill="#f0883e"/>
+  <circle cx="489" cy="347" r="3.5" fill="#f0883e"/>
+  <circle cx="535" cy="305" r="3.5" fill="#f0883e"/>
+  <circle cx="581" cy="360" r="3.5" fill="#f0883e"/>
+  <circle cx="627" cy="209" r="3.5" fill="#f0883e"/>
+  <circle cx="673" cy="158" r="3.5" fill="#f0883e"/>
+  <circle cx="719" cy="149" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="191" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
   <text x="400" y="435" text-anchor="middle" class="axis-label">Audited Alloy Index (1=Weldox 700E .. 16=Inconel 718)</text>

@@ -56,6 +56,7 @@ set(BLASTPOST_SOURCES
   src/mesh/mesh_ops.cpp
   src/compute/cpu/surface_cpu.cpp
   src/pipeline/surface_pipeline.cpp
+  src/pipeline/fem_mesh_pipeline.cpp
 )
 
 if(BLASTPOST_HAS_CUDA)

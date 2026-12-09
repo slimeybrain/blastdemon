@@ -35,7 +35,7 @@ for (const f of files) {
         if (p.material_model === 'Johnson-Cook' && !JCD.every((k) => typeof p[k] === 'number')) msgs.push('JC material lacks jc_d1..d5');
         if (base) {
             const ref = P.MPM_MATERIAL_PRESETS[base];
-            if (p.material_model === 'Johnson-Cook' && !JCD.some((k) => k in ref) && JCD.some((k) => p[k] !== A.JC_DAMAGE_NEUTRAL[k] && k !== 'jc_d1' ? p[k] !== 0 : p[k] !== 1)) {
+            if (p.material_model === 'Johnson-Cook' && !JCD.some((k) => k in ref) && JCD.some((k) => p[k] !== A.JC_DAMAGE_NEUTRAL[k])) {
                 msgs.push(`base preset '${base}' defines no jc_d* but node has non-neutral jc_d (${JCD.map((k) => p[k]).join(', ')}) - inherited/stale`);
             }
             const stale = [];

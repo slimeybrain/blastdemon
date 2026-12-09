@@ -15,17 +15,17 @@
   <rect width="800" height="450" fill="#0d1117" rx="8"/>
   <text x="400" y="30" text-anchor="middle" class="title">VV-L2-CMP-10: 3D CPU/GPU parity & invariant errors (1=Wall, 2=Aniso, 3=lp3D, 4=SparseOverride)</text>
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
-  <text x="67" y="394" text-anchor="end" class="tick">-1.1e-07</text>
+  <text x="67" y="394" text-anchor="end" class="tick">-2.02e-07</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">1.53e-07</text>
+  <text x="67" y="326" text-anchor="end" class="tick">2.82e-07</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">4.16e-07</text>
+  <text x="67" y="258" text-anchor="end" class="tick">7.67e-07</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">6.79e-07</text>
+  <text x="67" y="190" text-anchor="end" class="tick">1.25e-06</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">9.42e-07</text>
+  <text x="67" y="122" text-anchor="end" class="tick">1.73e-06</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">1.2e-06</text>
+  <text x="67" y="54" text-anchor="end" class="tick">2.22e-06</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">1</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
@@ -41,11 +41,11 @@
   <path class="corridor-yellow" d="M 75 362 L 305 362 L 535 362 L 765 362 L 765 362 L 535 362 L 305 362 L 75 362 Z"/>
   <path class="corridor-green" d="M 75 362 L 305 362 L 535 362 L 765 362 L 765 362 L 535 362 L 305 362 L 75 362 Z"/>
   <path class="exact-curve" d="M 75 362 L 305 362 L 535 362 L 765 362 "/>
-  <path class="num-curve" d="M 75 78.3 L 305 181 L 535 362 L 765 327 "/>
+  <path class="num-curve" d="M 75 78.3 L 305 263 L 535 362 L 765 346 "/>
   <circle cx="75" cy="78.3" r="3.5" fill="#f0883e"/>
-  <circle cx="305" cy="181" r="3.5" fill="#f0883e"/>
+  <circle cx="305" cy="263" r="3.5" fill="#f0883e"/>
   <circle cx="535" cy="362" r="3.5" fill="#f0883e"/>
-  <circle cx="765" cy="327" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="346" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
   <text x="400" y="435" text-anchor="middle" class="axis-label">Sub-test (-)</text>

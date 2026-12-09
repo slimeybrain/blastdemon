@@ -11,6 +11,7 @@
 
 #include "blastpost/core/types.hpp"
 #include "blastpost/io/mesh_writer.hpp"
+#include "blastpost/pipeline/fem_mesh_pipeline.hpp"
 #include "blastpost/pipeline/surface_pipeline.hpp"
 
 namespace fs = std::filesystem;
@@ -22,14 +23,16 @@ void print_usage() {
   std::cout << R"(blastpost - Standalone Blast Demon VTU Post-Processing Utility (CUDA / OpenMP)
 
 Usage:
-  blastpost info <input.vtu>
-  blastpost surface <input.vtu | dir | glob...> [options]
-  blastpost points  <input.vtu | dir | glob...> [options]
+  blastpost info     <input.vtu>
+  blastpost surface  <input.vtu | dir | glob...> [options]
+  blastpost points   <input.vtu | dir | glob...> [options]
+  blastpost fem-mesh <input.vtu | dir | glob...> [options]
 
 Subcommands:
   info      Inspect VTU point count, bounds, estimated particle spacing, arrays, and Material_IDs.
   surface   Reconstruct compact, Blender-ready surface meshes from MPM point clouds.
   points    Export filtered/strided MPM point clouds as compact binary PLY for Geometry Nodes.
+  fem-mesh  Extract crisp exterior/fracture boundary meshes from FEM Hex8/Tet4 VTUs (+ free pinballs PLY).
 
 Key Options (surface):
   --voxel-size <float>         Fixed voxel size in simulation units (meters). Recommended for animations.
@@ -168,13 +171,14 @@ int main(int argc, char** argv) {
       return 0;
     }
 
-    if (subcmd != "surface" && subcmd != "points") {
+    if (subcmd != "surface" && subcmd != "points" && subcmd != "fem-mesh") {
       throw std::runtime_error("Unknown subcommand '" + subcmd +
-                               "'. Expected 'info', 'surface', or 'points'.");
+                               "'. Expected 'info', 'surface', 'points', or 'fem-mesh'.");
     }
 
     SurfaceOptions sopts;
     PointsOptions popts;
+    FemMeshOptions fopts;
     QualityPreset preset = QualityPreset::Medium;
     bool method_set = false;
     bool vscale_set = false;
@@ -339,6 +343,12 @@ int main(int argc, char** argv) {
         format_set = true;
       } else if (arg == "--ascii") {
         sopts.ascii = popts.ascii = true;
+      } else if (arg == "--flat") {
+        fopts.flat_normals = true;
+      } else if (arg == "--crease-angle") {
+        fopts.crease_angle_deg = std::stof(require_next(i, arg));
+      } else if (arg == "--no-pinballs") {
+        fopts.export_pinballs = false;
       } else if (arg == "--threads") {
         sopts.threads = popts.threads = std::stoi(require_next(i, arg));
       } else if (!arg.empty() && arg[0] == '-') {
@@ -366,6 +376,29 @@ int main(int argc, char** argv) {
 
     if (subcmd == "surface") {
       run_surface_pipeline(inputs, output_arg, out_dir, sopts);
+    } else if (subcmd == "fem-mesh") {
+      fopts.group_by = (sopts.group_by == "Material_ID" && !sopts.merge_groups) ? "Part_ID" : sopts.group_by;
+      fopts.merge_groups = sopts.merge_groups;
+      fopts.scale = sopts.scale;
+      fopts.up_axis = (sopts.up_axis == UpAxis::Y) ? 'y' : 'z';
+      fopts.color_by = sopts.color_by;
+      fopts.colormap = sopts.colormap;
+      if (sopts.color_range.has_value()) {
+        fopts.has_color_range = true;
+        fopts.color_min = sopts.color_range->first;
+        fopts.color_max = sopts.color_range->second;
+      }
+      fopts.formats = sopts.formats.empty() ? std::vector<MeshFormat>{sopts.format} : sopts.formats;
+      fopts.ascii = sopts.ascii;
+      fopts.output_path = output_arg;
+      fopts.out_dir = out_dir;
+      fopts.verbose = sopts.verbose;
+      for (const auto& vtu : inputs) {
+        FemMeshResult r = run_fem_mesh_pipeline(vtu, fopts);
+        std::cout << "[blastpost] fem-mesh " << vtu << ": " << r.solid_cells << " solid cells -> "
+                  << r.boundary_faces << " boundary faces (" << r.output_triangles << " tris), "
+                  << r.free_pinballs << " free pinballs -> " << r.written_files.size() << " file(s)\n";
+      }
     } else {
       run_points_pipeline(inputs, output_arg, out_dir, popts);
     }

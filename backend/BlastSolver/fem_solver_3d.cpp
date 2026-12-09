@@ -762,8 +762,26 @@ void FEMSolver3D<T>::addStructuredTetCylinderMesh(int nr, int nz, T radius, T he
     ensureGaussPointHistory();
 }
 
+static inline uint64_t packSharedVoxelKey(int shared_grid_id, int64_t gi, int64_t gj, int64_t gk) {
+    // Pack signed lattice coordinates + shared_grid_id into a 64-bit collision-free key
+    // Supports ±262,143 cells per axis per shared_grid_id (19 bits/axis + 7 bits grid id)
+    uint64_t ux = static_cast<uint64_t>(gi + 262144LL) & 0x7FFFFULL;
+    uint64_t uy = static_cast<uint64_t>(gj + 262144LL) & 0x7FFFFULL;
+    uint64_t uz = static_cast<uint64_t>(gk + 262144LL) & 0x7FFFFULL;
+    uint64_t ug = static_cast<uint64_t>(shared_grid_id & 0x7F);
+    return (ug << 57) | (uz << 38) | (uy << 19) | ux;
+}
+
 template <typename T>
-void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny, int nz, T pos_x, T pos_y, T pos_z, T scale_x, T scale_y, T scale_z, T rot_x, T rot_y, T rot_z, const std::string& origin_mode, const MaterialTable3D& material, T vel_x, T vel_y, T vel_z, bool use_tet4, const std::string& boundary_condition) {
+void FEMSolver3D<T>::addSTLMesh(
+    const std::string& stl_filepath, int nx, int ny, int nz,
+    T pos_x, T pos_y, T pos_z, T scale_x, T scale_y, T scale_z,
+    T rot_x, T rot_y, T rot_z, const std::string& origin_mode,
+    const MaterialTable3D& material, T vel_x, T vel_y, T vel_z,
+    bool use_tet4, const std::string& boundary_condition,
+    T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z,
+    int shared_grid_id
+) {
     if (stl_filepath.empty()) return;
     std::vector<Triangle> raw_triangles;
     try {
@@ -798,12 +816,39 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
     }
     if (min_x >= max_x || min_y >= max_y || min_z >= max_z) return;
 
-    nx = std::clamp(nx, 2, 128);
-    ny = std::clamp(ny, 2, 128);
-    nz = std::clamp(nz, 2, 128);
-    const float dx = (max_x - min_x) / static_cast<float>(nx);
-    const float dy = (max_y - min_y) / static_cast<float>(ny);
-    const float dz = (max_z - min_z) / static_cast<float>(nz);
+    const bool use_shared_lattice = (voxel_size > static_cast<T>(1.0e-9f));
+    int64_t g_i0 = 0, g_j0 = 0, g_k0 = 0;
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+
+    if (use_shared_lattice) {
+        const float h = static_cast<float>(voxel_size);
+        const float ox = static_cast<float>(voxel_origin_x);
+        const float oy = static_cast<float>(voxel_origin_y);
+        const float oz = static_cast<float>(voxel_origin_z);
+        g_i0 = static_cast<int64_t>(std::floor((min_x - ox) / h));
+        g_j0 = static_cast<int64_t>(std::floor((min_y - oy) / h));
+        g_k0 = static_cast<int64_t>(std::floor((min_z - oz) / h));
+        int64_t g_i1 = static_cast<int64_t>(std::ceil((max_x - ox) / h));
+        int64_t g_j1 = static_cast<int64_t>(std::ceil((max_y - oy) / h));
+        int64_t g_k1 = static_cast<int64_t>(std::ceil((max_z - oz) / h));
+        nx = std::clamp(static_cast<int>(g_i1 - g_i0), 1, 2048);
+        ny = std::clamp(static_cast<int>(g_j1 - g_j0), 1, 2048);
+        nz = std::clamp(static_cast<int>(g_k1 - g_k0), 1, 2048);
+        min_x = ox + static_cast<float>(g_i0) * h;
+        min_y = oy + static_cast<float>(g_j0) * h;
+        min_z = oz + static_cast<float>(g_k0) * h;
+        max_x = min_x + static_cast<float>(nx) * h;
+        max_y = min_y + static_cast<float>(ny) * h;
+        max_z = min_z + static_cast<float>(nz) * h;
+        dx = dy = dz = h;
+    } else {
+        nx = std::clamp(nx, 2, 512);
+        ny = std::clamp(ny, 2, 512);
+        nz = std::clamp(nz, 2, 512);
+        dx = (max_x - min_x) / static_cast<float>(nx);
+        dy = (max_y - min_y) / static_cast<float>(ny);
+        dz = (max_z - min_z) / static_cast<float>(nz);
+    }
 
     // Build 2D Y-Z acceleration bins for ray-casting
     int ny_bins = std::clamp(ny, 1, 256);
@@ -829,13 +874,20 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
     }
 
     std::vector<uint8_t> voxel_inside(static_cast<size_t>(nx) * ny * nz, 0);
+
+    // Parallelized ray-cast interior classification (OpenMP)
+    #pragma omp parallel for schedule(dynamic)
     for (int k = 0; k < nz; ++k) {
         float z = min_z + (k + 0.5f) * dz;
         int bz = std::clamp(static_cast<int>(std::floor((z - min_z) / std::max(bin_dz, 1.0e-9f))), 0, nz_bins - 1);
+        std::vector<int> candidates;
+        std::vector<float> intersects;
+        std::vector<float> alt;
+        std::vector<float> clustered;
         for (int j = 0; j < ny; ++j) {
             float y = min_y + (j + 0.5f) * dy;
             int by = std::clamp(static_cast<int>(std::floor((y - min_y) / std::max(bin_dy, 1.0e-9f))), 0, ny_bins - 1);
-            std::vector<int> candidates;
+            candidates.clear();
             for (int cbz = std::max(0, bz - 1); cbz <= std::min(nz_bins - 1, bz + 1); ++cbz) {
                 for (int cby = std::max(0, by - 1); cby <= std::min(ny_bins - 1, by + 1); ++cby) {
                     const auto& b_tris = yz_bins[cby + cbz * ny_bins];
@@ -859,25 +911,23 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
                 }
                 if (out_hits.empty()) return;
                 std::sort(out_hits.begin(), out_hits.end());
-                std::vector<float> clustered;
+                clustered.clear();
                 const float eps_merge = std::max(1.0e-3f * dx, 1.0e-5f);
                 for (float xi : out_hits) {
                     if (clustered.empty() || (xi - clustered.back() > eps_merge)) {
                         clustered.push_back(xi);
                     }
                 }
-                out_hits = std::move(clustered);
+                out_hits.swap(clustered);
             };
 
-            std::vector<float> intersects;
             traceRay(y + 1.234e-4f * dy, z + 5.678e-4f * dz, intersects);
             if (intersects.size() % 2 != 0) {
                 const float offsets[4][2] = {{-0.05f*dy, 0.03f*dz}, {0.07f*dy, -0.04f*dz}, {-0.03f*dy, -0.06f*dz}, {0.06f*dy, 0.07f*dz}};
                 for (int oi = 0; oi < 4; ++oi) {
-                    std::vector<float> alt;
                     traceRay(y + offsets[oi][0], z + offsets[oi][1], alt);
                     if (!alt.empty() && alt.size() % 2 == 0) {
-                        intersects = std::move(alt);
+                        intersects.swap(alt);
                         break;
                     }
                 }
@@ -896,6 +946,143 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
         }
     }
 
+    // Exact conservative surface voxelization (Akenine-Moller 13-axis SAT Triangle-AABB overlap):
+    // Guarantees 100% watertight, pinhole-free STL surfaces regardless of triangle size, curvature,
+    // or sub-voxel wall thickness (e.g., 0.4 mm bullet jackets). Shifting each triangle by -eps_in
+    // along its outward normal keeps axis-aligned faces sitting on grid planes from bloating outward.
+    {
+        auto triIntersectsVoxelAABB = [](
+            const float v0[3], const float v1[3], const float v2[3],
+            float cx, float cy, float cz, float hx, float hy, float hz
+        ) -> bool {
+            const float u0[3] = { v0[0] - cx, v0[1] - cy, v0[2] - cz };
+            const float u1[3] = { v1[0] - cx, v1[1] - cy, v1[2] - cz };
+            const float u2[3] = { v2[0] - cx, v2[1] - cy, v2[2] - cz };
+
+            // 1. Box face normals (X, Y, Z)
+            if (std::min({u0[0], u1[0], u2[0]}) > hx || std::max({u0[0], u1[0], u2[0]}) < -hx) return false;
+            if (std::min({u0[1], u1[1], u2[1]}) > hy || std::max({u0[1], u1[1], u2[1]}) < -hy) return false;
+            if (std::min({u0[2], u1[2], u2[2]}) > hz || std::max({u0[2], u1[2], u2[2]}) < -hz) return false;
+
+            const float e[3][3] = {
+                { u1[0] - u0[0], u1[1] - u0[1], u1[2] - u0[2] },
+                { u2[0] - u1[0], u2[1] - u1[1], u2[2] - u1[2] },
+                { u0[0] - u2[0], u0[1] - u2[1], u0[2] - u2[2] }
+            };
+
+            // 2. Triangle plane normal
+            const float nx_p = e[0][1] * e[1][2] - e[0][2] * e[1][1];
+            const float ny_p = e[0][2] * e[1][0] - e[0][0] * e[1][2];
+            const float nz_p = e[0][0] * e[1][1] - e[0][1] * e[1][0];
+            const float r_plane = hx * std::abs(nx_p) + hy * std::abs(ny_p) + hz * std::abs(nz_p);
+            const float d_plane = std::abs(nx_p * u0[0] + ny_p * u0[1] + nz_p * u0[2]);
+            if (d_plane > r_plane) return false;
+
+            // 3. Nine edge cross-product axes (X, Y, Z) x e[m]
+            for (int m = 0; m < 3; ++m) {
+                const float ex = e[m][0], ey = e[m][1], ez = e[m][2];
+                // Axis X x e = (0, -ez, ey)
+                {
+                    const float p0 = -ez * u0[1] + ey * u0[2];
+                    const float p1 = -ez * u1[1] + ey * u1[2];
+                    const float p2 = -ez * u2[1] + ey * u2[2];
+                    const float r = hy * std::abs(ez) + hz * std::abs(ey);
+                    if (std::min({p0, p1, p2}) > r || std::max({p0, p1, p2}) < -r) return false;
+                }
+                // Axis Y x e = (ez, 0, -ex)
+                {
+                    const float p0 = ez * u0[0] - ex * u0[2];
+                    const float p1 = ez * u1[0] - ex * u1[2];
+                    const float p2 = ez * u2[0] - ex * u2[2];
+                    const float r = hx * std::abs(ez) + hz * std::abs(ex);
+                    if (std::min({p0, p1, p2}) > r || std::max({p0, p1, p2}) < -r) return false;
+                }
+                // Axis Z x e = (-ey, ex, 0)
+                {
+                    const float p0 = -ey * u0[0] + ex * u0[1];
+                    const float p1 = -ey * u1[0] + ex * u1[1];
+                    const float p2 = -ey * u2[0] + ex * u2[1];
+                    const float r = hx * std::abs(ey) + hy * std::abs(ex);
+                    if (std::min({p0, p1, p2}) > r || std::max({p0, p1, p2}) < -r) return false;
+                }
+            }
+            return true;
+        };
+
+        const float inv_dx = 1.0f / std::max(dx, 1.0e-9f);
+        const float inv_dy = 1.0f / std::max(dy, 1.0e-9f);
+        const float inv_dz = 1.0f / std::max(dz, 1.0e-9f);
+        const float hx = 0.4995f * dx;
+        const float hy = 0.4995f * dy;
+        const float hz = 0.4995f * dz;
+        const float eps_in = 1.0e-3f * std::min({dx, dy, dz});
+
+        for (const auto& tri : triangles) {
+            const float e1x = tri.v1.x - tri.v0.x, e1y = tri.v1.y - tri.v0.y, e1z = tri.v1.z - tri.v0.z;
+            const float e2x = tri.v2.x - tri.v0.x, e2y = tri.v2.y - tri.v0.y, e2z = tri.v2.z - tri.v0.z;
+            const float nx_t = e1y * e2z - e1z * e2y;
+            const float ny_t = e1z * e2x - e1x * e2z;
+            const float nz_t = e1x * e2y - e1y * e2x;
+            const float nlen = std::sqrt(nx_t * nx_t + ny_t * ny_t + nz_t * nz_t);
+            float sx_in = 0.0f, sy_in = 0.0f, sz_in = 0.0f;
+            if (nlen > 1.0e-12f) {
+                sx_in = -eps_in * (nx_t / nlen);
+                sy_in = -eps_in * (ny_t / nlen);
+                sz_in = -eps_in * (nz_t / nlen);
+            }
+            const float v0[3] = { tri.v0.x + sx_in, tri.v0.y + sy_in, tri.v0.z + sz_in };
+            const float v1[3] = { tri.v1.x + sx_in, tri.v1.y + sy_in, tri.v1.z + sz_in };
+            const float v2[3] = { tri.v2.x + sx_in, tri.v2.y + sy_in, tri.v2.z + sz_in };
+
+            const float t_min_x = std::min({v0[0], v1[0], v2[0]});
+            const float t_max_x = std::max({v0[0], v1[0], v2[0]});
+            const float t_min_y = std::min({v0[1], v1[1], v2[1]});
+            const float t_max_y = std::max({v0[1], v1[1], v2[1]});
+            const float t_min_z = std::min({v0[2], v1[2], v2[2]});
+            const float t_max_z = std::max({v0[2], v1[2], v2[2]});
+
+            const int ix0 = std::clamp(static_cast<int>(std::floor((t_min_x - min_x) * inv_dx)), 0, nx - 1);
+            const int ix1 = std::clamp(static_cast<int>(std::floor((t_max_x - min_x) * inv_dx)), 0, nx - 1);
+            const int iy0 = std::clamp(static_cast<int>(std::floor((t_min_y - min_y) * inv_dy)), 0, ny - 1);
+            const int iy1 = std::clamp(static_cast<int>(std::floor((t_max_y - min_y) * inv_dy)), 0, ny - 1);
+            const int iz0 = std::clamp(static_cast<int>(std::floor((t_min_z - min_z) * inv_dz)), 0, nz - 1);
+            const int iz1 = std::clamp(static_cast<int>(std::floor((t_max_z - min_z) * inv_dz)), 0, nz - 1);
+
+            for (int iz = iz0; iz <= iz1; ++iz) {
+                const float cz = min_z + (static_cast<float>(iz) + 0.5f) * dz;
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    const float cy = min_y + (static_cast<float>(iy) + 0.5f) * dy;
+                    const size_t row_base = (static_cast<size_t>(iz) * ny + iy) * nx;
+                    for (int ix = ix0; ix <= ix1; ++ix) {
+                        if (voxel_inside[row_base + ix]) continue;
+                        const float cx = min_x + (static_cast<float>(ix) + 0.5f) * dx;
+                        if (triIntersectsVoxelAABB(v0, v1, v2, cx, cy, cz, hx, hy, hz)) {
+                            voxel_inside[row_base + ix] = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shared-grid occupancy deduplication (prevents overlapping co-grid parts such as jacket vs core)
+    if (use_shared_lattice && shared_grid_id >= 0) {
+        for (int k = 0; k < nz; ++k) {
+            for (int j = 0; j < ny; ++j) {
+                for (int i = 0; i < nx; ++i) {
+                    size_t idx = (static_cast<size_t>(k) * ny + j) * nx + i;
+                    if (!voxel_inside[idx]) continue;
+                    uint64_t key = packSharedVoxelKey(shared_grid_id, g_i0 + i, g_j0 + j, g_k0 + k);
+                    if (m_shared_voxel_occupied.find(key) != m_shared_voxel_occupied.end()) {
+                        voxel_inside[idx] = 0;
+                    } else {
+                        m_shared_voxel_occupied.emplace(key, static_cast<uint8_t>(1));
+                    }
+                }
+            }
+        }
+    }
+
     int mat_id = static_cast<int>(m_material_tables.size());
     m_material_tables.push_back(material);
     int part_id = m_next_part_id++;
@@ -906,12 +1093,13 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
 
     const int num_nodes_x = nx + 1;
     const int num_nodes_y = ny + 1;
-    const int num_nodes_z = nz + 1;
-    std::vector<int> grid_to_node(static_cast<size_t>(num_nodes_x) * num_nodes_y * num_nodes_z, -1);
+    const size_t plane_node_count = static_cast<size_t>(num_nodes_x) * static_cast<size_t>(num_nodes_y);
+    std::vector<int> plane_curr(plane_node_count, -1);
+    std::vector<int> plane_next(plane_node_count, -1);
 
-    auto getOrCreateGridNode = [&](int gi, int gj, int gk) -> int {
-        size_t g_idx = (static_cast<size_t>(gk) * num_nodes_y + gj) * num_nodes_x + gi;
-        if (grid_to_node[g_idx] >= 0) return grid_to_node[g_idx];
+    auto getOrCreatePlaneNode = [&](std::vector<int>& plane, int gi, int gj, int gk) -> int {
+        size_t p_idx = static_cast<size_t>(gj) * num_nodes_x + gi;
+        if (plane[p_idx] >= 0) return plane[p_idx];
         FEMNode3D<T> node{};
         node.x[0] = static_cast<T>(min_x + gi * dx);
         node.x[1] = static_cast<T>(min_y + gj * dy);
@@ -930,7 +1118,7 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
         }
         int nid = static_cast<int>(m_nodes.size());
         m_nodes.push_back(node);
-        grid_to_node[g_idx] = nid;
+        plane[p_idx] = nid;
         return nid;
     };
 
@@ -948,14 +1136,14 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
             for (int i = 0; i < nx; ++i) {
                 if (!voxel_inside[(static_cast<size_t>(k) * ny + j) * nx + i]) continue;
                 int h_nodes[8] = {
-                    getOrCreateGridNode(i,     j,     k),
-                    getOrCreateGridNode(i + 1, j,     k),
-                    getOrCreateGridNode(i + 1, j + 1, k),
-                    getOrCreateGridNode(i,     j + 1, k),
-                    getOrCreateGridNode(i,     j,     k + 1),
-                    getOrCreateGridNode(i + 1, j,     k + 1),
-                    getOrCreateGridNode(i + 1, j + 1, k + 1),
-                    getOrCreateGridNode(i,     j + 1, k + 1)
+                    getOrCreatePlaneNode(plane_curr, i,     j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j + 1, k),
+                    getOrCreatePlaneNode(plane_curr, i,     j + 1, k),
+                    getOrCreatePlaneNode(plane_next, i,     j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j + 1, k + 1),
+                    getOrCreatePlaneNode(plane_next, i,     j + 1, k + 1)
                 };
                 if (use_tet4) {
                     for (int t = 0; t < 6; ++t) {
@@ -1015,12 +1203,537 @@ void FEMSolver3D<T>::addSTLMesh(const std::string& stl_filepath, int nx, int ny,
                 }
             }
         }
+        plane_curr.swap(plane_next);
+        std::fill(plane_next.begin(), plane_next.end(), -1);
     }
 
     m_surface_facets_dirty = true;
     computeLumpedMasses();
     extractBoundaryFacets();
     ensureGaussPointHistory();
+}
+
+template <typename T>
+void FEMSolver3D<T>::addVoxelizedCylinderMesh(
+    T pos_x, T pos_y, T pos_z, T radius, T inner_radius, T height,
+    T rot_x, T rot_y, T rot_z,
+    T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z,
+    const MaterialTable3D& material, T vel_x, T vel_y, T vel_z,
+    bool use_tet4, const std::string& boundary_condition, int shared_grid_id
+) {
+    if (radius <= static_cast<T>(1.0e-9f) || height <= static_cast<T>(1.0e-9f)) return;
+    const float r_out = static_cast<float>(radius);
+    const float r_in = std::max(0.0f, static_cast<float>(inner_radius));
+    const float r_out_sq = r_out * r_out;
+    const float r_in_sq = r_in * r_in;
+    const float half_h = 0.5f * static_cast<float>(height);
+    const float cx = static_cast<float>(pos_x);
+    const float cy = static_cast<float>(pos_y);
+    const float cz = static_cast<float>(pos_z);
+
+    // Precompute inverse ZYX Euler rotation matrix (world -> local cylinder frame)
+    const float deg2rad = 3.14159265358979323846f / 180.0f;
+    const float rx = static_cast<float>(rot_x) * deg2rad;
+    const float ry = static_cast<float>(rot_y) * deg2rad;
+    const float rz = static_cast<float>(rot_z) * deg2rad;
+    const float cxr = std::cos(rx), sxr = std::sin(rx);
+    const float cyr = std::cos(ry), syr = std::sin(ry);
+    const float czr = std::cos(rz), szr = std::sin(rz);
+    // R = Rz * Ry * Rx; R^T transforms world offset -> local frame
+    const float R00 = czr * cyr,                      R01 = czr * syr * sxr - szr * cxr, R02 = czr * syr * cxr + szr * sxr;
+    const float R10 = szr * cyr,                      R11 = szr * syr * sxr + czr * cxr, R12 = szr * syr * cxr - czr * sxr;
+    const float R20 = -syr,                           R21 = cyr * sxr,                   R22 = cyr * cxr;
+
+    // Conservative rotated bounding box extents around (cx, cy, cz)
+    const float ex = std::abs(R00) * r_out + std::abs(R01) * r_out + std::abs(R02) * half_h;
+    const float ey = std::abs(R10) * r_out + std::abs(R11) * r_out + std::abs(R12) * half_h;
+    const float ez = std::abs(R20) * r_out + std::abs(R21) * r_out + std::abs(R22) * half_h;
+
+    const bool use_shared_lattice = (voxel_size > static_cast<T>(1.0e-9f));
+    const float h = use_shared_lattice ? static_cast<float>(voxel_size) : (2.0f * r_out / 16.0f);
+    const float ox = use_shared_lattice ? static_cast<float>(voxel_origin_x) : (cx - ex);
+    const float oy = use_shared_lattice ? static_cast<float>(voxel_origin_y) : (cy - ey);
+    const float oz = use_shared_lattice ? static_cast<float>(voxel_origin_z) : (cz - ez);
+
+    int64_t g_i0 = static_cast<int64_t>(std::floor((cx - ex - ox) / h));
+    int64_t g_j0 = static_cast<int64_t>(std::floor((cy - ey - oy) / h));
+    int64_t g_k0 = static_cast<int64_t>(std::floor((cz - ez - oz) / h));
+    int64_t g_i1 = static_cast<int64_t>(std::ceil((cx + ex - ox) / h));
+    int64_t g_j1 = static_cast<int64_t>(std::ceil((cy + ey - oy) / h));
+    int64_t g_k1 = static_cast<int64_t>(std::ceil((cz + ez - oz) / h));
+
+    int nx = std::clamp(static_cast<int>(g_i1 - g_i0), 1, 2048);
+    int ny = std::clamp(static_cast<int>(g_j1 - g_j0), 1, 2048);
+    int nz = std::clamp(static_cast<int>(g_k1 - g_k0), 1, 2048);
+    const float min_x = ox + static_cast<float>(g_i0) * h;
+    const float min_y = oy + static_cast<float>(g_j0) * h;
+    const float min_z = oz + static_cast<float>(g_k0) * h;
+
+    int mat_id = static_cast<int>(m_material_tables.size());
+    m_material_tables.push_back(material);
+    int part_id = m_next_part_id++;
+    T cd = computeDilatationalWaveSpeed<T>(material);
+
+    bool is_fixed_base = (boundary_condition == "Fixed Base" || boundary_condition == "Clamped" || boundary_condition == "FixedBase");
+    bool is_fixed_entire = (boundary_condition == "Fixed Entire" || boundary_condition == "FixedEntire" || boundary_condition == "Encastre");
+
+    const int num_nodes_x = nx + 1;
+    const int num_nodes_y = ny + 1;
+    const size_t plane_node_count = static_cast<size_t>(num_nodes_x) * static_cast<size_t>(num_nodes_y);
+    std::vector<int> plane_curr(plane_node_count, -1);
+    std::vector<int> plane_next(plane_node_count, -1);
+
+    auto getOrCreatePlaneNode = [&](std::vector<int>& plane, int gi, int gj, int gk) -> int {
+        size_t p_idx = static_cast<size_t>(gj) * num_nodes_x + gi;
+        if (plane[p_idx] >= 0) return plane[p_idx];
+        FEMNode3D<T> node{};
+        node.x[0] = static_cast<T>(min_x + gi * h);
+        node.x[1] = static_cast<T>(min_y + gj * h);
+        node.x[2] = static_cast<T>(min_z + gk * h);
+        node.x0[0] = node.x[0]; node.x0[1] = node.x[1]; node.x0[2] = node.x[2];
+        node.v[0] = vel_x; node.v[1] = vel_y; node.v[2] = vel_z;
+        if (is_fixed_entire || (is_fixed_base && gk == 0)) {
+            node.is_fixed[0] = node.is_fixed[1] = node.is_fixed[2] = true;
+        }
+        int nid = static_cast<int>(m_nodes.size());
+        m_nodes.push_back(node);
+        plane[p_idx] = nid;
+        return nid;
+    };
+
+    static const int FREUDENTHAL_TETS[6][4] = {
+        {0, 1, 2, 6}, {0, 1, 6, 5}, {0, 2, 3, 6},
+        {0, 3, 7, 6}, {0, 4, 5, 6}, {0, 7, 4, 6}
+    };
+
+    for (int k = 0; k < nz; ++k) {
+        const float wz = min_z + (k + 0.5f) * h - cz;
+        for (int j = 0; j < ny; ++j) {
+            const float wy = min_y + (j + 0.5f) * h - cy;
+            for (int i = 0; i < nx; ++i) {
+                const float wx = min_x + (i + 0.5f) * h - cx;
+                // Local coordinates = R^T * (wx, wy, wz)
+                const float lx = R00 * wx + R10 * wy + R20 * wz;
+                const float ly = R01 * wx + R11 * wy + R21 * wz;
+                const float lz = R02 * wx + R12 * wy + R22 * wz;
+                const float r2 = lx * lx + ly * ly;
+                if (!(std::abs(lz) <= half_h && r2 <= r_out_sq && (r_in <= 0.0f || r2 >= r_in_sq))) continue;
+                if (use_shared_lattice && shared_grid_id >= 0) {
+                    uint64_t key = packSharedVoxelKey(shared_grid_id, g_i0 + i, g_j0 + j, g_k0 + k);
+                    if (m_shared_voxel_occupied.find(key) != m_shared_voxel_occupied.end()) continue;
+                    m_shared_voxel_occupied.emplace(key, static_cast<uint8_t>(1));
+                }
+                int h_nodes[8] = {
+                    getOrCreatePlaneNode(plane_curr, i,     j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j + 1, k),
+                    getOrCreatePlaneNode(plane_curr, i,     j + 1, k),
+                    getOrCreatePlaneNode(plane_next, i,     j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j + 1, k + 1),
+                    getOrCreatePlaneNode(plane_next, i,     j + 1, k + 1)
+                };
+                if (use_tet4) {
+                    for (int t = 0; t < 6; ++t) {
+                        FEMElement3D<T> tet{};
+                        int n0 = h_nodes[FREUDENTHAL_TETS[t][0]];
+                        int n1 = h_nodes[FREUDENTHAL_TETS[t][1]];
+                        int n2 = h_nodes[FREUDENTHAL_TETS[t][2]];
+                        int n3 = h_nodes[FREUDENTHAL_TETS[t][3]];
+                        T x_tet[4][3] = {
+                            {m_nodes[n0].x[0], m_nodes[n0].x[1], m_nodes[n0].x[2]},
+                            {m_nodes[n1].x[0], m_nodes[n1].x[1], m_nodes[n1].x[2]},
+                            {m_nodes[n2].x[0], m_nodes[n2].x[1], m_nodes[n2].x[2]},
+                            {m_nodes[n3].x[0], m_nodes[n3].x[1], m_nodes[n3].x[2]}
+                        };
+                        T v_signed = computeTet4SignedVolume(x_tet);
+                        if (v_signed < static_cast<T>(0.0f)) {
+                            std::swap(n2, n3);
+                            std::swap(x_tet[2][0], x_tet[3][0]);
+                            std::swap(x_tet[2][1], x_tet[3][1]);
+                            std::swap(x_tet[2][2], x_tet[3][2]);
+                            v_signed = -v_signed;
+                        }
+                        tet.node_ids[0] = n0; tet.node_ids[1] = n1; tet.node_ids[2] = n2; tet.node_ids[3] = n3;
+                        tet.node_ids[4] = n3; tet.node_ids[5] = n3; tet.node_ids[6] = n3; tet.node_ids[7] = n3;
+                        tet.mat_id = mat_id;
+                        tet.part_id = part_id;
+                        std::memset(tet.F, 0, sizeof(tet.F));
+                        tet.F[0][0] = static_cast<T>(1.0f); tet.F[1][1] = static_cast<T>(1.0f); tet.F[2][2] = static_cast<T>(1.0f);
+                        std::memset(tet.sigma, 0, sizeof(tet.sigma));
+                        std::memset(tet.s_dev, 0, sizeof(tet.s_dev));
+                        tet.V0 = std::max(v_signed, static_cast<T>(1.0e-18f));
+                        tet.V = tet.V0;
+                        T L_e = computeTet4CharacteristicLength(x_tet, tet.V0);
+                        tet.dt0 = L_e / cd;
+                        m_elements.push_back(tet);
+                    }
+                } else {
+                    FEMElement3D<T> hex{};
+                    for (int n = 0; n < 8; ++n) hex.node_ids[n] = h_nodes[n];
+                    hex.mat_id = mat_id;
+                    hex.part_id = part_id;
+                    std::memset(hex.F, 0, sizeof(hex.F));
+                    hex.F[0][0] = static_cast<T>(1.0f); hex.F[1][1] = static_cast<T>(1.0f); hex.F[2][2] = static_cast<T>(1.0f);
+                    std::memset(hex.sigma, 0, sizeof(hex.sigma));
+                    std::memset(hex.s_dev, 0, sizeof(hex.s_dev));
+                    hex.V0 = static_cast<T>(h * h * h);
+                    hex.V = hex.V0;
+                    T x_n[8][3];
+                    for (int n = 0; n < 8; ++n) {
+                        x_n[n][0] = m_nodes[h_nodes[n]].x[0];
+                        x_n[n][1] = m_nodes[h_nodes[n]].x[1];
+                        x_n[n][2] = m_nodes[h_nodes[n]].x[2];
+                    }
+                    T L_e = computeHex8CharacteristicLength(x_n, hex.V0);
+                    hex.dt0 = L_e / cd;
+                    m_elements.push_back(hex);
+                }
+            }
+        }
+        plane_curr.swap(plane_next);
+        std::fill(plane_next.begin(), plane_next.end(), -1);
+    }
+
+    m_surface_facets_dirty = true;
+    computeLumpedMasses();
+    extractBoundaryFacets();
+    ensureGaussPointHistory();
+}
+
+template <typename T>
+void FEMSolver3D<T>::addVoxelizedSphereMesh(
+    T pos_x, T pos_y, T pos_z, T radius, T inner_radius,
+    T voxel_size, T voxel_origin_x, T voxel_origin_y, T voxel_origin_z,
+    const MaterialTable3D& material, T vel_x, T vel_y, T vel_z,
+    bool use_tet4, const std::string& boundary_condition, int shared_grid_id
+) {
+    if (radius <= static_cast<T>(1.0e-9f)) return;
+    const float r_out = static_cast<float>(radius);
+    const float r_in = std::max(0.0f, static_cast<float>(inner_radius));
+    const float r_out_sq = r_out * r_out;
+    const float r_in_sq = r_in * r_in;
+    const float cx = static_cast<float>(pos_x);
+    const float cy = static_cast<float>(pos_y);
+    const float cz = static_cast<float>(pos_z);
+
+    const bool use_shared_lattice = (shared_grid_id >= 0 && voxel_size > static_cast<T>(1.0e-9f));
+    const float h = (voxel_size > static_cast<T>(1.0e-9f)) ? static_cast<float>(voxel_size) : (2.0f * r_out / 16.0f);
+    const float ox = use_shared_lattice ? static_cast<float>(voxel_origin_x) : (cx - r_out);
+    const float oy = use_shared_lattice ? static_cast<float>(voxel_origin_y) : (cy - r_out);
+    const float oz = use_shared_lattice ? static_cast<float>(voxel_origin_z) : (cz - r_out);
+
+    int64_t g_i0 = static_cast<int64_t>(std::floor((cx - r_out - ox) / h));
+    int64_t g_j0 = static_cast<int64_t>(std::floor((cy - r_out - oy) / h));
+    int64_t g_k0 = static_cast<int64_t>(std::floor((cz - r_out - oz) / h));
+    int64_t g_i1 = static_cast<int64_t>(std::ceil((cx + r_out - ox) / h));
+    int64_t g_j1 = static_cast<int64_t>(std::ceil((cy + r_out - oy) / h));
+    int64_t g_k1 = static_cast<int64_t>(std::ceil((cz + r_out - oz) / h));
+
+    int nx = std::clamp(static_cast<int>(g_i1 - g_i0), 1, 2048);
+    int ny = std::clamp(static_cast<int>(g_j1 - g_j0), 1, 2048);
+    int nz = std::clamp(static_cast<int>(g_k1 - g_k0), 1, 2048);
+    const float min_x = ox + static_cast<float>(g_i0) * h;
+    const float min_y = oy + static_cast<float>(g_j0) * h;
+    const float min_z = oz + static_cast<float>(g_k0) * h;
+
+    int mat_id = static_cast<int>(m_material_tables.size());
+    m_material_tables.push_back(material);
+    int part_id = m_next_part_id++;
+    T cd = computeDilatationalWaveSpeed<T>(material);
+
+    bool is_fixed_base = (boundary_condition == "Fixed Base" || boundary_condition == "Clamped" || boundary_condition == "FixedBase");
+    bool is_fixed_entire = (boundary_condition == "Fixed Entire" || boundary_condition == "FixedEntire" || boundary_condition == "Encastre");
+
+    const int num_nodes_x = nx + 1;
+    const int num_nodes_y = ny + 1;
+    const size_t plane_node_count = static_cast<size_t>(num_nodes_x) * static_cast<size_t>(num_nodes_y);
+    std::vector<int> plane_curr(plane_node_count, -1);
+    std::vector<int> plane_next(plane_node_count, -1);
+
+    auto getOrCreatePlaneNode = [&](std::vector<int>& plane, int gi, int gj, int gk) -> int {
+        size_t p_idx = static_cast<size_t>(gj) * num_nodes_x + gi;
+        if (plane[p_idx] >= 0) return plane[p_idx];
+        FEMNode3D<T> node{};
+        node.x[0] = static_cast<T>(min_x + gi * h);
+        node.x[1] = static_cast<T>(min_y + gj * h);
+        node.x[2] = static_cast<T>(min_z + gk * h);
+        node.x0[0] = node.x[0]; node.x0[1] = node.x[1]; node.x0[2] = node.x[2];
+        node.v[0] = vel_x; node.v[1] = vel_y; node.v[2] = vel_z;
+        if (is_fixed_entire || (is_fixed_base && gk == 0)) {
+            node.is_fixed[0] = node.is_fixed[1] = node.is_fixed[2] = true;
+        }
+        int nid = static_cast<int>(m_nodes.size());
+        m_nodes.push_back(node);
+        plane[p_idx] = nid;
+        return nid;
+    };
+
+    static const int FREUDENTHAL_TETS[6][4] = {
+        {0, 1, 2, 6}, {0, 1, 6, 5}, {0, 2, 3, 6},
+        {0, 3, 7, 6}, {0, 4, 5, 6}, {0, 7, 4, 6}
+    };
+
+    for (int k = 0; k < nz; ++k) {
+        float z = min_z + (k + 0.5f) * h - cz;
+        for (int j = 0; j < ny; ++j) {
+            float y = min_y + (j + 0.5f) * h - cy;
+            for (int i = 0; i < nx; ++i) {
+                float x = min_x + (i + 0.5f) * h - cx;
+                float r2 = x * x + y * y + z * z;
+                if (!(r2 <= r_out_sq && (r_in <= 0.0f || r2 >= r_in_sq))) continue;
+                if (use_shared_lattice && shared_grid_id >= 0) {
+                    uint64_t key = packSharedVoxelKey(shared_grid_id, g_i0 + i, g_j0 + j, g_k0 + k);
+                    if (m_shared_voxel_occupied.find(key) != m_shared_voxel_occupied.end()) continue;
+                    m_shared_voxel_occupied.emplace(key, static_cast<uint8_t>(1));
+                }
+                int h_nodes[8] = {
+                    getOrCreatePlaneNode(plane_curr, i,     j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j,     k),
+                    getOrCreatePlaneNode(plane_curr, i + 1, j + 1, k),
+                    getOrCreatePlaneNode(plane_curr, i,     j + 1, k),
+                    getOrCreatePlaneNode(plane_next, i,     j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j,     k + 1),
+                    getOrCreatePlaneNode(plane_next, i + 1, j + 1, k + 1),
+                    getOrCreatePlaneNode(plane_next, i,     j + 1, k + 1)
+                };
+                if (use_tet4) {
+                    for (int t = 0; t < 6; ++t) {
+                        FEMElement3D<T> tet{};
+                        int n0 = h_nodes[FREUDENTHAL_TETS[t][0]];
+                        int n1 = h_nodes[FREUDENTHAL_TETS[t][1]];
+                        int n2 = h_nodes[FREUDENTHAL_TETS[t][2]];
+                        int n3 = h_nodes[FREUDENTHAL_TETS[t][3]];
+                        T x_tet[4][3] = {
+                            {m_nodes[n0].x[0], m_nodes[n0].x[1], m_nodes[n0].x[2]},
+                            {m_nodes[n1].x[0], m_nodes[n1].x[1], m_nodes[n1].x[2]},
+                            {m_nodes[n2].x[0], m_nodes[n2].x[1], m_nodes[n2].x[2]},
+                            {m_nodes[n3].x[0], m_nodes[n3].x[1], m_nodes[n3].x[2]}
+                        };
+                        T v_signed = computeTet4SignedVolume(x_tet);
+                        if (v_signed < static_cast<T>(0.0f)) {
+                            std::swap(n2, n3);
+                            std::swap(x_tet[2][0], x_tet[3][0]);
+                            std::swap(x_tet[2][1], x_tet[3][1]);
+                            std::swap(x_tet[2][2], x_tet[3][2]);
+                            v_signed = -v_signed;
+                        }
+                        tet.node_ids[0] = n0; tet.node_ids[1] = n1; tet.node_ids[2] = n2; tet.node_ids[3] = n3;
+                        tet.node_ids[4] = n3; tet.node_ids[5] = n3; tet.node_ids[6] = n3; tet.node_ids[7] = n3;
+                        tet.mat_id = mat_id;
+                        tet.part_id = part_id;
+                        std::memset(tet.F, 0, sizeof(tet.F));
+                        tet.F[0][0] = static_cast<T>(1.0f); tet.F[1][1] = static_cast<T>(1.0f); tet.F[2][2] = static_cast<T>(1.0f);
+                        tet.V0 = std::max(v_signed, static_cast<T>(1.0e-18f));
+                        tet.V = tet.V0;
+                        tet.dt0 = computeTet4CharacteristicLength(x_tet, tet.V0) / cd;
+                        m_elements.push_back(tet);
+                    }
+                } else {
+                    FEMElement3D<T> hex{};
+                    for (int n = 0; n < 8; ++n) hex.node_ids[n] = h_nodes[n];
+                    hex.mat_id = mat_id;
+                    hex.part_id = part_id;
+                    std::memset(hex.F, 0, sizeof(hex.F));
+                    hex.F[0][0] = static_cast<T>(1.0f); hex.F[1][1] = static_cast<T>(1.0f); hex.F[2][2] = static_cast<T>(1.0f);
+                    hex.V0 = static_cast<T>(h * h * h);
+                    hex.V = hex.V0;
+                    T x_n[8][3];
+                    for (int n = 0; n < 8; ++n) {
+                        x_n[n][0] = m_nodes[h_nodes[n]].x[0];
+                        x_n[n][1] = m_nodes[h_nodes[n]].x[1];
+                        x_n[n][2] = m_nodes[h_nodes[n]].x[2];
+                    }
+                    hex.dt0 = computeHex8CharacteristicLength(x_n, hex.V0) / cd;
+                    m_elements.push_back(hex);
+                }
+            }
+        }
+        plane_curr.swap(plane_next);
+        std::fill(plane_next.begin(), plane_next.end(), -1);
+    }
+
+    m_surface_facets_dirty = true;
+    computeLumpedMasses();
+    extractBoundaryFacets();
+    ensureGaussPointHistory();
+}
+
+template <typename T>
+void FEMSolver3D<T>::addGradedBoxMesh(
+    int nx, int ny, int nz, T lx, T ly, T lz, T pos_x, T pos_y, T pos_z,
+    T fine_dx, T impact_radius, const MaterialTable3D& material,
+    T vel_x, T vel_y, T vel_z, const std::string& boundary_condition,
+    T rot_x, T rot_y, T rot_z
+) {
+    if (fine_dx <= static_cast<T>(0.0f) || impact_radius <= static_cast<T>(0.0f)) {
+        addStructuredBoxMesh(nx, ny, nz, lx, ly, lz, pos_x, pos_y, pos_z, material, vel_x, vel_y, vel_z, boundary_condition, rot_x, rot_y, rot_z);
+        return;
+    }
+
+    // Build 1D symmetric graded coordinate array along an axis of length L
+    auto buildGradedAxis = [&](T L, int n_hint) -> std::vector<T> {
+        const T half_L = static_cast<T>(0.5f) * L;
+        const T r_core = std::min(impact_radius, half_L);
+        const T h_fine = std::max(fine_dx, L / static_cast<T>(512.0f));
+        const T h_max = std::max(h_fine, L / static_cast<T>(std::max(n_hint, 2)));
+        const T stretch = static_cast<T>(1.15f);
+
+        std::vector<T> pos_half;
+        pos_half.push_back(static_cast<T>(0.0f));
+        T x = static_cast<T>(0.0f);
+        T h = h_fine;
+        while (x < half_L - static_cast<T>(1.0e-7f) * L && pos_half.size() < 256) {
+            if (x >= r_core) {
+                h = std::min(h * stretch, h_max);
+            }
+            T next_x = x + h;
+            if (next_x >= half_L - static_cast<T>(0.25f) * h) {
+                pos_half.push_back(half_L);
+                break;
+            }
+            pos_half.push_back(next_x);
+            x = next_x;
+        }
+        if (pos_half.back() < half_L) pos_half.push_back(half_L);
+
+        std::vector<T> coords;
+        coords.reserve(pos_half.size() * 2 - 1);
+        for (int idx = static_cast<int>(pos_half.size()) - 1; idx >= 1; --idx) {
+            coords.push_back(-pos_half[idx]);
+        }
+        for (size_t idx = 0; idx < pos_half.size(); ++idx) {
+            coords.push_back(pos_half[idx]);
+        }
+        return coords;
+    };
+
+    std::vector<T> xs = buildGradedAxis(lx, nx);
+    std::vector<T> ys = buildGradedAxis(ly, ny);
+    std::vector<T> zs = buildGradedAxis(lz, nz);
+
+    const int n_ex = static_cast<int>(xs.size()) - 1;
+    const int n_ey = static_cast<int>(ys.size()) - 1;
+    const int n_ez = static_cast<int>(zs.size()) - 1;
+    if (n_ex <= 0 || n_ey <= 0 || n_ez <= 0) return;
+
+    int mat_id = static_cast<int>(m_material_tables.size());
+    m_material_tables.push_back(material);
+    int base_node_idx = static_cast<int>(m_nodes.size());
+    int base_elem_idx = static_cast<int>(m_elements.size());
+    int part_id = m_next_part_id++;
+
+    bool is_fixed_base = (boundary_condition == "Fixed Base" || boundary_condition == "Clamped" || boundary_condition == "FixedBase");
+    bool is_fixed_entire = (boundary_condition == "Fixed Entire" || boundary_condition == "FixedEntire" || boundary_condition == "Encastre");
+
+    constexpr T deg2rad = static_cast<T>(3.14159265358979323846 / 180.0);
+    T cx_r = std::cos(rot_x * deg2rad), sx_r = std::sin(rot_x * deg2rad);
+    T cy_r = std::cos(rot_y * deg2rad), sy_r = std::sin(rot_y * deg2rad);
+    T cz_r = std::cos(rot_z * deg2rad), sz_r = std::sin(rot_z * deg2rad);
+
+    const int nnx = n_ex + 1;
+    const int nny = n_ey + 1;
+    const int nnz = n_ez + 1;
+
+    for (int k = 0; k < nnz; ++k) {
+        for (int j = 0; j < nny; ++j) {
+            for (int i = 0; i < nnx; ++i) {
+                T lx_c = xs[i], ly_c = ys[j], lz_c = zs[k];
+                // R_z * R_y * R_x
+                T y1 = ly_c * cx_r - lz_c * sx_r;
+                T z1 = ly_c * sx_r + lz_c * cx_r;
+                T x2 = lx_c * cy_r + z1 * sy_r;
+                T z2 = -lx_c * sy_r + z1 * cy_r;
+                T x3 = x2 * cz_r - y1 * sz_r;
+                T y3 = x2 * sz_r + y1 * cz_r;
+
+                FEMNode3D<T> node{};
+                node.x[0] = pos_x + x3;
+                node.x[1] = pos_y + y3;
+                node.x[2] = pos_z + z2;
+                node.x0[0] = node.x[0]; node.x0[1] = node.x[1]; node.x0[2] = node.x[2];
+                node.v[0] = vel_x; node.v[1] = vel_y; node.v[2] = vel_z;
+                if (is_fixed_entire || (is_fixed_base && k == 0)) {
+                    node.is_fixed[0] = node.is_fixed[1] = node.is_fixed[2] = true;
+                }
+                m_nodes.push_back(node);
+            }
+        }
+    }
+
+    auto nodeId = [&](int i, int j, int k) {
+        return base_node_idx + (k * nny + j) * nnx + i;
+    };
+
+    T cd = computeDilatationalWaveSpeed<T>(material);
+    for (int k = 0; k < n_ez; ++k) {
+        for (int j = 0; j < n_ey; ++j) {
+            for (int i = 0; i < n_ex; ++i) {
+                FEMElement3D<T> elem{};
+                elem.node_ids[0] = nodeId(i,     j,     k);
+                elem.node_ids[1] = nodeId(i + 1, j,     k);
+                elem.node_ids[2] = nodeId(i + 1, j + 1, k);
+                elem.node_ids[3] = nodeId(i,     j + 1, k);
+                elem.node_ids[4] = nodeId(i,     j,     k + 1);
+                elem.node_ids[5] = nodeId(i + 1, j,     k + 1);
+                elem.node_ids[6] = nodeId(i + 1, j + 1, k + 1);
+                elem.node_ids[7] = nodeId(i,     j + 1, k + 1);
+                elem.mat_id = mat_id;
+                elem.part_id = part_id;
+                std::memset(elem.F, 0, sizeof(elem.F));
+                elem.F[0][0] = static_cast<T>(1.0f); elem.F[1][1] = static_cast<T>(1.0f); elem.F[2][2] = static_cast<T>(1.0f);
+                T x_nodes[8][3];
+                for (int n = 0; n < 8; ++n) {
+                    x_nodes[n][0] = m_nodes[elem.node_ids[n]].x[0];
+                    x_nodes[n][1] = m_nodes[elem.node_ids[n]].x[1];
+                    x_nodes[n][2] = m_nodes[elem.node_ids[n]].x[2];
+                }
+                T B[6][24], detJ;
+                computeHex8BMatrix(x_nodes, B, detJ);
+                elem.V0 = std::abs(detJ) * static_cast<T>(8.0f);
+                elem.V = elem.V0;
+                elem.dt0 = computeHex8CharacteristicLength(x_nodes, elem.V0) / cd;
+                m_elements.push_back(elem);
+            }
+        }
+    }
+
+    (void)base_elem_idx;
+    m_surface_facets_dirty = true;
+    computeLumpedMasses();
+    extractBoundaryFacets();
+    ensureGaussPointHistory();
+}
+
+template <typename T>
+void FEMSolver3D<T>::applyAngularVelocityToNodeRange(size_t start_node, size_t end_node, T omega_x, T omega_y, T omega_z) {
+    if (start_node >= m_nodes.size() || start_node >= end_node) return;
+    if (std::abs(omega_x) < static_cast<T>(1.0e-12f) &&
+        std::abs(omega_y) < static_cast<T>(1.0e-12f) &&
+        std::abs(omega_z) < static_cast<T>(1.0e-12f)) return;
+
+    end_node = std::min(end_node, m_nodes.size());
+    T cx = static_cast<T>(0.0f), cy = static_cast<T>(0.0f), cz = static_cast<T>(0.0f);
+    T m_sum = static_cast<T>(0.0f);
+    for (size_t i = start_node; i < end_node; ++i) {
+        T w = (m_nodes[i].m > static_cast<T>(0.0f)) ? m_nodes[i].m : static_cast<T>(1.0f);
+        cx += w * m_nodes[i].x[0];
+        cy += w * m_nodes[i].x[1];
+        cz += w * m_nodes[i].x[2];
+        m_sum += w;
+    }
+    if (m_sum <= static_cast<T>(0.0f)) return;
+    cx /= m_sum; cy /= m_sum; cz /= m_sum;
+
+    for (size_t i = start_node; i < end_node; ++i) {
+        auto& n = m_nodes[i];
+        T rx = n.x[0] - cx;
+        T ry = n.x[1] - cy;
+        T rz = n.x[2] - cz;
+        if (!n.is_fixed[0]) n.v[0] += (omega_y * rz - omega_z * ry);
+        if (!n.is_fixed[1]) n.v[1] += (omega_z * rx - omega_x * rz);
+        if (!n.is_fixed[2]) n.v[2] += (omega_x * ry - omega_y * rx);
+    }
 }
 
 template <typename T>
@@ -1453,7 +2166,14 @@ int FEMSolver3D<T>::mergeCoincidentNodes(T tolerance) {
             old_to_new[i] = matched_idx;
             for (int d = 0; d < 3; ++d) {
                 if (nd.is_fixed[d]) welded_nodes[matched_idx].is_fixed[d] = true;
-                if (nd.is_prescribed[d]) welded_nodes[matched_idx].is_prescribed[d] = true;
+                if (nd.is_prescribed[d]) {
+                    if (!welded_nodes[matched_idx].is_prescribed[d]) {
+                        welded_nodes[matched_idx].v[d] = nd.v[d];
+                    }
+                    welded_nodes[matched_idx].is_prescribed[d] = true;
+                } else if (!welded_nodes[matched_idx].is_prescribed[d] && !welded_nodes[matched_idx].is_fixed[d]) {
+                    welded_nodes[matched_idx].v[d] = static_cast<T>(0.5) * (welded_nodes[matched_idx].v[d] + nd.v[d]);
+                }
             }
             ++merged_count;
         } else {
@@ -1526,6 +2246,7 @@ int FEMSolver3D<T>::mergeCoincidentNodes(T tolerance) {
         }
     }
 
+    m_face_neighbors.clear();
     m_surface_facets_dirty = true;
     computeLumpedMasses();
     extractBoundaryFacets();
@@ -2825,7 +3546,7 @@ void FEMSolver3D<T>::computeElementForces(T dt) {
                 uint32_t user_seed_g = static_cast<uint32_t>(m_physics_params.random_seed) * 2654435761u;
                 uint32_t elem_seed_g = user_seed_g ^ (static_cast<uint32_t>(elem.node_ids[0]) * 73856093u) ^ (static_cast<uint32_t>(elem.node_ids[6]) * 19349663u) ^ (static_cast<uint32_t>(e) * 83492791u) ^ (static_cast<uint32_t>(g) * 374761393u);
                 T L_corr_g = std::max(static_cast<T>(3.0f) * h_e_g, static_cast<T>(mat.nonlocal_radius));
-                T het_factor_g = computeFEMWeibullFactor(elem_seed_g, m_physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_g, &mat);
+                T het_factor_g = computeFEMWeibullFactor(elem_seed_g, m_physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_g, &mat, h_e_g * h_e_g * h_e_g);
 
                 T L_g[3][3] = {{static_cast<T>(0.0f)}};
                 for (int i = 0; i < 8; ++i) {
@@ -3218,8 +3939,8 @@ void FEMSolver3D<T>::computeElementForces(T dt) {
         uint32_t user_seed = static_cast<uint32_t>(m_physics_params.random_seed) * 2654435761u;
         uint32_t elem_seed = user_seed ^ (static_cast<uint32_t>(elem.node_ids[0]) * 73856093u) ^ (static_cast<uint32_t>(elem.node_ids[is_tet4 ? 3 : 6]) * 19349663u) ^ (static_cast<uint32_t>(e) * 83492791u);
         T L_corr = std::max(static_cast<T>(3.0f) * h_e, static_cast<T>(mat.nonlocal_radius));
-        T het_factor = computeFEMWeibullFactor(elem_seed, m_physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr, &mat);
-        dynamic_yield = std::max(static_cast<T>(1.0f), sigma_hard * strain_rate_factor * thermal_factor * het_factor);
+        T het_factor = computeFEMWeibullFactor(elem_seed, m_physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr, &mat, h_e * h_e * h_e);
+        dynamic_yield = std::max(static_cast<T>(1.0f), sigma_hard * strain_rate_factor * thermal_factor);
         if (elem.is_detached) {
             dynamic_yield *= static_cast<T>(0.15f);
         }
@@ -3683,8 +4404,36 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
         T V_cur = elem.V > static_cast<T>(0.0f) ? elem.V : elem.V0;
         T v_rel = (elem.V0 > static_cast<T>(1.0e-18f)) ? (V_cur / elem.V0) : static_cast<T>(1.0f);
 
+        T L_e = is_tet4 ? computeTet4CharacteristicLength(x_curr, V_cur) : computeHex8CharacteristicLength(x_curr, V_cur);
+        T p_elem = -(elem.sigma[0][0] + elem.sigma[1][1] + elem.sigma[2][2]) / static_cast<T>(3.0f) - elem.q_visc;
+        T cd = computeDilatationalWaveSpeed<T>(mat, v_rel, elem.lambda, p_elem, elem.e_int);
+        T current_dt = L_e / cd;
+
+        const bool check_dt = (mat.enable_timestep_erosion || m_erosion_criteria.enable_timestep_erosion);
+        const T mat_eta = (mat.enable_timestep_erosion && mat.timestep_erosion_factor > 1.0e-5f)
+            ? static_cast<T>(mat.timestep_erosion_factor) : static_cast<T>(0.0f);
+        const T dom_eta = (m_erosion_criteria.enable_timestep_erosion && m_erosion_criteria.timestep_erosion_factor > static_cast<T>(1.0e-5f))
+            ? m_erosion_criteria.timestep_erosion_factor : static_cast<T>(0.0f);
+        const T eta = std::max(mat_eta, dom_eta);
+
+        T dt0_eff = elem.dt0;
+        if (check_dt && eta > static_cast<T>(1.0e-5f) &&
+            (dt0_eff <= static_cast<T>(1.0e-12f) || dt0_eff >= static_cast<T>(1.0e20f))) {
+            T x_0[8][3];
+            for (int n = 0; n < 8; ++n) {
+                int nid = elem.node_ids[n];
+                x_0[n][0] = m_nodes[nid].x0[0];
+                x_0[n][1] = m_nodes[nid].x0[1];
+                x_0[n][2] = m_nodes[nid].x0[2];
+            }
+            T L_e0 = is_tet4 ? computeTet4CharacteristicLength(x_0, elem.V0) : computeHex8CharacteristicLength(x_0, elem.V0);
+            T cd0 = computeDilatationalWaveSpeed<T>(mat);
+            dt0_eff = L_e0 / cd0;
+        }
+
         if (is_energetic) {
-            if (elem.V <= static_cast<T>(1.0e-18f) || v_rel <= static_cast<T>(0.005f) || v_rel >= static_cast<T>(25.0f)) {
+            const T he_max_vol = std::max(static_cast<T>(50.0f), m_erosion_criteria.max_volume_ratio);
+            if (elem.V <= static_cast<T>(1.0e-18f) || v_rel <= static_cast<T>(0.005f) || v_rel >= he_max_vol) {
                 elem.is_eroded = true;
                 elem.mpm_converted = true;
                 std::memset(elem.sigma, 0, sizeof(elem.sigma));
@@ -3694,11 +4443,6 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
             continue;
         }
 
-        T L_e = is_tet4 ? computeTet4CharacteristicLength(x_curr, V_cur) : computeHex8CharacteristicLength(x_curr, V_cur);
-        T p_elem = -(elem.sigma[0][0] + elem.sigma[1][1] + elem.sigma[2][2]) / static_cast<T>(3.0f) - elem.q_visc;
-        T cd = computeDilatationalWaveSpeed<T>(mat, v_rel, elem.lambda, p_elem, elem.e_int);
-        T current_dt = L_e / cd;
-
         bool severe_crush = false;
         bool newly_fractured = false;
         const bool global_overrides = (m_erosion_criteria.enable_strain_erosion ||
@@ -3706,8 +4450,8 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
                                        m_erosion_criteria.enable_damage_erosion ||
                                        m_erosion_criteria.enable_timestep_erosion);
         const T mat_min_vol = static_cast<T>(mat.min_volume_ratio > 0.0f ? mat.min_volume_ratio : 0.02f);
-        const T min_vol_r = (global_overrides && m_erosion_criteria.min_volume_ratio > static_cast<T>(0.0f) && mat.min_volume_ratio == 0.02f)
-            ? m_erosion_criteria.min_volume_ratio : mat_min_vol;
+        const T min_vol_r = (global_overrides && m_erosion_criteria.min_volume_ratio > static_cast<T>(0.0f))
+            ? std::max(mat_min_vol, m_erosion_criteria.min_volume_ratio) : mat_min_vol;
         if (elem.V <= static_cast<T>(0.0f) || (elem.V0 > static_cast<T>(1.0e-30f) && (elem.V / elem.V0) <= min_vol_r)) {
             severe_crush = true;
         }
@@ -3718,24 +4462,7 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
             newly_fractured = true;
         }
 
-        bool check_dt = (mat.enable_timestep_erosion || m_erosion_criteria.enable_timestep_erosion);
-        T eta = static_cast<T>((mat.enable_timestep_erosion && mat.timestep_erosion_factor > 1.0e-5f)
-            ? mat.timestep_erosion_factor
-            : (m_erosion_criteria.timestep_erosion_factor > static_cast<T>(1.0e-5f) ? m_erosion_criteria.timestep_erosion_factor : static_cast<T>(mat.timestep_erosion_factor)));
         if (check_dt && eta > static_cast<T>(1.0e-5f)) {
-            T dt0_eff = elem.dt0;
-            if (dt0_eff <= static_cast<T>(1.0e-12f) || dt0_eff >= static_cast<T>(1.0e20f)) {
-                T x_0[8][3];
-                for (int n = 0; n < 8; ++n) {
-                    int nid = elem.node_ids[n];
-                    x_0[n][0] = m_nodes[nid].x0[0];
-                    x_0[n][1] = m_nodes[nid].x0[1];
-                    x_0[n][2] = m_nodes[nid].x0[2];
-                }
-                T L_e0 = is_tet4 ? computeTet4CharacteristicLength(x_0, elem.V0) : computeHex8CharacteristicLength(x_0, elem.V0);
-                T cd0 = computeDilatationalWaveSpeed<T>(mat);
-                dt0_eff = L_e0 / cd0;
-            }
             if (current_dt <= eta * dt0_eff) {
                 severe_crush = true;
             }
@@ -3757,7 +4484,7 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
         uint32_t user_seed = static_cast<uint32_t>(m_physics_params.random_seed) * 2654435761u;
         uint32_t elem_seed = user_seed ^ (static_cast<uint32_t>(elem.node_ids[0]) * 73856093u) ^ (static_cast<uint32_t>(elem.node_ids[is_tet4 ? 3 : 6]) * 19349663u) ^ (static_cast<uint32_t>(e) * 83492791u);
         T L_corr_er = std::max(static_cast<T>(3.0f) * L_e, static_cast<T>(mat.nonlocal_radius));
-        T het_factor = computeFEMWeibullFactor(elem_seed, m_physics_params, c_self_er[0], c_self_er[1], c_self_er[2], L_corr_er, &mat);
+        T het_factor = computeFEMWeibullFactor(elem_seed, m_physics_params, c_self_er[0], c_self_er[1], c_self_er[2], L_corr_er, &mat, L_e * L_e * L_e);
 
         // Directional Material Anisotropy (Transverse Isotropy - per-material first, domain fallback)
         T aniso_factor = static_cast<T>(1.0f);
@@ -3831,7 +4558,10 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
                     ? mat.max_damage
                     : ((m_erosion_criteria.max_damage > static_cast<T>(0.0f)) ? m_erosion_criteria.max_damage : static_cast<T>(mat.max_damage > 0.0f ? mat.max_damage : 0.99f)));
                 if (elem.damage >= max_dmg) {
-                    newly_fractured = true;
+                    const T crack_open_r = m_erosion_criteria.crack_open_erosion_ratio;
+                    if (crack_open_r <= static_cast<T>(1.0f) || v_rel >= crack_open_r) {
+                        newly_fractured = true;
+                    }
                 }
             }
 
@@ -3939,6 +4669,9 @@ void FEMSolver3D<T>::evaluateErosionCriteria() {
     if (erosion_occurred || m_surface_facets_dirty) {
         m_surface_facets_dirty = true;
         processErodedElementsToMPM();
+    }
+    if (erosion_occurred) {
+        computeLumpedMasses();
     }
     updateNodeErosionStatus();
 }
@@ -5055,6 +5788,105 @@ T FEMSolver3D<T>::computeStepSize(T cfl) const {
 }
 
 template <typename T>
+void FEMSolver3D<T>::syncElementPinballsCPU(T dt) {
+    const size_t num_elems = m_elements.size();
+    if (num_elems == 0) return;
+    if (m_face_neighbors.size() != num_elems * 6) {
+        buildFaceConnectivity();
+    }
+    if (m_pinballs.size() != num_elems) {
+        m_pinballs.assign(num_elems, FEMPinball3D<T>{});
+    }
+
+    const bool erode_to_pb = m_erosion_criteria.erode_to_pinballs;
+    const T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
+    const T restitution = std::max(static_cast<T>(0.0f), static_cast<T>(1.0f) - static_cast<T>(2.0f) * m_contact_damping);
+    const bool any_domain_bc = (m_domain_bc[0] | m_domain_bc[1] | m_domain_bc[2] |
+                                m_domain_bc[3] | m_domain_bc[4] | m_domain_bc[5]) != 0;
+
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static)
+#endif
+    for (int e = 0; e < static_cast<int>(num_elems); ++e) {
+        const auto& elem = m_elements[e];
+        auto& pb = m_pinballs[e];
+        const bool is_tet = isTet4Element(elem);
+
+        if (!elem.is_eroded) {
+            const int n_faces = is_tet ? 4 : 6;
+            bool exposed = false;
+            for (int f = 0; f < n_faces; ++f) {
+                const int nb = m_face_neighbors[static_cast<size_t>(e) * 6 + f];
+                if (nb < 0 || nb >= static_cast<int>(num_elems) || m_elements[nb].is_eroded) {
+                    exposed = true;
+                    break;
+                }
+            }
+            // Keep ALL intact elements active in the spatial hash so detached fragments cannot
+            // tunnel through solid interiors; interior-vs-interior pairs are skipped in resolve.
+            T x_c[3], v_c[3], r_c, tw[4];
+            computeElementPinballGeometry<T>(elem, m_nodes.data(), m_pinball_radius_scale, is_tet, x_c, v_c, r_c, tw);
+            const T rho0 = (elem.mat_id >= 0 && elem.mat_id < static_cast<int>(m_material_tables.size()))
+                ? static_cast<T>(m_material_tables[elem.mat_id].density) : static_cast<T>(7850.0f);
+            pb.x[0] = x_c[0]; pb.x[1] = x_c[1]; pb.x[2] = x_c[2];
+            pb.v[0] = v_c[0]; pb.v[1] = v_c[1]; pb.v[2] = v_c[2];
+            pb.m = std::max(rho0 * elem.V0, static_cast<T>(1.0e-15f));
+            pb.R = r_c;
+            pb.temperature = elem.temperature;
+            pb.elem_id = e;
+            pb.part_id = elem.part_id;
+            pb.mat_id = elem.mat_id;
+            pb.tet_w[0] = tw[0]; pb.tet_w[1] = tw[1]; pb.tet_w[2] = tw[2]; pb.tet_w[3] = tw[3];
+            pb.flags = FEM_PINBALL_ACTIVE | (exposed ? FEM_PINBALL_EXPOSED : 0u) | (is_tet ? FEM_PINBALL_TET4 : 0u);
+        } else {
+            if (!erode_to_pb) {
+                pb.flags = 0u;
+                continue;
+            }
+            if (!(pb.flags & FEM_PINBALL_FREE_DEBRIS)) {
+                // Newly eroded: latch pre-erosion centroid, velocity, mass, radius, temperature
+                T x_c[3], v_c[3], r_c, tw[4];
+                computeElementPinballGeometry<T>(elem, m_nodes.data(), m_pinball_radius_scale, is_tet, x_c, v_c, r_c, tw);
+                const T rho0 = (elem.mat_id >= 0 && elem.mat_id < static_cast<int>(m_material_tables.size()))
+                    ? static_cast<T>(m_material_tables[elem.mat_id].density) : static_cast<T>(7850.0f);
+                pb.x[0] = x_c[0]; pb.x[1] = x_c[1]; pb.x[2] = x_c[2];
+                pb.v[0] = v_c[0]; pb.v[1] = v_c[1]; pb.v[2] = v_c[2];
+                pb.m = std::max(rho0 * elem.V0, static_cast<T>(1.0e-15f));
+                const T V_cur_clamped = std::max(std::min(elem.V, elem.V0), static_cast<T>(0.10f) * elem.V0);
+                const T vol_ratio_cbrt = (elem.V0 > static_cast<T>(1.0e-30f)) ? std::cbrt(V_cur_clamped / elem.V0) : static_cast<T>(1.0f);
+                pb.R = static_cast<T>(0.85f) * r_c * vol_ratio_cbrt;
+                pb.temperature = elem.temperature;
+                pb.elem_id = e;
+                pb.part_id = elem.part_id;
+                pb.mat_id = elem.mat_id;
+                pb.flags = FEM_PINBALL_ACTIVE | FEM_PINBALL_FREE_DEBRIS | (is_tet ? FEM_PINBALL_TET4 : 0u);
+            } else if (pb.flags & FEM_PINBALL_ACTIVE) {
+                // Advance free debris ballistically + CFL realizability velocity guard
+                const T v2 = pb.v[0] * pb.v[0] + pb.v[1] * pb.v[1] + pb.v[2] * pb.v[2];
+                if (!std::isfinite(v2)) {
+                    pb.flags &= ~FEM_PINBALL_ACTIVE;
+                    continue;
+                }
+                const T v_cfl_cap = (pb.R > static_cast<T>(1.0e-9f)) ? (pb.R / dt_safe) : static_cast<T>(1.0e6f);
+                if (v2 > v_cfl_cap * v_cfl_cap) {
+                    const T sc = v_cfl_cap / std::sqrt(v2);
+                    pb.v[0] *= sc; pb.v[1] *= sc; pb.v[2] *= sc;
+                }
+                pb.x[0] += pb.v[0] * dt;
+                pb.x[1] += pb.v[1] * dt;
+                pb.x[2] += pb.v[2] * dt;
+                if (any_domain_bc) {
+                    applyPinballDomainBC<T>(
+                        pb.x, pb.v, pb.R, pb.flags,
+                        m_xmin, m_xmax, m_ymin, m_ymax, m_zmin, m_zmax,
+                        m_domain_bc, m_friction_kinetic, restitution);
+                }
+            }
+        }
+    }
+}
+
+template <typename T>
 void FEMSolver3D<T>::stepWithDt(T dt) {
     m_last_dt = dt;
     m_sim_time += dt;
@@ -5120,7 +5952,10 @@ void FEMSolver3D<T>::stepWithDt(T dt) {
         m_contact_solver.setFrictionCoefficients(m_friction_static, m_friction_kinetic);
         m_contact_solver.setContactDamping(m_contact_damping);
         m_contact_solver.setSearchMethod(m_contact_search_method);
-        if (!getSurfaceFacets().empty()) {
+        if (m_contact_search_method == FEMContactSearchMethod::ElementPinball) {
+            syncElementPinballsCPU(dt);
+            m_contact_solver.solveContact(*this, dt);
+        } else if (!getSurfaceFacets().empty()) {
             m_contact_solver.solveContact(*this, dt);
         } else {
             for (auto& node : m_nodes) {

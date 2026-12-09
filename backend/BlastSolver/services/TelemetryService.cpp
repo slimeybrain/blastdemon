@@ -1276,10 +1276,13 @@ static void packMPMParticlesTelemetry(
     if (particles.empty()) return;
 
     const size_t total_particles = particles.size();
+    constexpr size_t kMaxDefaultVisualParticles = 500000;
     size_t stride = 1;
     const int user_stride = global_mpm_particle_stride.load();
     if (user_stride > 1) {
         stride = static_cast<size_t>(user_stride);
+    } else if (total_particles > kMaxDefaultVisualParticles) {
+        stride = (total_particles + kMaxDefaultVisualParticles - 1) / kMaxDefaultVisualParticles;
     }
     const size_t visual_count = (total_particles + stride - 1) / stride;
     out.reserve(visual_count * 8);
@@ -1319,10 +1322,6 @@ static void packMPMParticlesTelemetry(
 
 void emit_telemetry_mpm_3d(double elapsed, bool is_terminated, int step, bool include_particles) {
     if (!global_solver_mpm_3d && !global_solver_mpm_3d_cuda) return;
-
-    if (include_particles && global_solver_mpm_3d_cuda && global_solver_mpm_3d_cuda->getStepCount() > 0) {
-        global_solver_mpm_3d_cuda->downloadSoA2AoS();
-    }
 
     double sim_time = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getSimTime() : (global_solver_mpm_3d ? global_solver_mpm_3d->getSimTime() : global_t3d);
     int mpm_step = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getStepCount() : (global_solver_mpm_3d ? global_solver_mpm_3d->getStepCount() : 0);
@@ -1395,7 +1394,7 @@ void emit_telemetry_mpm_3d(double elapsed, bool is_terminated, int step, bool in
     payload->nz = nz;
 
     std::vector<Slice3D> slices_to_use = global_slices_3d;
-    if (slices_to_use.empty()) {
+    if (slices_to_use.empty() && static_cast<size_t>(nx) * static_cast<size_t>(ny) <= 262144ULL) {
         Slice3D s;
         s.axis = "xy";
         s.offset = 0.5 * nz * dz;
@@ -1464,9 +1463,11 @@ void emit_telemetry_mpm_3d(double elapsed, bool is_terminated, int step, bool in
     }
 
     if (include_particles) {
-        const auto& particles = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticles() : global_solver_mpm_3d->getParticles();
-        const auto& mat_tables = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getMaterialTables() : global_solver_mpm_3d->getMaterialTables();
-        packMPMParticlesTelemetry(payload->mpm_particles, particles, mat_tables);
+        if (global_solver_mpm_3d_cuda) {
+            global_solver_mpm_3d_cuda->extractTelemetryToHost(payload->mpm_particles, global_mpm_particle_stride.load());
+        } else if (global_solver_mpm_3d) {
+            packMPMParticlesTelemetry(payload->mpm_particles, global_solver_mpm_3d->getParticles(), global_solver_mpm_3d->getMaterialTables());
+        }
     }
 
     global_async_telemetry.push(std::move(payload));
@@ -1516,8 +1517,7 @@ void emit_telemetry_fem_3d(double elapsed, bool is_terminated, int step, bool in
             Blast::MPMSolver3DCUDA* mpm_sol_cuda = cuda_fem_float->getCUDAMPMSolver() ? cuda_fem_float->getCUDAMPMSolver() : global_solver_mpm_3d_cuda.get();
             Blast::MPMSolver3D* mpm_sol = cuda_fem_float->getMPMSolver() ? cuda_fem_float->getMPMSolver() : global_solver_mpm_3d.get();
             if (mpm_sol_cuda && mpm_sol_cuda->getParticleCount() > 0) {
-                mpm_sol_cuda->syncParticlesToHost();
-                packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol_cuda->getParticles(), mpm_sol_cuda->getMaterialTables());
+                mpm_sol_cuda->extractTelemetryToHost(payload->mpm_particles, global_mpm_particle_stride.load());
             } else if (mpm_sol && !mpm_sol->getParticles().empty()) {
                 packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol->getParticles(), mpm_sol->getMaterialTables());
             }
@@ -1568,8 +1568,7 @@ void emit_telemetry_fem_3d(double elapsed, bool is_terminated, int step, bool in
             Blast::MPMSolver3DCUDA* mpm_sol_cuda = cuda_fem_double->getCUDAMPMSolver() ? cuda_fem_double->getCUDAMPMSolver() : global_solver_mpm_3d_cuda.get();
             Blast::MPMSolver3D* mpm_sol = cuda_fem_double->getMPMSolver() ? cuda_fem_double->getMPMSolver() : global_solver_mpm_3d.get();
             if (mpm_sol_cuda && mpm_sol_cuda->getParticleCount() > 0) {
-                mpm_sol_cuda->syncParticlesToHost();
-                packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol_cuda->getParticles(), mpm_sol_cuda->getMaterialTables());
+                mpm_sol_cuda->extractTelemetryToHost(payload->mpm_particles, global_mpm_particle_stride.load());
             } else if (mpm_sol && !mpm_sol->getParticles().empty()) {
                 packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol->getParticles(), mpm_sol->getMaterialTables());
             }
@@ -1870,8 +1869,7 @@ void emit_telemetry_fem_3d(double elapsed, bool is_terminated, int step, bool in
         Blast::MPMSolver3DCUDA* mpm_sol_cuda = global_solver_mpm_3d_cuda.get();
         Blast::MPMSolver3D* mpm_sol = fem_float ? fem_float->getMPMSolver() : (fem_double ? fem_double->getMPMSolver() : global_solver_mpm_3d.get());
         if (mpm_sol_cuda && mpm_sol_cuda->getParticleCount() > 0) {
-            mpm_sol_cuda->syncParticlesToHost();
-            packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol_cuda->getParticles(), mpm_sol_cuda->getMaterialTables());
+            mpm_sol_cuda->extractTelemetryToHost(payload->mpm_particles, global_mpm_particle_stride.load());
         } else if (mpm_sol && !mpm_sol->getParticles().empty()) {
             packMPMParticlesTelemetry(payload->mpm_particles, mpm_sol->getParticles(), mpm_sol->getMaterialTables());
         }
@@ -1922,12 +1920,11 @@ void emit_telemetry_3d(double elapsed, bool is_terminated, int step) {
     if ((global_solver_mpm_3d_cuda && global_solver_mpm_3d_cuda->getParticleCount() > 0) ||
         (global_solver_mpm_3d && !global_solver_mpm_3d->getParticles().empty())) {
         const bool use_cuda = (global_solver_mpm_3d_cuda && global_solver_mpm_3d_cuda->getParticleCount() > 0);
-        if (use_cuda && global_solver_mpm_3d_cuda->getStepCount() > 0) {
-            global_solver_mpm_3d_cuda->syncParticlesToHost();
+        if (use_cuda) {
+            global_solver_mpm_3d_cuda->extractTelemetryToHost(payload->mpm_particles, global_mpm_particle_stride.load());
+        } else {
+            packMPMParticlesTelemetry(payload->mpm_particles, global_solver_mpm_3d->getParticles(), global_solver_mpm_3d->getMaterialTables());
         }
-        const auto& particles = use_cuda ? global_solver_mpm_3d_cuda->getParticles() : global_solver_mpm_3d->getParticles();
-        const auto& mat_tables = use_cuda ? global_solver_mpm_3d_cuda->getMaterialTables() : global_solver_mpm_3d->getMaterialTables();
-        packMPMParticlesTelemetry(payload->mpm_particles, particles, mat_tables);
     }
 
     if (global_phase_particles_3d && global_phase_particles_3d->getParticleCount() > 0) {

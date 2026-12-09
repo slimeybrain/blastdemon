@@ -733,6 +733,7 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
         mat.mg_gamma0 = 1.81f; mat.mg_c0 = 4570.0f; mat.mg_s = 1.49f;
         mat.T_melt = 1793.0f; mat.T_room = 293.0f; mat.Cp = 477.0f;
         mat.enable_heterogeneity = true;   // Weibull flaw factor must scale fracture ONLY, never flow stress
+        mat.cell_dx = 0.005f;              // 5 mm cell (8 PPC -> V0 = (2.5 mm)^3)
         const float w_flaw = 1.4f;
 
         MPMSolver3D mpm;
@@ -763,14 +764,77 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
             const double rate = (epsdot > 1.0) ? (1.0 + mat.jc_C * std::log(epsdot)) : 1.0;
             return (mat.jc_A + mat.jc_B * std::pow(std::max(0.0, ep), (double)mat.jc_n)) * rate * (1.0 - std::pow(Ts, (double)mat.jc_m));
         };
-        // Authoritative Johnson-Cook (1985) fracture locus: when |D1| > 0 or |D2| > 0, D1-D5 govern directly
-        // without hidden rescaling by failure_strain.
-        auto jc_eps_f_ref = [&](double sstar, double epsdot, double T) {
-            const double Ts = std::clamp((T - mat.T_room) / (mat.T_melt - mat.T_room), 0.0, 1.0);
-            const double d_tri = std::max(0.02, (double)mat.jc_d1 + (double)mat.jc_d2 * std::exp(std::clamp((double)mat.jc_d3 * sstar, -30.0, 30.0)));
-            return std::max(1.0e-4, d_tri * w_flaw *
-                                  std::max(0.1, 1.0 + mat.jc_d4 * std::log(std::max(1.0, epsdot))) *
-                                  std::max(0.1, 1.0 + mat.jc_d5 * Ts));
+        // Unified 3D Johnson-Cook ductile Lode + principal-stress compression cutoff + sub-grid ASB reference rate (dD / dep)
+        const double h_elem_ref = mat.cell_dx;
+        auto jc_dD_per_dep_ref = [&](double sstar, double xi_lode, double ep_cur, double epsdot, double T_pre, double T_post, double D_cur = 0.0) {
+            const double Ts = std::clamp((T_pre - mat.T_room) / (mat.T_melt - mat.T_room), 0.0, 1.0);
+            const double rate_f = std::max(0.1, 1.0 + mat.jc_d4 * std::log(std::max(1.0, epsdot)));
+            const double temp_f = std::max(0.1, 1.0 + mat.jc_d5 * Ts);
+            const double theta_L = (1.0 / 3.0) * std::acos(std::clamp(xi_lode, -1.0, 1.0));
+            const double shear_w = std::max(0.0, 1.0 - xi_lode * xi_lode);
+            const double s1_ref = (2.0 / 3.0) * std::cos(theta_L);
+            const double s1_star = sstar + s1_ref;
+            const double phi_tens = (sstar >= 0.0)
+                ? 1.0
+                : std::sqrt(std::clamp(s1_star / std::max(1.0e-6, s1_ref), 0.0, 1.0));
+
+            const double jc_ax = std::max(0.02, (double)mat.jc_d1 + (double)mat.jc_d2 * std::exp(std::clamp((double)mat.jc_d3 * sstar, -30.0, 30.0)));
+            double eps_base = jc_ax;
+            double gamma_L = 1.0;
+            if (mat.jc_d2 > 0.0f && mat.jc_d3 < 0.0f) {
+                const double mu_L = std::clamp(0.65 + 0.35 * std::max(0.0, (double)mat.jc_n), 0.70, 0.92);
+                gamma_L = mu_L + (1.0 - mu_L) * xi_lode * xi_lode;
+                const double eps_ut = std::max(0.02, (double)mat.jc_d1 + (double)mat.jc_d2 * std::exp(std::clamp((double)mat.jc_d3 / 3.0, -30.0, 30.0)));
+                const double s3 = std::sqrt(3.0);
+                if (sstar < 0.0) {
+                    eps_base = std::min(std::max(0.02, (double)mat.jc_d1 + (double)mat.jc_d2), eps_ut * s3);
+                } else if (sstar < 1.0 / 3.0) {
+                    eps_base = std::min(jc_ax, eps_ut * std::pow(s3, 1.0 - 3.0 * sstar));
+                }
+            }
+            const double eps_f_duct = std::max(1.0e-4, gamma_L * eps_base * rate_f * temp_f * w_flaw);
+            const double rate_duct = phi_tens / eps_f_duct;
+
+            double rate_asb = 0.0;
+            if (shear_w > 1.0e-4 && epsdot > 0.0) {
+                const double dTm = mat.T_melt - mat.T_room;
+                const double rho_cp = (double)mat.density * (double)mat.Cp;
+                const double q_undam = std::max(1.0e6, jc_flow_ref(ep_cur, T_pre, epsdot));
+                const double w_asb = 2.0 * std::sqrt((1.2e-5 * rho_cp * 0.5 * dTm) / std::max(1.0, 0.90 * q_undam * epsdot));
+                const double w_diff = 2.0 * std::sqrt(1.2e-5 * std::max(0.0, ep_cur) / epsdot);
+                const double w_band = std::max({w_asb, w_diff, 1.0e-5});
+                const double R_sub = h_elem_ref / w_band;
+                if (R_sub > 1.0) {
+                    const double g_rate = std::min(1.0, (R_sub - 1.0) / 2.0);
+                    const double g_conf = std::clamp((sstar + 1.50) / 0.50, 0.0, 1.0);
+                    const double Ts_p = std::clamp((T_post - mat.T_room) / dTm, 0.0, 1.0);
+                    const double Ts_s1 = std::min(Ts_p, 0.05);
+                    const double f_loc = std::min(2.8, std::sqrt(R_sub));
+                    const double Ts_b = std::clamp(Ts_s1 + f_loc * std::max(0.0, Ts_p - Ts_s1), 0.0, 1.0);
+                    const double temp_p = 1.0 - std::pow(Ts_p, (double)mat.jc_m);
+                    const double loss_th = std::pow(Ts_b, (double)mat.jc_m);
+                    const double w_asb_nuc_ref = std::clamp((double)w_flaw, 0.75, 1.25);
+                    const double g_therm = std::clamp((loss_th - 0.21 * w_asb_nuc_ref) / 0.12, 0.0, 1.0);
+                    if (g_conf > 0.0 && g_therm > 0.0) {
+                        const double rate_visc = (epsdot > 1.0) ? (1.0 + mat.jc_C * std::log(epsdot)) : 1.0;
+                        const double jc_cold = (mat.jc_A + mat.jc_B * std::pow(std::max(0.0, ep_cur), (double)mat.jc_n)) * rate_visc;
+                        const double ep_ev = std::max(1.0e-4, ep_cur * std::min(4.0, std::sqrt(R_sub)));
+                        const double lig = std::max(0.05, 1.0 - D_cur);
+                        const double H_hard = lig * mat.jc_B * mat.jc_n * std::pow(ep_ev, (double)mat.jc_n - 1.0) * std::exp(-ep_ev) * rate_visc * temp_p;
+                        const double dTs_dep = (0.90 * jc_cold * std::max(0.0, temp_p)) / (rho_cp * dTm);
+                        const double H_soft_th = lig * jc_cold * mat.jc_m * std::pow(std::max(1.0e-6, Ts_p), (double)mat.jc_m - 1.0) * dTs_dep;
+                        const double H_soft = H_soft_th + q_undam * rate_duct * D_cur;
+                        if (H_soft > H_hard) {
+                            const double g_inst = std::min(1.0, (H_soft - H_hard) / std::max(1.0e6, 0.25 * H_soft));
+                            const double dT_rem = std::max(10.0, 0.90 * (double)mat.T_melt - T_post);
+                            const double G_asb = (1.0 / 3.0) * w_asb * rho_cp * dT_rem / 0.90;
+                            const double eps_asb = std::max(0.05, G_asb / std::max(1.0, h_elem_ref * q_undam)) * w_flaw;
+                            rate_asb = (shear_w * g_rate * g_conf * g_inst * g_therm) / std::max(1.0e-4, eps_asb);
+                        }
+                    }
+                }
+            }
+            return std::max(rate_duct, rate_asb);
         };
 
         const float dt = 1.0e-8f;
@@ -818,7 +882,7 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
                     const double J = p.V / p.V0, mu = (1.0 - J) / J;
                     const double p_pre = p_hugoniot_ref(mu) + std::max(0.0, mu) * G0 * rho0 * e0;
                     const double sstar = std::clamp(-p_pre / std::max(qref, 1.0e6), -2.5, 2.5);
-                    D_B_ref += dep / jc_eps_f_ref(sstar, epsdot, T0);
+                    D_B_ref += dep * jc_dD_per_dep_ref(sstar, 0.0, p.ep_bar, epsdot, T0, p.temperature, D_B_ref);
                     const double Ts = std::clamp((T0 - mat.T_room) / (mat.T_melt - mat.T_room), 0.0, 1.0);
                     D_B_legacy += dep / (mat.failure_strain * w_flaw * 4.0 * (1.0 + mat.jc_d4 * std::log(epsdot)) * (1.0 + mat.jc_d5 * Ts));
                 }
@@ -830,7 +894,7 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
         const double eB_inf = compute_Linf_norm(qB_num, qB_ref);
         const bool B_ok = (!B_failed) && (D_B_num < 0.05) && (std::abs(D_B_num - D_B_ref) <= 1.0e-3 + 0.01 * D_B_ref);
 
-        // ---- Part C: isochoric pure shear (sigma* = 0) — authoritative JC fracture strain (S2, S4)
+        // ---- Part C: isochoric pure shear (sigma* = 0, xi = 0) — unified 3D Lode + ASB fracture strain (S2, S4)
         double epf_C_num = -1.0, epf_C_ref = -1.0;
         {
             MPMParticle3D p = make_particle();
@@ -838,28 +902,28 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
             const float gdot = 5000.0f;
             const float L[3][3] = {{0, gdot, 0}, {0, 0, 0}, {0, 0, 0}};
             const double epsdot = gdot / std::sqrt(3.0);
-            double D_ref = 0.0, last_epsf = -1.0, ep_ref_end = 0.0;
+            double D_ref = 0.0, last_rate = 0.0, ep_ref_end = 0.0;
             for (int i = 0; i < nC && (!p.has_failed || epf_C_ref < 0.0); ++i) {
                 if (!p.has_failed) {
                     const double ep0 = p.ep_bar, T0 = p.temperature;
                     mpm.driveMaterialPoint(p, dt, L, mat);
                     const double dep = p.ep_bar - ep0;
                     if (dep > 0.0 && epf_C_ref < 0.0) {
-                        const double epsf = jc_eps_f_ref(0.0, epsdot, T0);
-                        last_epsf = epsf;
-                        if (D_ref + dep / epsf >= 1.0) epf_C_ref = ep0 + (1.0 - D_ref) * epsf;
-                        D_ref += dep / epsf;
+                        const double dD_rate = jc_dD_per_dep_ref(0.0, 0.0, p.ep_bar, epsdot, T0, p.temperature, D_ref);
+                        last_rate = dD_rate;
+                        if (dD_rate > 0.0 && D_ref + dep * dD_rate >= 1.0) epf_C_ref = ep0 + (1.0 - D_ref) / dD_rate;
+                        D_ref += dep * dD_rate;
                         ep_ref_end = p.ep_bar;
                     }
                     if (p.has_failed) epf_C_num = p.ep_bar;
-                } else if (last_epsf > 0.0) {
-                    epf_C_ref = ep_ref_end + (1.0 - D_ref) * last_epsf;
+                } else if (last_rate > 0.0) {
+                    epf_C_ref = ep_ref_end + (1.0 - D_ref) / last_rate;
                 } else {
                     break;
                 }
             }
         }
-        const double eC = (epf_C_ref > 0.0 && epf_C_num > 0.0) ? std::abs(epf_C_num - epf_C_ref) / epf_C_ref : 1.0;
+        const double eC = (epf_C_ref > 0.0 && epf_C_num > 0.30) ? std::abs(epf_C_num - epf_C_ref) / epf_C_ref : 1.0;
 
         // ---- Part D: fractured particle under confined compression + shear: q = min(0.6 p, A) (S1)
         std::vector<double> pD_GPa, qD_num_GPa, qD_ref_GPa;
@@ -894,8 +958,11 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
         const double eD_inf = compute_Linf_norm(qD_num_GPa, qD_ref_GPa);
 
         // ---- Part E: (1) D1=D2=0 fallback to failure_strain, (2) fracture-energy spall timestep invariance,
-        //              (3) scale-free Weibull (weibull_ref_volume=0) unit-mean invariance across 6 decades of V0
+        //              (3) scale-free Weibull (weibull_ref_volume=0) unit-mean invariance across 6 decades of V0,
+        //              (4) Hypoelastic & Steinberg-Guinan ductile fracture without strain erosion + JC melt failure
         double eE_fallback = 1.0, eE_spall_dt = 1.0, eE_weibull_mean = 1.0;
+        double eE_hypo_frac = 1.0, eE_sg_frac = 1.0;
+        bool E_jc_melt_ok = false;
         {
             MaterialTable3D mat_fb = mat;
             mat_fb.jc_d1 = 0.0f; mat_fb.jc_d2 = 0.0f; mat_fb.jc_d3 = 0.0f; mat_fb.jc_d4 = 0.0f; mat_fb.jc_d5 = 0.0f;
@@ -909,6 +976,42 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
             }
             const double eps_f_pure_shear_ref = 0.40 * std::exp(0.5); // exp(-1.5 * (0 - 1/3)) = exp(0.5)
             eE_fallback = pf.has_failed ? std::abs((double)pf.ep_bar - eps_f_pure_shear_ref) / eps_f_pure_shear_ref : 1.0;
+
+            // Hypoelastic ductile fracture with enable_strain_erosion = false (pure shear: triax_mult = 2.0)
+            MaterialTable3D mat_h = mat;
+            mat_h.material_model = MPMMaterialModel::Hypoelastic;
+            mat_h.enable_heterogeneity = false;
+            mat_h.enable_strain_erosion = false;
+            mat_h.failure_strain = 0.25f;
+            MPMParticle3D ph = make_particle();
+            ph.weibull_factor = 1.0f;
+            for (int i = 0; i < 200000 && !ph.has_failed; ++i) {
+                mpm.driveMaterialPoint(ph, dt, L_fb, mat_h);
+            }
+            const double eps_f_hypo_ref = 0.25 * std::exp(0.5);
+            eE_hypo_frac = ph.has_failed ? std::abs((double)ph.ep_bar - eps_f_hypo_ref) / eps_f_hypo_ref : 1.0;
+
+            // Steinberg-Guinan ductile fracture with enable_strain_erosion = false (pure shear: triax_mult = exp(0.5))
+            MaterialTable3D mat_sg = mat;
+            mat_sg.material_model = MPMMaterialModel::SteinbergGuinan;
+            mat_sg.enable_heterogeneity = false;
+            mat_sg.enable_strain_erosion = false;
+            mat_sg.sg_Y0 = 819.0e6f; mat_sg.sg_Ymax = 1500.0e6f; mat_sg.sg_beta = 40.0f; mat_sg.sg_n = 0.35f;
+            mat_sg.sg_bp = 2.0e-11f; mat_sg.sg_bT = 4.0e-4f;
+            mat_sg.failure_strain = 0.30f;
+            MPMParticle3D psg = make_particle();
+            psg.weibull_factor = 1.0f;
+            for (int i = 0; i < 200000 && !psg.has_failed; ++i) {
+                mpm.driveMaterialPoint(psg, dt, L_fb, mat_sg);
+            }
+            const double eps_f_sg_ref = 0.30 * std::exp(0.5);
+            eE_sg_frac = psg.has_failed ? std::abs((double)psg.ep_bar - eps_f_sg_ref) / eps_f_sg_ref : 1.0;
+
+            // JC adiabatic melt (T >= T_melt) must mark damage = 1 and has_failed = true
+            MPMParticle3D pmelt = make_particle();
+            pmelt.temperature = mat.T_melt + 10.0f;
+            mpm.driveMaterialPoint(pmelt, dt, L_fb, mat);
+            E_jc_melt_ok = pmelt.has_failed && (pmelt.damage >= 0.999f);
 
             // Spall fracture-energy timestep invariance (dt vs dt/2 to J = 1.06 above cavitation)
             MaterialTable3D mat_sp = mat;
@@ -944,7 +1047,8 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
         res.error_linf = std::max({eA_inf, eB_inf, eD_inf});
         res.passed = (res.error_l2 <= res.tolerance_l2) && (res.error_linf <= res.tolerance_linf) &&
                      B_ok && (eC <= 0.01) && (tension_resid <= 1.0) &&
-                     (eE_fallback <= 0.01) && (eE_spall_dt <= 1.0e-3) && (eE_weibull_mean <= 0.02);
+                     (eE_fallback <= 0.01) && (eE_spall_dt <= 1.0e-3) && (eE_weibull_mean <= 0.02) &&
+                     (eE_hypo_frac <= 0.01) && (eE_sg_frac <= 0.01) && E_jc_melt_ok;
 
         std::cout << "[METRICS VV-L1-09] A(Hugoniot) e_L2=" << eA_l2 << " e_inf=" << eA_inf
                   << " | B(JC flow) e_L2=" << eB_l2 << " e_inf=" << eB_inf << " ep=" << ep_B << " p=" << p_B * 1e-9
@@ -952,6 +1056,7 @@ std::vector<BenchmarkResult> run_level_1_benchmarks() {
                   << " | C eps_f num=" << epf_C_num << " ref=" << epf_C_ref << " err=" << eC
                   << " | D(residual) e_L2=" << eD_l2 << " e_inf=" << eD_inf << " tension_resid=" << tension_resid << " Pa"
                   << " | E fb_err=" << eE_fallback << " spall_dt_err=" << eE_spall_dt << " w_mean_err=" << eE_weibull_mean
+                  << " hypo_err=" << eE_hypo_frac << " sg_err=" << eE_sg_frac << " jc_melt=" << E_jc_melt_ok
                   << (res.passed ? " PASS" : " FAIL") << std::endl;
 
         std::string svg_file = "vv_l1_09_fractured_metal_residual_strength.svg";

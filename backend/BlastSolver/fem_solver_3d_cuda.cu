@@ -452,7 +452,7 @@ __global__ void fem_element_forces_kernel_3d_device(
                                              ^ (static_cast<uint32_t>(idx) * 83492791u)
                                              ^ (static_cast<uint32_t>(g) * 374761393u);
             T L_corr_g = fmax(static_cast<T>(3.0f) * h_e_g, static_cast<T>(mat.nonlocal_radius));
-            T het_factor_g = computeFEMWeibullFactor<T>(elem_seed_g, physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_g, &mat);
+            T het_factor_g = computeFEMWeibullFactor<T>(elem_seed_g, physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_g, &mat, h_e_g * h_e_g * h_e_g);
 
             T L_g[3][3] = {{static_cast<T>(0.0f)}};
             for (int i = 0; i < 8; ++i) {
@@ -892,8 +892,8 @@ __global__ void fem_element_forces_kernel_3d_device(
                                            ^ (static_cast<uint32_t>(elem.node_ids[is_tet4 ? 3 : 6]) * 19349663u)
                                            ^ (static_cast<uint32_t>(idx) * 83492791u);
     T L_corr_1pt = fmax(static_cast<T>(3.0f) * h_e, static_cast<T>(mat.nonlocal_radius));
-    T het_factor_1pt = computeFEMWeibullFactor<T>(elem_seed_1pt, physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_1pt, &mat);
-    dynamic_yield = fmax(static_cast<T>(1.0f), sigma_hard * strain_rate_factor * thermal_factor * het_factor_1pt);
+    T het_factor_1pt = computeFEMWeibullFactor<T>(elem_seed_1pt, physics_params, x0_center[0], x0_center[1], x0_center[2], L_corr_1pt, &mat, h_e * h_e * h_e);
+    dynamic_yield = fmax(static_cast<T>(1.0f), sigma_hard * strain_rate_factor * thermal_factor);
     if (elem.is_detached) {
         dynamic_yield *= static_cast<T>(0.15f);
     }
@@ -1179,8 +1179,10 @@ __global__ void fem_element_forces_kernel_3d_device(
                 static_cast<T>(2.0f)*(elem.s_dev[0][1]*elem.s_dev[0][1] + elem.s_dev[1][2]*elem.s_dev[1][2] + elem.s_dev[2][0]*elem.s_dev[2][0])
             );
             T vm_trial = sqrt(static_cast<T>(1.5f)) * s_norm;
-            if (vm_trial > dynamic_yield && vm_trial > static_cast<T>(1.0e-6f)) {
-                T scale = dynamic_yield / vm_trial;
+            T solid_frac = (elem.lambda < static_cast<T>(1.0f)) ? (static_cast<T>(1.0f) - elem.lambda) : static_cast<T>(0.0f);
+            T q_yield = solid_frac * dynamic_yield;
+            if (vm_trial > q_yield && vm_trial > static_cast<T>(1.0e-6f)) {
+                T scale = q_yield / vm_trial;
                 for (int r = 0; r < 3; ++r) {
                     for (int c = 0; c < 3; ++c) {
                         elem.s_dev[r][c] *= scale;
@@ -1229,7 +1231,7 @@ __global__ void fem_element_forces_kernel_3d_device(
     }
 
     // Hourglass Forces via atomicAdd (Hex8 only; Tet4 has 0 hourglass modes)
-    if (!is_tet4 && hourglass_coeff > static_cast<T>(0.0f)) {
+    if (!is_tet4 && elem_hg_coeff > static_cast<T>(0.0f)) {
         static const float FB_GAMMA_CUDA[4][8] = {
             { 1.0f,  1.0f, -1.0f, -1.0f, -1.0f, -1.0f,  1.0f,  1.0f},
             { 1.0f, -1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f, -1.0f},
@@ -1408,12 +1410,48 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
     const bool is_tet4 = isTet4Element(elem);
     const MaterialTable3D& mat = d_materials[elem.mat_id];
 
+    T v_rel_e = (elem.V0 > static_cast<T>(1.0e-18f) && elem.V > static_cast<T>(0.0f))
+        ? (elem.V / elem.V0) : static_cast<T>(0.0f);
+    T p_el_e = -(elem.sigma[0][0] + elem.sigma[1][1] + elem.sigma[2][2]) / static_cast<T>(3.0f) - elem.q_visc;
+    T cd = computeDilatationalWaveSpeed<T>(mat, v_rel_e > static_cast<T>(0.0f) ? v_rel_e : static_cast<T>(1.0f), elem.lambda, p_el_e, elem.e_int);
+
+    T x_curr[8][3];
+    for (int n = 0; n < 8; ++n) {
+        int nid = elem.node_ids[n];
+        x_curr[n][0] = d_nodes[nid].x[0];
+        x_curr[n][1] = d_nodes[nid].x[1];
+        x_curr[n][2] = d_nodes[nid].x[2];
+    }
+    T V_cur = elem.V > static_cast<T>(0.0f) ? elem.V : elem.V0;
+    T L_e = is_tet4 ? computeTet4CharacteristicLength(x_curr, V_cur) : computeHex8CharacteristicLength(x_curr, V_cur);
+    T current_dt = L_e / cd;
+
+    const bool check_dt = (mat.enable_timestep_erosion || erosion_criteria.enable_timestep_erosion);
+    const T mat_eta = (mat.enable_timestep_erosion && mat.timestep_erosion_factor > 1.0e-5f)
+        ? static_cast<T>(mat.timestep_erosion_factor) : static_cast<T>(0.0f);
+    const T dom_eta = (erosion_criteria.enable_timestep_erosion && erosion_criteria.timestep_erosion_factor > static_cast<T>(1.0e-5f))
+        ? erosion_criteria.timestep_erosion_factor : static_cast<T>(0.0f);
+    const T eta = fmax(mat_eta, dom_eta);
+
+    T dt0_eff = elem.dt0;
+    if (check_dt && eta > static_cast<T>(1.0e-5f) &&
+        (dt0_eff <= static_cast<T>(1.0e-12f) || dt0_eff >= static_cast<T>(1.0e20f))) {
+        T x_0[8][3];
+        for (int n = 0; n < 8; ++n) {
+            int nid = elem.node_ids[n];
+            x_0[n][0] = d_nodes[nid].x0[0];
+            x_0[n][1] = d_nodes[nid].x0[1];
+            x_0[n][2] = d_nodes[nid].x0[2];
+        }
+        T L_e0 = is_tet4 ? computeTet4CharacteristicLength(x_0, elem.V0) : computeHex8CharacteristicLength(x_0, elem.V0);
+        T cd0 = computeDilatationalWaveSpeed<T>(mat);
+        dt0_eff = L_e0 / cd0;
+    }
+
     const bool is_energetic = (mat.material_model == MPMMaterialModel::JWLProgrammedBurn ||
                                mat.material_model == MPMMaterialModel::CRESTReactiveBurn ||
                                mat.material_model == MPMMaterialModel::LeeTarverIgnitionGrowth);
     if (is_energetic) {
-        T v_rel_e = (elem.V0 > static_cast<T>(1.0e-18f) && elem.V > static_cast<T>(0.0f))
-            ? (elem.V / elem.V0) : static_cast<T>(0.0f);
         if (elem.V <= static_cast<T>(1.0e-18f) ||
             v_rel_e <= static_cast<T>(0.005f) ||
             v_rel_e >= static_cast<T>(25.0f)) {
@@ -1428,22 +1466,6 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
         return;
     }
 
-    T v_rel_e = (elem.V0 > static_cast<T>(1.0e-18f) && elem.V > static_cast<T>(0.0f))
-        ? (elem.V / elem.V0) : static_cast<T>(1.0f);
-    T p_el_e = -(elem.sigma[0][0] + elem.sigma[1][1] + elem.sigma[2][2]) / static_cast<T>(3.0f) - elem.q_visc;
-    T cd = computeDilatationalWaveSpeed<T>(mat, v_rel_e, elem.lambda, p_el_e, elem.e_int);
-
-    T x_curr[8][3];
-    for (int n = 0; n < 8; ++n) {
-        int nid = elem.node_ids[n];
-        x_curr[n][0] = d_nodes[nid].x[0];
-        x_curr[n][1] = d_nodes[nid].x[1];
-        x_curr[n][2] = d_nodes[nid].x[2];
-    }
-    T V_cur = elem.V > static_cast<T>(0.0f) ? elem.V : elem.V0;
-    T L_e = is_tet4 ? computeTet4CharacteristicLength(x_curr, V_cur) : computeHex8CharacteristicLength(x_curr, V_cur);
-    T current_dt = L_e / cd;
-
     bool severe_crush = false;
     bool newly_eroded = false;
     const bool global_overrides = (erosion_criteria.enable_strain_erosion ||
@@ -1451,37 +1473,21 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
                                    erosion_criteria.enable_damage_erosion ||
                                    erosion_criteria.enable_timestep_erosion);
     const T mat_min_vol = static_cast<T>(mat.min_volume_ratio > 0.0f ? mat.min_volume_ratio : 0.02f);
-    const T min_vol_r = (global_overrides && erosion_criteria.min_volume_ratio > static_cast<T>(0.0f) && mat.min_volume_ratio == 0.02f)
-        ? erosion_criteria.min_volume_ratio : mat_min_vol;
+    const T min_vol_r = (global_overrides && erosion_criteria.min_volume_ratio > static_cast<T>(0.0f))
+        ? fmax(mat_min_vol, erosion_criteria.min_volume_ratio) : mat_min_vol;
     if (elem.V <= static_cast<T>(0.0f) || (elem.V0 > static_cast<T>(1.0e-30f) && (elem.V / elem.V0) <= min_vol_r)) {
         severe_crush = true;
     }
 
     const T mat_max_vol = static_cast<T>(mat.max_volume_ratio > 1.0f ? mat.max_volume_ratio : 0.0f);
-    const T max_vol_r = (global_overrides && erosion_criteria.max_volume_ratio > static_cast<T>(1.0f) && mat.max_volume_ratio == 5.00f)
+    const T base_max_vol = (global_overrides && erosion_criteria.max_volume_ratio > static_cast<T>(1.0f) && mat.max_volume_ratio == 5.00f)
         ? erosion_criteria.max_volume_ratio : mat_max_vol;
+    const T max_vol_r = is_energetic ? fmax(base_max_vol, static_cast<T>(50.0f)) : base_max_vol;
     if (max_vol_r > static_cast<T>(1.0f) && elem.V0 > static_cast<T>(1.0e-30f) && (elem.V / elem.V0) >= max_vol_r) {
         severe_crush = true;
     }
 
-    bool check_dt = (mat.enable_timestep_erosion || erosion_criteria.enable_timestep_erosion);
-    T eta = static_cast<T>((mat.enable_timestep_erosion && mat.timestep_erosion_factor > 1.0e-5f)
-        ? mat.timestep_erosion_factor
-        : (erosion_criteria.timestep_erosion_factor > static_cast<T>(1.0e-5f) ? erosion_criteria.timestep_erosion_factor : static_cast<T>(mat.timestep_erosion_factor)));
     if (check_dt && eta > static_cast<T>(1.0e-5f)) {
-        T dt0_eff = elem.dt0;
-        if (dt0_eff <= static_cast<T>(1.0e-12f) || dt0_eff >= static_cast<T>(1.0e20f)) {
-            T x_0[8][3];
-            for (int n = 0; n < 8; ++n) {
-                int nid = elem.node_ids[n];
-                x_0[n][0] = d_nodes[nid].x0[0];
-                x_0[n][1] = d_nodes[nid].x0[1];
-                x_0[n][2] = d_nodes[nid].x0[2];
-            }
-            T L_e0 = is_tet4 ? computeTet4CharacteristicLength(x_0, elem.V0) : computeHex8CharacteristicLength(x_0, elem.V0);
-            T cd0 = computeDilatationalWaveSpeed<T>(mat);
-            dt0_eff = L_e0 / cd0;
-        }
         if (current_dt <= eta * dt0_eff) {
             severe_crush = true;
         }
@@ -1540,7 +1546,7 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
                                    ^ (static_cast<uint32_t>(elem.node_ids[is_tet4 ? 3 : 6]) * 19349663u)
                                    ^ (static_cast<uint32_t>(idx) * 83492791u);
     T L_corr_er = fmax(static_cast<T>(3.0f) * L_e, static_cast<T>(mat.nonlocal_radius));
-    T het_factor = computeFEMWeibullFactor<T>(elem_seed, physics_params, c_self[0], c_self[1], c_self[2], L_corr_er, &mat);
+    T het_factor = computeFEMWeibullFactor<T>(elem_seed, physics_params, c_self[0], c_self[1], c_self[2], L_corr_er, &mat, L_e * L_e * L_e);
 
     T aniso_factor = static_cast<T>(1.0f);
     const bool use_aniso = mat.enable_anisotropy || physics_params.enable_anisotropy;
@@ -1596,7 +1602,10 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
                 ? mat.max_damage
                 : ((erosion_criteria.max_damage > static_cast<T>(0.0f)) ? erosion_criteria.max_damage : static_cast<T>(mat.max_damage > 0.0f ? mat.max_damage : 0.99f)));
             if (elem.damage >= max_dmg) {
-                newly_eroded = true;
+                const T crack_open_r = erosion_criteria.crack_open_erosion_ratio;
+                if (crack_open_r <= static_cast<T>(1.0f) || v_rel_e >= crack_open_r) {
+                    newly_eroded = true;
+                }
             }
         }
 
@@ -1615,12 +1624,29 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
         }
     }
 
+    auto release_elem_mass = [&]() {
+        const T rho0 = static_cast<T>(mat.density > 0.0f ? mat.density : 1000.0f);
+        const int nn = is_tet4 ? 4 : 8;
+        const T m_share = (elem.V0 > static_cast<T>(0.0f)) ? (rho0 * elem.V0 / static_cast<T>(nn)) : static_cast<T>(0.0f);
+        if (m_share > static_cast<T>(0.0f)) {
+            for (int k = 0; k < nn; ++k) {
+                int nid = elem.node_ids[k];
+                if (nid >= 0) {
+                    atomicAdd(&d_nodes[nid].m, -m_share);
+                }
+            }
+        }
+    };
+
     if (severe_crush) {
         elem.is_eroded = true;
-        elem.sigma[0][0] = elem.sigma[1][1] = elem.sigma[2][2] = static_cast<T>(0.0f);
-        elem.sigma[0][1] = elem.sigma[1][2] = elem.sigma[2][0] = static_cast<T>(0.0f);
-        elem.s_dev[0][0] = elem.s_dev[1][1] = elem.s_dev[2][2] = static_cast<T>(0.0f);
-        elem.s_dev[0][1] = elem.s_dev[1][2] = elem.s_dev[2][0] = static_cast<T>(0.0f);
+        release_elem_mass();
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                elem.sigma[r][c] = static_cast<T>(0.0f);
+                elem.s_dev[r][c] = static_cast<T>(0.0f);
+            }
+        }
         if (d_erosion_flag) {
             *d_erosion_flag = 1;
         }
@@ -1633,12 +1659,87 @@ __global__ void fem_initial_timestep_erosion_kernel_3d_device(
             }
         } else {
             elem.is_eroded = true;
-            elem.sigma[0][0] = elem.sigma[1][1] = elem.sigma[2][2] = static_cast<T>(0.0f);
-            elem.sigma[0][1] = elem.sigma[1][2] = elem.sigma[2][0] = static_cast<T>(0.0f);
-            elem.s_dev[0][0] = elem.s_dev[1][1] = elem.s_dev[2][2] = static_cast<T>(0.0f);
-            elem.s_dev[0][1] = elem.s_dev[1][2] = elem.s_dev[2][0] = static_cast<T>(0.0f);
+            release_elem_mass();
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    elem.sigma[r][c] = static_cast<T>(0.0f);
+                    elem.s_dev[r][c] = static_cast<T>(0.0f);
+                }
+            }
             if (d_erosion_flag) {
                 *d_erosion_flag = 1;
+            }
+        }
+    }
+}
+
+// CUDA Kernel: 1D Truss & 3D Beam timestep erosion (exact parity with CPU evaluateErosionCriteria)
+template <typename T>
+__global__ void fem_truss_beam_timestep_erosion_kernel_3d_device(
+    const FEMNode3D<T>* d_nodes,
+    int num_nodes,
+    FEMTrussElement3D<T>* d_trusses,
+    int num_trusses,
+    FEMBeam3DElement<T>* d_beams,
+    int num_beams,
+    const MaterialTable3D* d_materials,
+    FEMErosionCriteria<T> erosion_criteria,
+    int* d_erosion_flag
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    const bool global_dt_erosion = erosion_criteria.enable_timestep_erosion;
+    if (d_trusses && idx < num_trusses) {
+        auto& tr = d_trusses[idx];
+        if (!tr.is_eroded && tr.L0 > static_cast<T>(0.0f)) {
+            const auto& mat = d_materials[tr.mat_id >= 0 ? tr.mat_id : 0];
+            const bool check_dt = mat.enable_timestep_erosion || global_dt_erosion;
+            const T eta = global_dt_erosion
+                ? static_cast<T>(erosion_criteria.timestep_erosion_factor)
+                : static_cast<T>(mat.timestep_erosion_factor);
+            if (check_dt && eta > static_cast<T>(1.0e-5f)) {
+                int n1 = tr.node_ids[0], n2 = tr.node_ids[1];
+                if (n1 >= 0 && n1 < num_nodes && n2 >= 0 && n2 < num_nodes) {
+                    T dx = d_nodes[n2].x[0] - d_nodes[n1].x[0];
+                    T dy = d_nodes[n2].x[1] - d_nodes[n1].x[1];
+                    T dz = d_nodes[n2].x[2] - d_nodes[n1].x[2];
+                    T L_cur = sqrt(dx * dx + dy * dy + dz * dz);
+                    if (L_cur <= eta * tr.L0) {
+                        tr.is_eroded = true;
+                        tr.sigma = static_cast<T>(0.0f);
+                        if (d_erosion_flag) *d_erosion_flag = 1;
+                    }
+                }
+            }
+        }
+    }
+    if (d_beams && idx < num_beams) {
+        auto& bm = d_beams[idx];
+        if (!bm.is_eroded && bm.L0 > static_cast<T>(0.0f)) {
+            const auto& mat = d_materials[bm.mat_id >= 0 ? bm.mat_id : 0];
+            const bool check_dt = mat.enable_timestep_erosion || global_dt_erosion;
+            const T eta = global_dt_erosion
+                ? static_cast<T>(erosion_criteria.timestep_erosion_factor)
+                : static_cast<T>(mat.timestep_erosion_factor);
+            if (check_dt && eta > static_cast<T>(1.0e-5f)) {
+                int n1 = bm.node_ids[0], n2 = bm.node_ids[1];
+                if (n1 >= 0 && n1 < num_nodes && n2 >= 0 && n2 < num_nodes) {
+                    T dx = d_nodes[n2].x[0] - d_nodes[n1].x[0];
+                    T dy = d_nodes[n2].x[1] - d_nodes[n1].x[1];
+                    T dz = d_nodes[n2].x[2] - d_nodes[n1].x[2];
+                    T L_cur = sqrt(dx * dx + dy * dy + dz * dz);
+                    T d_val = bm.d > static_cast<T>(1.0e-6f) ? bm.d : static_cast<T>(0.012f);
+                    T dt0_ax = bm.L0;
+                    T dt0_bn = (bm.L0 * bm.L0) / (static_cast<T>(3.464f) * d_val);
+                    T dt0_eff = (dt0_ax < dt0_bn) ? dt0_ax : dt0_bn;
+                    T dt_ax = L_cur;
+                    T dt_bn = (L_cur * L_cur) / (static_cast<T>(3.464f) * d_val);
+                    T dt_eff = (dt_ax < dt_bn) ? dt_ax : dt_bn;
+                    if (dt0_eff > static_cast<T>(0.0f) && dt_eff <= eta * dt0_eff) {
+                        bm.is_eroded = true;
+                        bm.N = bm.V2 = bm.V3 = bm.M2 = bm.M3 = bm.T_tor = static_cast<T>(0.0f);
+                        if (d_erosion_flag) *d_erosion_flag = 1;
+                    }
+                }
             }
         }
     }
@@ -1701,6 +1802,7 @@ __global__ void fem_count_active_node_trusses_and_beams_kernel_device(
 }
 
 // CUDA Kernel: Neutralize orphan nodes whose connected elements have all eroded (matching CPU updateNodeErosionStatus)
+// and refresh inv_m on surviving nodes whose lumped mass decreased due to neighbor element erosion.
 template <typename T>
 __global__ void fem_update_orphan_nodes_erosion_kernel_device(
     FEMNode3D<T>* d_nodes,
@@ -1709,8 +1811,9 @@ __global__ void fem_update_orphan_nodes_erosion_kernel_device(
 ) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= num_nodes) return;
-    if (!d_nodes[idx].is_eroded && d_node_active_count[idx] == 0 && d_nodes[idx].m > static_cast<T>(1.0e-12f)) {
+    if (!d_nodes[idx].is_eroded && d_node_active_count[idx] == 0) {
         d_nodes[idx].is_eroded = true;
+        d_nodes[idx].m = static_cast<T>(0.0f);
         d_nodes[idx].v[0] = static_cast<T>(0.0f);
         d_nodes[idx].v[1] = static_cast<T>(0.0f);
         d_nodes[idx].v[2] = static_cast<T>(0.0f);
@@ -2118,7 +2221,9 @@ __device__ inline void fem_evaluate_candidate_facet_contact(
         if (facet.element_id >= 0 && facet.element_id < num_elements && d_materials) {
             const auto& f_elem = d_elements[facet.element_id];
             int mid = f_elem.mat_id;
-            T sigma_y = static_cast<T>(d_materials[mid].yield_stress > 0.0f ? d_materials[mid].yield_stress : 400.0e6f);
+            const auto& f_mat = d_materials[mid];
+            float raw_sy = fmaxf(fmaxf(f_mat.yield_stress, f_mat.jc_A), fmaxf(f_mat.sg_Y0, f_mat.fc));
+            T sigma_y = static_cast<T>(raw_sy > 0.0f ? raw_sy : 400.0e6f);
             T p_elem_master = -(f_elem.sigma[0][0] + f_elem.sigma[1][1] + f_elem.sigma[2][2]) / static_cast<T>(3.0f);
             T p_cap = (p_elem_master > static_cast<T>(1.5f) * sigma_y) ? p_elem_master : static_cast<T>(1.5f) * sigma_y;
             T f_mat_cap = p_cap * facet.area;
@@ -4039,17 +4144,431 @@ T launch_fem_compute_step_size_kernel_3d(
     return safe_min_dt;
 }
 
+// =================================================================================================
+// GPU 4-Octave Surface-Only Element Pinball Contact & GPU-Resident Eroding Surface Extraction
+// =================================================================================================
+
+template <typename T>
+__global__ void fem_pinball_sync_elements_kernel_3d(
+    const FEMNode3D<T>* d_nodes,
+    const FEMElement3D<T>* d_elements,
+    const int* d_face_neighbors,
+    const MaterialTable3D* d_materials,
+    int num_elements,
+    FEMPinball3D<T>* d_pinballs,
+    int* d_rminmax_int,
+    T radius_scale,
+    T dt,
+    bool erode_to_pinballs,
+    T xmin, T xmax, T ymin, T ymax, T zmin, T zmax,
+    int bc0, int bc1, int bc2, int bc3, int bc4, int bc5,
+    T mu_kinetic, T restitution)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    const FEMElement3D<T>& elem = d_elements[e];
+    FEMPinball3D<T>& pb = d_pinballs[e];
+    const bool is_tet = isTet4Element(elem);
+    const T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
+
+    if (!elem.is_eroded) {
+        bool exposed = (d_face_neighbors == nullptr);
+        if (!exposed) {
+            const int n_faces = is_tet ? 4 : 6;
+            for (int f = 0; f < n_faces; ++f) {
+                const int nb = d_face_neighbors[e * 6 + f];
+                if (nb < 0 || nb >= num_elements || d_elements[nb].is_eroded) {
+                    exposed = true;
+                    break;
+                }
+            }
+        }
+        // Keep ALL intact elements active in the spatial hash so detached fragments cannot
+        // tunnel through solid interiors; interior-vs-interior pairs are skipped in resolve.
+        T x_c[3], v_c[3], r_c, tw[4];
+        computeElementPinballGeometry<T>(elem, d_nodes, radius_scale, is_tet, x_c, v_c, r_c, tw);
+        const T rho0 = d_materials ? static_cast<T>(d_materials[elem.mat_id].density) : static_cast<T>(7850.0f);
+        pb.x[0] = x_c[0]; pb.x[1] = x_c[1]; pb.x[2] = x_c[2];
+        pb.v[0] = v_c[0]; pb.v[1] = v_c[1]; pb.v[2] = v_c[2];
+        pb.m = fmax(rho0 * elem.V0, static_cast<T>(1.0e-15f));
+        pb.R = r_c;
+        pb.temperature = elem.temperature;
+        pb.elem_id = e;
+        pb.part_id = elem.part_id;
+        pb.mat_id = elem.mat_id;
+        pb.tet_w[0] = tw[0]; pb.tet_w[1] = tw[1]; pb.tet_w[2] = tw[2]; pb.tet_w[3] = tw[3];
+        pb.flags = FEM_PINBALL_ACTIVE | (exposed ? FEM_PINBALL_EXPOSED : 0u) | (is_tet ? FEM_PINBALL_TET4 : 0u);
+        if (r_c > static_cast<T>(1.0e-9f) && d_rminmax_int) {
+            int r_bits = __float_as_int(static_cast<float>(r_c));
+            atomicMin(&d_rminmax_int[0], r_bits);
+            atomicMax(&d_rminmax_int[1], r_bits);
+        }
+    } else {
+        if (!erode_to_pinballs) {
+            pb.flags = 0u;
+            return;
+        }
+        if (!(pb.flags & FEM_PINBALL_FREE_DEBRIS)) {
+            T x_c[3], v_c[3], r_c, tw[4];
+            computeElementPinballGeometry<T>(elem, d_nodes, radius_scale, is_tet, x_c, v_c, r_c, tw);
+            const T rho0 = d_materials ? static_cast<T>(d_materials[elem.mat_id].density) : static_cast<T>(7850.0f);
+            pb.x[0] = x_c[0]; pb.x[1] = x_c[1]; pb.x[2] = x_c[2];
+            pb.v[0] = v_c[0]; pb.v[1] = v_c[1]; pb.v[2] = v_c[2];
+            pb.m = fmax(rho0 * elem.V0, static_cast<T>(1.0e-15f));
+            const T V_cur_clamped = fmax(fmin(elem.V, elem.V0), static_cast<T>(0.10f) * elem.V0);
+            const T vol_ratio_cbrt = (elem.V0 > static_cast<T>(1.0e-30f)) ? cbrt(V_cur_clamped / elem.V0) : static_cast<T>(1.0f);
+            pb.R = static_cast<T>(0.85f) * r_c * vol_ratio_cbrt;
+            pb.temperature = elem.temperature;
+            pb.elem_id = e;
+            pb.part_id = elem.part_id;
+            pb.mat_id = elem.mat_id;
+            pb.flags = FEM_PINBALL_ACTIVE | FEM_PINBALL_FREE_DEBRIS | (is_tet ? FEM_PINBALL_TET4 : 0u);
+            if (pb.R > static_cast<T>(1.0e-9f) && d_rminmax_int) {
+                int r_bits = __float_as_int(static_cast<float>(pb.R));
+                atomicMin(&d_rminmax_int[0], r_bits);
+                atomicMax(&d_rminmax_int[1], r_bits);
+            }
+        } else if (pb.flags & FEM_PINBALL_ACTIVE) {
+            const T v2 = pb.v[0] * pb.v[0] + pb.v[1] * pb.v[1] + pb.v[2] * pb.v[2];
+            if (!isfinite(v2)) {
+                pb.flags &= ~FEM_PINBALL_ACTIVE;
+                return;
+            }
+            const T v_cfl_cap = (pb.R > static_cast<T>(1.0e-9f)) ? (pb.R / dt_safe) : static_cast<T>(1.0e6f);
+            if (v2 > v_cfl_cap * v_cfl_cap) {
+                const T sc = v_cfl_cap / sqrt(v2);
+                pb.v[0] *= sc; pb.v[1] *= sc; pb.v[2] *= sc;
+            }
+            pb.x[0] += pb.v[0] * dt;
+            pb.x[1] += pb.v[1] * dt;
+            pb.x[2] += pb.v[2] * dt;
+            const int bc[6] = {bc0, bc1, bc2, bc3, bc4, bc5};
+            if ((bc0 | bc1 | bc2 | bc3 | bc4 | bc5) != 0) {
+                applyPinballDomainBC<T>(
+                    pb.x, pb.v, pb.R, pb.flags,
+                    xmin, xmax, ymin, ymax, zmin, zmax,
+                    bc, mu_kinetic, restitution);
+            }
+            if ((pb.flags & FEM_PINBALL_ACTIVE) && pb.R > static_cast<T>(1.0e-9f) && d_rminmax_int) {
+                int r_bits = __float_as_int(static_cast<float>(pb.R));
+                atomicMin(&d_rminmax_int[0], r_bits);
+                atomicMax(&d_rminmax_int[1], r_bits);
+            }
+        }
+    }
+}
+
+__global__ void fem_pinball_clear_hash_kernel_3d(int* d_cell_head, uint32_t total_buckets) {
+    uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < total_buckets) {
+        d_cell_head[idx] = -1;
+    }
+}
+
+template <typename T>
+__global__ void fem_pinball_insert_kernel_3d(
+    const FEMPinball3D<T>* d_pinballs,
+    int num_elements,
+    T base_cell,
+    uint32_t table_size,
+    int* d_cell_head,
+    int* d_next,
+    int* d_octave,
+    int* d_octave_used)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    const FEMPinball3D<T>& pb = d_pinballs[e];
+    if (!(pb.flags & FEM_PINBALL_ACTIVE) || pb.R <= static_cast<T>(1.0e-9f)) {
+        d_next[e] = -1;
+        d_octave[e] = 0;
+        return;
+    }
+
+    // Use ceil(log2) so cell_h(oct) = base_cell * 2^oct >= 2 * pb.R is strictly guaranteed,
+    // preventing overlapping pairs from ever being separated by > 1 hash cell.
+    const T ratio = (static_cast<T>(2.0f) * pb.R) / base_cell;
+    int oct = 0;
+    if (ratio > static_cast<T>(1.0f)) {
+        oct = static_cast<int>(ceil(log2(static_cast<double>(ratio))));
+        if (oct < 0) oct = 0;
+        if (oct > 3) oct = 3;
+    }
+    d_octave[e] = oct;
+    d_octave_used[oct] = 1;
+
+    const T cell_h = base_cell * static_cast<T>(1 << oct);
+    const T inv_h = static_cast<T>(1.0f) / cell_h;
+    const int cx = static_cast<int>(floor(pb.x[0] * inv_h));
+    const int cy = static_cast<int>(floor(pb.x[1] * inv_h));
+    const int cz = static_cast<int>(floor(pb.x[2] * inv_h));
+    const uint32_t bucket = static_cast<uint32_t>(oct) * table_size + femPinballHashCell3D(cx, cy, cz, table_size);
+    d_next[e] = atomicExch(&d_cell_head[bucket], e);
+}
+
+template <typename T>
+__global__ void fem_pinball_resolve_sweep_kernel_3d(
+    const FEMPinball3D<T>* d_pinballs,
+    const FEMElement3D<T>* d_elements,
+    int num_elements,
+    T base_cell,
+    uint32_t table_size,
+    const int* d_cell_head,
+    const int* d_next,
+    const int* d_octave,
+    const int* d_octave_used,
+    T dt,
+    T mu_kinetic,
+    T jacobi_omega,
+    T* d_J_accum,
+    T mu_static = static_cast<T>(-1.0f),
+    const FEMContactPairParam<T>* d_contact_pairs = nullptr,
+    int num_contact_pairs = 0)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    const FEMPinball3D<T>& pbA = d_pinballs[e];
+    if (!(pbA.flags & FEM_PINBALL_ACTIVE) || pbA.R <= static_cast<T>(1.0e-9f)) return;
+
+    const bool a_free = (pbA.flags & FEM_PINBALL_FREE_DEBRIS) != 0;
+    const bool a_surf = a_free || ((pbA.flags & FEM_PINBALL_EXPOSED) != 0);
+    const bool a_tet = (pbA.flags & FEM_PINBALL_TET4) != 0;
+    const int octA = d_octave[e];
+
+    // Interior intact elements only need to check strictly coarser octaves for exposed/debris;
+    // on uniform meshes (single octave) interior threads exit immediately with zero hash work.
+    const int oct_start = a_surf ? octA : (octA + 1);
+    if (oct_start >= 4) return;
+
+    const T default_mu_s = (mu_static >= static_cast<T>(0.0f)) ? mu_static : mu_kinetic;
+    T jA_x = static_cast<T>(0.0f), jA_y = static_cast<T>(0.0f), jA_z = static_cast<T>(0.0f);
+
+    for (int octB = oct_start; octB < 4; ++octB) {
+        if (d_octave_used[octB] == 0) continue;
+        const T cell_h = base_cell * static_cast<T>(1 << octB);
+        const T inv_h = static_cast<T>(1.0f) / cell_h;
+        const int cx0 = static_cast<int>(floor(pbA.x[0] * inv_h));
+        const int cy0 = static_cast<int>(floor(pbA.x[1] * inv_h));
+        const int cz0 = static_cast<int>(floor(pbA.x[2] * inv_h));
+
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const uint32_t bucket = static_cast<uint32_t>(octB) * table_size +
+                                            femPinballHashCell3D(cx0 + dx, cy0 + dy, cz0 + dz, table_size);
+                    for (int nb = d_cell_head[bucket]; nb >= 0; nb = d_next[nb]) {
+                        const FEMPinball3D<T>& pbB = d_pinballs[nb];
+                        if (!(pbB.flags & FEM_PINBALL_ACTIVE)) continue;
+                        const bool b_free = (pbB.flags & FEM_PINBALL_FREE_DEBRIS) != 0;
+                        const bool b_surf = b_free || ((pbB.flags & FEM_PINBALL_EXPOSED) != 0);
+                        if (!a_surf && !b_surf) continue;
+                        if (a_surf && b_surf && octB == octA && nb <= e) continue;
+                        const bool b_tet = (pbB.flags & FEM_PINBALL_TET4) != 0;
+
+                        if (!a_free && !b_free) {
+                            if (femElementsShareNode(d_elements[e], a_tet, d_elements[nb], b_tet)) continue;
+                        }
+
+                        T pair_mu_s = default_mu_s, pair_mu_k = mu_kinetic, pair_pen = static_cast<T>(1.0f), pair_damp = static_cast<T>(0.20f);
+                        if (d_contact_pairs && num_contact_pairs > 0) {
+                            resolveFEMContactPair<T>(
+                                pbA.part_id, pbB.part_id,
+                                d_contact_pairs, num_contact_pairs,
+                                default_mu_s, mu_kinetic, static_cast<T>(1.0f), static_cast<T>(0.20f),
+                                pair_mu_s, pair_mu_k, pair_pen, pair_damp);
+                        }
+                        if (pair_pen <= static_cast<T>(0.0f)) continue;
+
+                        T J_on_A[3];
+                        if (computePinballPairImpulse<T>(
+                                pbA.x, pbA.v, pbA.m, pbA.R,
+                                pbB.x, pbB.v, pbB.m, pbB.R,
+                                dt, pair_mu_k, jacobi_omega, J_on_A, pair_mu_s)) {
+                            jA_x += J_on_A[0];
+                            jA_y += J_on_A[1];
+                            jA_z += J_on_A[2];
+                            atomicAdd(&d_J_accum[nb * 3 + 0], -J_on_A[0]);
+                            atomicAdd(&d_J_accum[nb * 3 + 1], -J_on_A[1]);
+                            atomicAdd(&d_J_accum[nb * 3 + 2], -J_on_A[2]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (jA_x != static_cast<T>(0.0f) || jA_y != static_cast<T>(0.0f) || jA_z != static_cast<T>(0.0f)) {
+        atomicAdd(&d_J_accum[e * 3 + 0], jA_x);
+        atomicAdd(&d_J_accum[e * 3 + 1], jA_y);
+        atomicAdd(&d_J_accum[e * 3 + 2], jA_z);
+    }
+}
+
+template <typename T>
+__global__ void fem_pinball_apply_sweep_kernel_3d(
+    FEMPinball3D<T>* d_pinballs,
+    const T* d_J_accum,
+    T* d_J_total,
+    int num_elements)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    FEMPinball3D<T>& pb = d_pinballs[e];
+    if (!(pb.flags & FEM_PINBALL_ACTIVE)) return;
+    const T jx = d_J_accum[e * 3 + 0];
+    const T jy = d_J_accum[e * 3 + 1];
+    const T jz = d_J_accum[e * 3 + 2];
+    if (jx == static_cast<T>(0.0f) && jy == static_cast<T>(0.0f) && jz == static_cast<T>(0.0f)) return;
+
+    if (pb.m > static_cast<T>(1.0e-20f)) {
+        const T inv_m = static_cast<T>(1.0f) / pb.m;
+        pb.v[0] += jx * inv_m;
+        pb.v[1] += jy * inv_m;
+        pb.v[2] += jz * inv_m;
+    }
+    d_J_total[e * 3 + 0] += jx;
+    d_J_total[e * 3 + 1] += jy;
+    d_J_total[e * 3 + 2] += jz;
+}
+
+template <typename T>
+__global__ void fem_pinball_scatter_forces_kernel_3d(
+    const FEMPinball3D<T>* d_pinballs,
+    const FEMElement3D<T>* d_elements,
+    const T* d_J_total,
+    int num_elements,
+    T inv_dt,
+    FEMNode3D<T>* d_nodes)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    const FEMPinball3D<T>& pb = d_pinballs[e];
+    if (!(pb.flags & FEM_PINBALL_ACTIVE) || (pb.flags & FEM_PINBALL_FREE_DEBRIS)) return;
+
+    const T fx = d_J_total[e * 3 + 0] * inv_dt;
+    const T fy = d_J_total[e * 3 + 1] * inv_dt;
+    const T fz = d_J_total[e * 3 + 2] * inv_dt;
+    if (fx == static_cast<T>(0.0f) && fy == static_cast<T>(0.0f) && fz == static_cast<T>(0.0f)) return;
+
+    const FEMElement3D<T>& elem = d_elements[e];
+    const bool is_tet = (pb.flags & FEM_PINBALL_TET4) != 0;
+    if (!is_tet) {
+        const T w = static_cast<T>(0.125f);
+        for (int k = 0; k < 8; ++k) {
+            const int nid = elem.node_ids[k];
+            atomicAdd(&d_nodes[nid].f_contact[0], w * fx);
+            atomicAdd(&d_nodes[nid].f_contact[1], w * fy);
+            atomicAdd(&d_nodes[nid].f_contact[2], w * fz);
+        }
+    } else {
+        for (int k = 0; k < 4; ++k) {
+            const int nid = elem.node_ids[k];
+            const T w = pb.tet_w[k];
+            atomicAdd(&d_nodes[nid].f_contact[0], w * fx);
+            atomicAdd(&d_nodes[nid].f_contact[1], w * fy);
+            atomicAdd(&d_nodes[nid].f_contact[2], w * fz);
+        }
+    }
+}
+
+// GPU-resident eroding surface facet extraction (eliminates PCIe host-device stalls during penetration)
+template <typename T>
+__global__ void fem_extract_exposed_facets_kernel_3d_device(
+    const FEMElement3D<T>* d_elements,
+    const int* d_face_neighbors,
+    int num_elements,
+    FEMFacet3D<T>* d_facets,
+    int max_facets,
+    int* d_facet_count,
+    uint8_t* d_is_surface_node)
+{
+    int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= num_elements) return;
+
+    const FEMElement3D<T>& elem = d_elements[e];
+    if (elem.is_eroded) return;
+
+    // Must match buildFaceConnectivity() / extractBoundaryFacets() HEX_FACES order 1:1
+    // so d_face_neighbors[e * 6 + f] corresponds to the exact same face f with CCW outward winding.
+    static constexpr int hex_faces[6][4] = {
+        {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+        {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}
+    };
+    static constexpr int tet_faces[4][4] = {
+        {0, 2, 1, 1}, {0, 1, 3, 3},
+        {1, 2, 3, 3}, {2, 0, 3, 3}
+    };
+
+    const bool is_tet = isTet4Element(elem);
+    const int n_faces = is_tet ? 4 : 6;
+    for (int f = 0; f < n_faces; ++f) {
+        const int nb = d_face_neighbors ? d_face_neighbors[e * 6 + f] : -1;
+        if (nb >= 0 && nb < num_elements && !d_elements[nb].is_eroded) continue;
+
+        const int slot = ::atomicAdd(d_facet_count, 1);
+        if (slot < max_facets) {
+            FEMFacet3D<T>& fac = d_facets[slot];
+            for (int k = 0; k < 4; ++k) {
+                const int local_n = is_tet ? tet_faces[f][k] : hex_faces[f][k];
+                const int nid = elem.node_ids[local_n];
+                fac.node_ids[k] = nid;
+                if (d_is_surface_node && nid >= 0) d_is_surface_node[nid] = 1;
+            }
+            fac.element_id = e;
+            fac.part_id = elem.part_id;
+            fac.is_eroded = false;
+        }
+    }
+}
+
+__global__ void fem_compact_surface_nodes_kernel_3d_device(
+    const uint8_t* d_is_surface_node,
+    int num_nodes,
+    int* d_surface_nodes,
+    int max_surface_nodes,
+    int* d_surface_node_count)
+{
+    int nid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (nid >= num_nodes) return;
+    if (d_is_surface_node[nid] != 0) {
+        const int slot = ::atomicAdd(d_surface_node_count, 1);
+        if (slot < max_surface_nodes) {
+            d_surface_nodes[slot] = nid;
+        }
+    }
+}
+
 // FEMSolver3DCUDA Class Implementation
 template <typename T>
 FEMSolver3DCUDA<T>::FEMSolver3DCUDA() {
     cudaStreamCreateWithFlags(&m_cuda_stream, cudaStreamNonBlocking);
     cudaMallocHost(&m_h_erosion_flag_pinned, sizeof(int));
     if (m_h_erosion_flag_pinned) *m_h_erosion_flag_pinned = 0;
+    cudaMallocHost(&m_h_pinball_meta_pinned, 8 * sizeof(int));
+    if (m_h_pinball_meta_pinned) std::memset(m_h_pinball_meta_pinned, 0, 8 * sizeof(int));
 }
 
 template <typename T>
 FEMSolver3DCUDA<T>::~FEMSolver3DCUDA() {
     if (m_h_erosion_flag_pinned) { cudaFreeHost(m_h_erosion_flag_pinned); m_h_erosion_flag_pinned = nullptr; }
+    if (m_h_pinball_meta_pinned) { cudaFreeHost(m_h_pinball_meta_pinned); m_h_pinball_meta_pinned = nullptr; }
+    if (m_d_pinballs) { cudaFree(m_d_pinballs); m_d_pinballs = nullptr; }
+    if (m_d_pinball_cell_head) { cudaFree(m_d_pinball_cell_head); m_d_pinball_cell_head = nullptr; }
+    if (m_d_pinball_next) { cudaFree(m_d_pinball_next); m_d_pinball_next = nullptr; }
+    if (m_d_pinball_octave) { cudaFree(m_d_pinball_octave); m_d_pinball_octave = nullptr; }
+    if (m_d_pinball_octave_used) { cudaFree(m_d_pinball_octave_used); m_d_pinball_octave_used = nullptr; }
+    if (m_d_pinball_J_accum) { cudaFree(m_d_pinball_J_accum); m_d_pinball_J_accum = nullptr; }
+    if (m_d_pinball_J_total) { cudaFree(m_d_pinball_J_total); m_d_pinball_J_total = nullptr; }
+    if (m_d_pinball_rmin_int) { cudaFree(m_d_pinball_rmin_int); m_d_pinball_rmin_int = nullptr; }
+    if (m_d_gpu_facet_count) { cudaFree(m_d_gpu_facet_count); m_d_gpu_facet_count = nullptr; }
+    if (m_d_gpu_surf_node_count) { cudaFree(m_d_gpu_surf_node_count); m_d_gpu_surf_node_count = nullptr; }
+    if (m_d_is_surface_node) { cudaFree(m_d_is_surface_node); m_d_is_surface_node = nullptr; }
+    if (m_d_contact_pairs) { cudaFree(m_d_contact_pairs); m_d_contact_pairs = nullptr; }
     if (m_d_nodes) { cudaFree(m_d_nodes); m_d_nodes = nullptr; }
     if (m_d_mpm_impulse_accum) { cudaFree(m_d_mpm_impulse_accum); m_d_mpm_impulse_accum = nullptr; }
     if (m_d_elements) { cudaFree(m_d_elements); m_d_elements = nullptr; }
@@ -4100,11 +4619,16 @@ void FEMSolver3DCUDA<T>::setErosionCriteria(const FEMErosionCriteria<T>& criteri
 
 template <typename T>
 void FEMSolver3DCUDA<T>::ensureOctaveHashCapacity(size_t facet_cap) {
+    auto checkAlloc = [](cudaError_t err, const char* label) {
+        if (err != cudaSuccess) {
+            throw std::runtime_error(std::string("FEMSolver3DCUDA cudaMalloc(") + label + ") failed: " + cudaGetErrorString(err));
+        }
+    };
     const size_t total_buckets = m_spatial_grid_capacity * NUM_OCTAVES;
     if (!m_d_cell_counts) {
-        cudaMalloc(&m_d_cell_counts, sizeof(int) * total_buckets);
-        cudaMalloc(&m_d_cell_offsets, sizeof(int) * total_buckets);
-        cudaMalloc(&m_d_oversized_count, sizeof(int));
+        checkAlloc(cudaMalloc(&m_d_cell_counts, sizeof(int) * total_buckets), "m_d_cell_counts");
+        checkAlloc(cudaMalloc(&m_d_cell_offsets, sizeof(int) * total_buckets), "m_d_cell_offsets");
+        checkAlloc(cudaMalloc(&m_d_oversized_count, sizeof(int)), "m_d_oversized_count");
         m_hash_scan_temp_bytes = 0;
         cub::DeviceScan::ExclusiveSum(
             nullptr, m_hash_scan_temp_bytes,
@@ -4112,19 +4636,19 @@ void FEMSolver3DCUDA<T>::ensureOctaveHashCapacity(size_t facet_cap) {
             static_cast<int>(total_buckets), m_cuda_stream
         );
         if (m_d_hash_scan_temp) cudaFree(m_d_hash_scan_temp);
-        cudaMalloc(&m_d_hash_scan_temp, m_hash_scan_temp_bytes > 0 ? m_hash_scan_temp_bytes : 256);
+        checkAlloc(cudaMalloc(&m_d_hash_scan_temp, m_hash_scan_temp_bytes > 0 ? m_hash_scan_temp_bytes : 256), "m_d_hash_scan_temp");
     }
     size_t req_over = std::max(facet_cap, static_cast<size_t>(4096));
     if (req_over > m_allocated_oversized_facets) {
         if (m_d_oversized_facets) cudaFree(m_d_oversized_facets);
-        m_allocated_oversized_facets = std::max(req_over * 2, m_allocated_oversized_facets * 2);
-        cudaMalloc(&m_d_oversized_facets, sizeof(int) * m_allocated_oversized_facets);
+        m_allocated_oversized_facets = std::max(req_over, m_allocated_oversized_facets * 2);
+        checkAlloc(cudaMalloc(&m_d_oversized_facets, sizeof(int) * m_allocated_oversized_facets), "m_d_oversized_facets");
     }
-    size_t req_entries = std::max(static_cast<size_t>(8388608), (facet_cap + 4096) * 64);
+    size_t req_entries = std::max(static_cast<size_t>(262144), (facet_cap + 4096) * 16);
     if (req_entries > m_allocated_hash_entries) {
         if (m_d_cell_facet_ids) cudaFree(m_d_cell_facet_ids);
         m_allocated_hash_entries = std::max(req_entries, m_allocated_hash_entries * 2);
-        cudaMalloc(&m_d_cell_facet_ids, sizeof(int) * m_allocated_hash_entries);
+        checkAlloc(cudaMalloc(&m_d_cell_facet_ids, sizeof(int) * m_allocated_hash_entries), "m_d_cell_facet_ids");
     }
 }
 
@@ -4139,31 +4663,54 @@ void FEMSolver3DCUDA<T>::syncToDevice() {
 
     if (nodes.empty() || (elements.empty() && trusses.empty() && beams.empty())) return;
 
+    auto checkAlloc = [](cudaError_t err, const char* label) {
+        if (err != cudaSuccess) {
+            throw std::runtime_error(std::string("FEMSolver3DCUDA cudaMalloc(") + label + ") failed: " + cudaGetErrorString(err));
+        }
+    };
+
+    bool any_cohesive = m_cpu_solver.getPhysicsParams().enable_cohesive_splitting;
+    if (!any_cohesive) {
+        for (const auto& mt : materials) {
+            if (mt.enable_cohesive_splitting) { any_cohesive = true; break; }
+        }
+    }
+    bool has_tet4 = false;
+    for (const auto& el : elements) {
+        if (el.node_ids[4] == el.node_ids[7]) { has_tet4 = true; break; }
+    }
+
     if (nodes.size() > m_allocated_nodes) {
-        if (m_d_nodes) cudaFree(m_d_nodes);
-        if (m_d_mpm_impulse_accum) cudaFree(m_d_mpm_impulse_accum);
-        if (m_d_node_part_id) cudaFree(m_d_node_part_id);
-        if (m_d_node_normals) cudaFree(m_d_node_normals);
-        if (m_d_node_active_count) cudaFree(m_d_node_active_count);
-        if (m_d_nodal_vol_cur) cudaFree(m_d_nodal_vol_cur);
-        if (m_d_nodal_vol_ref) cudaFree(m_d_nodal_vol_ref);
-        if (m_d_nodal_dvol_dt) cudaFree(m_d_nodal_dvol_dt);
-        m_allocated_nodes = std::max(nodes.size() * 2, m_allocated_nodes * 2 + 1024);
-        cudaMalloc(&m_d_nodes, sizeof(FEMNode3D<T>) * m_allocated_nodes);
-        cudaMalloc(&m_d_mpm_impulse_accum, sizeof(T) * m_allocated_nodes * 3);
-        cudaMalloc(&m_d_node_part_id, sizeof(int) * m_allocated_nodes);
-        cudaMalloc(&m_d_node_normals, sizeof(T) * m_allocated_nodes * 3);
-        cudaMalloc(&m_d_node_active_count, sizeof(int) * m_allocated_nodes);
-        cudaMalloc(&m_d_nodal_vol_cur, sizeof(T) * m_allocated_nodes);
-        cudaMalloc(&m_d_nodal_vol_ref, sizeof(T) * m_allocated_nodes);
-        cudaMalloc(&m_d_nodal_dvol_dt, sizeof(T) * m_allocated_nodes);
+        if (m_d_nodes) { cudaFree(m_d_nodes); m_d_nodes = nullptr; }
+        if (m_d_mpm_impulse_accum) { cudaFree(m_d_mpm_impulse_accum); m_d_mpm_impulse_accum = nullptr; }
+        if (m_d_node_part_id) { cudaFree(m_d_node_part_id); m_d_node_part_id = nullptr; }
+        if (m_d_node_normals) { cudaFree(m_d_node_normals); m_d_node_normals = nullptr; }
+        if (m_d_node_active_count) { cudaFree(m_d_node_active_count); m_d_node_active_count = nullptr; }
+        if (m_d_nodal_vol_cur) { cudaFree(m_d_nodal_vol_cur); m_d_nodal_vol_cur = nullptr; }
+        if (m_d_nodal_vol_ref) { cudaFree(m_d_nodal_vol_ref); m_d_nodal_vol_ref = nullptr; }
+        if (m_d_nodal_dvol_dt) { cudaFree(m_d_nodal_dvol_dt); m_d_nodal_dvol_dt = nullptr; }
+        m_allocated_nodes = any_cohesive ? std::max(nodes.size() * 2, m_allocated_nodes * 2 + 1024) : nodes.size();
+        checkAlloc(cudaMalloc(&m_d_nodes, sizeof(FEMNode3D<T>) * m_allocated_nodes), "m_d_nodes");
+        checkAlloc(cudaMalloc(&m_d_mpm_impulse_accum, sizeof(T) * m_allocated_nodes * 3), "m_d_mpm_impulse_accum");
+        checkAlloc(cudaMalloc(&m_d_node_part_id, sizeof(int) * m_allocated_nodes), "m_d_node_part_id");
+        checkAlloc(cudaMalloc(&m_d_node_normals, sizeof(T) * m_allocated_nodes * 3), "m_d_node_normals");
+        checkAlloc(cudaMalloc(&m_d_node_active_count, sizeof(int) * m_allocated_nodes), "m_d_node_active_count");
+        if (has_tet4) {
+            checkAlloc(cudaMalloc(&m_d_nodal_vol_cur, sizeof(T) * m_allocated_nodes), "m_d_nodal_vol_cur");
+            checkAlloc(cudaMalloc(&m_d_nodal_vol_ref, sizeof(T) * m_allocated_nodes), "m_d_nodal_vol_ref");
+            checkAlloc(cudaMalloc(&m_d_nodal_dvol_dt, sizeof(T) * m_allocated_nodes), "m_d_nodal_dvol_dt");
+        }
+    } else if (has_tet4 && !m_d_nodal_vol_cur && m_allocated_nodes > 0) {
+        checkAlloc(cudaMalloc(&m_d_nodal_vol_cur, sizeof(T) * m_allocated_nodes), "m_d_nodal_vol_cur");
+        checkAlloc(cudaMalloc(&m_d_nodal_vol_ref, sizeof(T) * m_allocated_nodes), "m_d_nodal_vol_ref");
+        checkAlloc(cudaMalloc(&m_d_nodal_dvol_dt, sizeof(T) * m_allocated_nodes), "m_d_nodal_dvol_dt");
     }
     if (m_d_mpm_impulse_accum && m_allocated_nodes > 0) {
         cudaMemsetAsync(m_d_mpm_impulse_accum, 0, sizeof(T) * m_allocated_nodes * 3, m_cuda_stream);
     }
     m_has_pending_mpm_impulse = false;
     if (!m_d_erosion_flag) {
-        cudaMalloc(&m_d_erosion_flag, sizeof(int));
+        checkAlloc(cudaMalloc(&m_d_erosion_flag, sizeof(int)), "m_d_erosion_flag");
     }
     cudaMemsetAsync(m_d_erosion_flag, 0, sizeof(int), m_cuda_stream);
     if (m_h_erosion_flag_pinned) *m_h_erosion_flag_pinned = 0;
@@ -4293,48 +4840,53 @@ void FEMSolver3DCUDA<T>::syncToDevice() {
     }
 
     m_num_surface_facets = facets.size();
-    size_t target_facets_cap = std::max(facets.size() * 2, elements.size() * 3);
+    size_t target_facets_cap = std::max(facets.size() * 2, facets.size() + 4096);
     if (target_facets_cap > m_allocated_facets) {
         if (m_d_facets) cudaFree(m_d_facets);
-        m_allocated_facets = std::max(target_facets_cap + 4096, m_allocated_facets * 2);
-        cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets);
+        m_allocated_facets = std::max(target_facets_cap, m_allocated_facets * 2);
+        checkAlloc(cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets), "m_d_facets");
     }
     if (!facets.empty()) {
         cudaMemcpyAsync(m_d_facets, facets.data(), sizeof(FEMFacet3D<T>) * facets.size(), cudaMemcpyHostToDevice, m_cuda_stream);
     }
 
-    // Allocate GPU spatial grid buffers for contact (4 octaves, CSR + oversized list)
-    ensureOctaveHashCapacity(target_facets_cap);
+    const auto contact_method = m_cpu_solver.getContactSearchMethod();
+    if (contact_method == FEMContactSearchMethod::ElementPinball) {
+        ensurePinballBuffersAllocated(elements.size());
+    } else if (contact_method == FEMContactSearchMethod::LinearBVH) {
+        // Allocate ONLY GPU Linear BVH buffers when LinearBVH contact is active
+        if (target_facets_cap > m_allocated_bvh_facets) {
+            if (m_d_bvh_morton_codes) cudaFree(m_d_bvh_morton_codes);
+            if (m_d_bvh_morton_codes_alt) cudaFree(m_d_bvh_morton_codes_alt);
+            if (m_d_bvh_sorted_facet_ids) cudaFree(m_d_bvh_sorted_facet_ids);
+            if (m_d_bvh_facet_indices_in) cudaFree(m_d_bvh_facet_indices_in);
+            if (m_d_bvh_nodes) cudaFree(m_d_bvh_nodes);
+            if (m_d_bvh_leaf_parents) cudaFree(m_d_bvh_leaf_parents);
+            if (m_d_bvh_flags) cudaFree(m_d_bvh_flags);
 
-    // Allocate GPU Linear BVH buffers for contact
-    if (target_facets_cap > m_allocated_bvh_facets) {
-        if (m_d_bvh_morton_codes) cudaFree(m_d_bvh_morton_codes);
-        if (m_d_bvh_morton_codes_alt) cudaFree(m_d_bvh_morton_codes_alt);
-        if (m_d_bvh_sorted_facet_ids) cudaFree(m_d_bvh_sorted_facet_ids);
-        if (m_d_bvh_facet_indices_in) cudaFree(m_d_bvh_facet_indices_in);
-        if (m_d_bvh_nodes) cudaFree(m_d_bvh_nodes);
-        if (m_d_bvh_leaf_parents) cudaFree(m_d_bvh_leaf_parents);
-        if (m_d_bvh_flags) cudaFree(m_d_bvh_flags);
+            m_allocated_bvh_facets = std::max(target_facets_cap, m_allocated_bvh_facets * 2);
+            checkAlloc(cudaMalloc(&m_d_bvh_morton_codes, sizeof(uint32_t) * m_allocated_bvh_facets), "m_d_bvh_morton_codes");
+            checkAlloc(cudaMalloc(&m_d_bvh_morton_codes_alt, sizeof(uint32_t) * m_allocated_bvh_facets), "m_d_bvh_morton_codes_alt");
+            checkAlloc(cudaMalloc(&m_d_bvh_sorted_facet_ids, sizeof(int) * m_allocated_bvh_facets), "m_d_bvh_sorted_facet_ids");
+            checkAlloc(cudaMalloc(&m_d_bvh_facet_indices_in, sizeof(int) * m_allocated_bvh_facets), "m_d_bvh_facet_indices_in");
+            checkAlloc(cudaMalloc(&m_d_bvh_nodes, sizeof(LBVHNode3D<T>) * m_allocated_bvh_facets), "m_d_bvh_nodes");
+            checkAlloc(cudaMalloc(&m_d_bvh_leaf_parents, sizeof(int) * m_allocated_bvh_facets), "m_d_bvh_leaf_parents");
+            checkAlloc(cudaMalloc(&m_d_bvh_flags, sizeof(int) * (m_allocated_bvh_facets + 1)), "m_d_bvh_flags");
 
-        m_allocated_bvh_facets = std::max(target_facets_cap + 4096, m_allocated_bvh_facets * 2);
-        cudaMalloc(&m_d_bvh_morton_codes, sizeof(uint32_t) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_morton_codes_alt, sizeof(uint32_t) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_sorted_facet_ids, sizeof(int) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_facet_indices_in, sizeof(int) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_nodes, sizeof(LBVHNode3D<T>) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_leaf_parents, sizeof(int) * m_allocated_bvh_facets);
-        cudaMalloc(&m_d_bvh_flags, sizeof(int) * (m_allocated_bvh_facets + 1));
-
-        // Query and allocate CUB RadixSort temp storage
-        m_bvh_temp_storage_bytes = 0;
-        cub::DeviceRadixSort::SortPairs(
-            nullptr, m_bvh_temp_storage_bytes,
-            m_d_bvh_morton_codes, m_d_bvh_morton_codes_alt,
-            m_d_bvh_facet_indices_in, m_d_bvh_sorted_facet_ids,
-            static_cast<int>(m_allocated_bvh_facets), 0, 32, m_cuda_stream
-        );
-        if (m_d_bvh_temp_storage) cudaFree(m_d_bvh_temp_storage);
-        cudaMalloc(&m_d_bvh_temp_storage, m_bvh_temp_storage_bytes);
+            // Query and allocate CUB RadixSort temp storage
+            m_bvh_temp_storage_bytes = 0;
+            cub::DeviceRadixSort::SortPairs(
+                nullptr, m_bvh_temp_storage_bytes,
+                m_d_bvh_morton_codes, m_d_bvh_morton_codes_alt,
+                m_d_bvh_facet_indices_in, m_d_bvh_sorted_facet_ids,
+                static_cast<int>(m_allocated_bvh_facets), 0, 32, m_cuda_stream
+            );
+            if (m_d_bvh_temp_storage) cudaFree(m_d_bvh_temp_storage);
+            checkAlloc(cudaMalloc(&m_d_bvh_temp_storage, m_bvh_temp_storage_bytes), "m_d_bvh_temp_storage");
+        }
+    } else {
+        // Allocate ONLY GPU 4-octave spatial hash buffers when HierarchicalOctaveGrid contact is active
+        ensureOctaveHashCapacity(target_facets_cap);
     }
 
     // Compute mesh bounding box and base cell size
@@ -4393,11 +4945,27 @@ void FEMSolver3DCUDA<T>::syncToDevice() {
         }
     }
     m_num_surface_nodes = m_h_surf_nodes_scratch.size();
-    size_t target_nodes_cap = std::max(m_h_surf_nodes_scratch.size() * 2, nodes.size());
+    size_t target_nodes_cap = std::max(m_h_surf_nodes_scratch.size() * 2, static_cast<size_t>(4096));
     if (target_nodes_cap > m_allocated_surface_nodes) {
         if (m_d_surface_nodes) cudaFree(m_d_surface_nodes);
-        m_allocated_surface_nodes = std::max(target_nodes_cap + 1024, m_allocated_surface_nodes * 2);
-        cudaMalloc(&m_d_surface_nodes, sizeof(int) * m_allocated_surface_nodes);
+        m_allocated_surface_nodes = std::max(target_nodes_cap, m_allocated_surface_nodes * 2);
+        checkAlloc(cudaMalloc(&m_d_surface_nodes, sizeof(int) * m_allocated_surface_nodes), "m_d_surface_nodes");
+    }
+    if (m_d_pinballs && m_allocated_pinballs > 0) {
+        cudaMemsetAsync(m_d_pinballs, 0, sizeof(FEMPinball3D<T>) * m_allocated_pinballs, m_cuda_stream);
+    }
+    const auto& contact_pairs = m_cpu_solver.getContactPairs();
+    m_num_contact_pairs = static_cast<int>(contact_pairs.size());
+    if (!contact_pairs.empty()) {
+        if (contact_pairs.size() > m_allocated_contact_pairs) {
+            if (m_d_contact_pairs) cudaFree(m_d_contact_pairs);
+            m_allocated_contact_pairs = contact_pairs.size();
+            cudaError_t cp_err = cudaMalloc(&m_d_contact_pairs, sizeof(FEMContactPairParam<T>) * m_allocated_contact_pairs);
+            if (cp_err != cudaSuccess) {
+                throw std::runtime_error(std::string("FEMSolver3DCUDA cudaMalloc(m_d_contact_pairs) failed: ") + cudaGetErrorString(cp_err));
+            }
+        }
+        cudaMemcpyAsync(m_d_contact_pairs, contact_pairs.data(), sizeof(FEMContactPairParam<T>) * contact_pairs.size(), cudaMemcpyHostToDevice, m_cuda_stream);
     }
     if (!m_h_surf_nodes_scratch.empty()) {
         cudaMemcpyAsync(m_d_surface_nodes, m_h_surf_nodes_scratch.data(), sizeof(int) * m_h_surf_nodes_scratch.size(), cudaMemcpyHostToDevice, m_cuda_stream);
@@ -4436,6 +5004,11 @@ void FEMSolver3DCUDA<T>::syncToHost() const {
         if (!gp_hist.empty()) {
             cudaMemcpyAsync(gp_hist.data(), m_d_gp_history, sizeof(FEMGaussPointHistory3D<T>) * gp_hist.size(), cudaMemcpyDeviceToHost, m_cuda_stream);
         }
+    }
+    if (m_d_pinballs && !elements.empty()) {
+        auto& pinballs = const_cast<std::vector<FEMPinball3D<T>>&>(m_cpu_solver.getPinballs());
+        if (pinballs.size() != elements.size()) pinballs.resize(elements.size());
+        cudaMemcpyAsync(pinballs.data(), m_d_pinballs, sizeof(FEMPinball3D<T>) * elements.size(), cudaMemcpyDeviceToHost, m_cuda_stream);
     }
     cudaStreamSynchronize(m_cuda_stream);
     const_cast<FEMSolver3D<T>&>(m_cpu_solver).computeGlobalEnergy();
@@ -4522,14 +5095,18 @@ void FEMSolver3DCUDA<T>::syncTopologyAfterSplitOrErosion(bool did_split) {
         cudaMemcpyAsync(m_d_node_part_id, m_h_node_part_scratch.data(), sizeof(int) * nodes.size(), cudaMemcpyHostToDevice, m_cuda_stream);
 
         m_num_surface_facets = new_facets.size();
-        size_t target_facets_cap = std::max(new_facets.size() * 2, elements.size() * 3);
+        size_t target_facets_cap = std::max(new_facets.size() * 2, new_facets.size() + 4096);
+        const auto rebuild_contact_method = m_cpu_solver.getContactSearchMethod();
         if (target_facets_cap > m_allocated_facets) {
             if (m_d_facets) cudaFree(m_d_facets);
-            m_allocated_facets = std::max(target_facets_cap + 4096, m_allocated_facets * 2);
+            m_allocated_facets = std::max(target_facets_cap, m_allocated_facets * 2);
             cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets);
-            ensureOctaveHashCapacity(m_allocated_facets);
+            if (rebuild_contact_method != FEMContactSearchMethod::ElementPinball &&
+                rebuild_contact_method != FEMContactSearchMethod::LinearBVH) {
+                ensureOctaveHashCapacity(m_allocated_facets);
+            }
         }
-        if (target_facets_cap > m_allocated_bvh_facets) {
+        if (rebuild_contact_method == FEMContactSearchMethod::LinearBVH && target_facets_cap > m_allocated_bvh_facets) {
             if (m_d_bvh_morton_codes) cudaFree(m_d_bvh_morton_codes);
             if (m_d_bvh_morton_codes_alt) cudaFree(m_d_bvh_morton_codes_alt);
             if (m_d_bvh_sorted_facet_ids) cudaFree(m_d_bvh_sorted_facet_ids);
@@ -4538,7 +5115,7 @@ void FEMSolver3DCUDA<T>::syncTopologyAfterSplitOrErosion(bool did_split) {
             if (m_d_bvh_leaf_parents) cudaFree(m_d_bvh_leaf_parents);
             if (m_d_bvh_flags) cudaFree(m_d_bvh_flags);
 
-            m_allocated_bvh_facets = std::max(target_facets_cap + 4096, m_allocated_bvh_facets * 2);
+            m_allocated_bvh_facets = std::max(target_facets_cap, m_allocated_bvh_facets * 2);
             cudaMalloc(&m_d_bvh_morton_codes, sizeof(uint32_t) * m_allocated_bvh_facets);
             cudaMalloc(&m_d_bvh_morton_codes_alt, sizeof(uint32_t) * m_allocated_bvh_facets);
             cudaMalloc(&m_d_bvh_sorted_facet_ids, sizeof(int) * m_allocated_bvh_facets);
@@ -4635,7 +5212,10 @@ void FEMSolver3DCUDA<T>::syncTopologyAfterSplitOrErosion(bool did_split) {
             if (m_d_facets) cudaFree(m_d_facets);
             m_allocated_facets = std::max(new_facets.size() * 2, m_allocated_facets * 2);
             cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets);
-            ensureOctaveHashCapacity(m_allocated_facets);
+            const auto cm = m_cpu_solver.getContactSearchMethod();
+            if (cm != FEMContactSearchMethod::ElementPinball && cm != FEMContactSearchMethod::LinearBVH) {
+                ensureOctaveHashCapacity(m_allocated_facets);
+            }
         }
         if (!new_facets.empty()) {
             cudaMemcpyAsync(m_d_facets, new_facets.data(), sizeof(FEMFacet3D<T>) * new_facets.size(), cudaMemcpyHostToDevice, m_cuda_stream);
@@ -4956,6 +5536,203 @@ void FEMSolver3DCUDA<T>::buildOctaveHashOnDevice() {
 }
 
 template <typename T>
+void FEMSolver3DCUDA<T>::ensurePinballBuffersAllocated(size_t elem_count) {
+    if (elem_count == 0) return;
+    auto checkAlloc = [](cudaError_t err, const char* what) {
+        if (err != cudaSuccess) {
+            throw std::runtime_error(std::string("[FEM3D-CUDA] Allocation failed (") + what + "): " + cudaGetErrorString(err));
+        }
+    };
+    if (!m_d_pinball_cell_head) {
+        checkAlloc(cudaMalloc(&m_d_pinball_cell_head, sizeof(int) * 4u * kPinballTableSize), "m_d_pinball_cell_head");
+    }
+    if (!m_d_pinball_octave_used) {
+        checkAlloc(cudaMalloc(&m_d_pinball_octave_used, sizeof(int) * 4u), "m_d_pinball_octave_used");
+    }
+    if (!m_d_pinball_rmin_int) {
+        checkAlloc(cudaMalloc(&m_d_pinball_rmin_int, 2 * sizeof(int)), "m_d_pinball_rmin_int");
+    }
+    if (elem_count > m_allocated_pinballs) {
+        if (m_d_pinballs) cudaFree(m_d_pinballs);
+        if (m_d_pinball_next) cudaFree(m_d_pinball_next);
+        if (m_d_pinball_octave) cudaFree(m_d_pinball_octave);
+        if (m_d_pinball_J_accum) cudaFree(m_d_pinball_J_accum);
+        if (m_d_pinball_J_total) cudaFree(m_d_pinball_J_total);
+        m_allocated_pinballs = std::max(elem_count, m_allocated_pinballs * 2 + 1024);
+        checkAlloc(cudaMalloc(&m_d_pinballs, sizeof(FEMPinball3D<T>) * m_allocated_pinballs), "m_d_pinballs");
+        checkAlloc(cudaMalloc(&m_d_pinball_next, sizeof(int) * m_allocated_pinballs), "m_d_pinball_next");
+        checkAlloc(cudaMalloc(&m_d_pinball_octave, sizeof(int) * m_allocated_pinballs), "m_d_pinball_octave");
+        checkAlloc(cudaMalloc(&m_d_pinball_J_accum, sizeof(T) * m_allocated_pinballs * 3), "m_d_pinball_J_accum");
+        checkAlloc(cudaMalloc(&m_d_pinball_J_total, sizeof(T) * m_allocated_pinballs * 3), "m_d_pinball_J_total");
+        cudaMemsetAsync(m_d_pinballs, 0, sizeof(FEMPinball3D<T>) * m_allocated_pinballs, m_cuda_stream);
+    }
+}
+
+template <typename T>
+void FEMSolver3DCUDA<T>::rebuildSurfaceTopologyOnDevice() {
+    const auto& nodes = m_cpu_solver.getNodes();
+    const auto& elements = m_cpu_solver.getElements();
+    const int num_nodes = static_cast<int>(nodes.size());
+    const int num_elements = static_cast<int>(elements.size());
+    if (num_nodes == 0 || num_elements == 0 || !m_d_elements || !m_d_face_neighbors) return;
+
+    auto checkAlloc = [](cudaError_t err, const char* what) {
+        if (err != cudaSuccess) {
+            throw std::runtime_error(std::string("[FEM3D-CUDA] Allocation failed (") + what + "): " + cudaGetErrorString(err));
+        }
+    };
+    if (!m_d_gpu_facet_count) {
+        checkAlloc(cudaMalloc(&m_d_gpu_facet_count, sizeof(int)), "m_d_gpu_facet_count");
+        checkAlloc(cudaMalloc(&m_d_gpu_surf_node_count, sizeof(int)), "m_d_gpu_surf_node_count");
+    }
+    if (static_cast<size_t>(num_nodes) > m_allocated_is_surface_node || !m_d_is_surface_node) {
+        if (m_d_is_surface_node) cudaFree(m_d_is_surface_node);
+        m_allocated_is_surface_node = std::max(static_cast<size_t>(num_nodes), m_allocated_nodes);
+        checkAlloc(cudaMalloc(&m_d_is_surface_node, sizeof(uint8_t) * m_allocated_is_surface_node), "m_d_is_surface_node");
+    }
+    if (static_cast<size_t>(num_nodes) > m_allocated_surface_nodes || !m_d_surface_nodes) {
+        if (m_d_surface_nodes) cudaFree(m_d_surface_nodes);
+        m_allocated_surface_nodes = std::max(static_cast<size_t>(num_nodes), m_allocated_nodes);
+        checkAlloc(cudaMalloc(&m_d_surface_nodes, sizeof(int) * m_allocated_surface_nodes), "m_d_surface_nodes");
+    }
+    if (!m_d_facets || m_allocated_facets == 0) {
+        m_allocated_facets = std::max<size_t>(static_cast<size_t>(num_elements) * 2, 4096);
+        checkAlloc(cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets), "m_d_facets");
+    }
+
+    constexpr int block_size = 256;
+    const int elem_grid = (num_elements + block_size - 1) / block_size;
+    const int node_grid = (num_nodes + block_size - 1) / block_size;
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        cudaMemsetAsync(m_d_gpu_facet_count, 0, sizeof(int), m_cuda_stream);
+        cudaMemsetAsync(m_d_gpu_surf_node_count, 0, sizeof(int), m_cuda_stream);
+        cudaMemsetAsync(m_d_is_surface_node, 0, sizeof(uint8_t) * num_nodes, m_cuda_stream);
+
+        fem_extract_exposed_facets_kernel_3d_device<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+            m_d_elements, m_d_face_neighbors, num_elements,
+            m_d_facets, static_cast<int>(m_allocated_facets),
+            m_d_gpu_facet_count, m_d_is_surface_node
+        );
+        fem_compact_surface_nodes_kernel_3d_device<<<node_grid, block_size, 0, m_cuda_stream>>>(
+            m_d_is_surface_node, num_nodes,
+            m_d_surface_nodes, static_cast<int>(m_allocated_surface_nodes),
+            m_d_gpu_surf_node_count
+        );
+
+        cudaMemcpyAsync(&m_h_pinball_meta_pinned[5], m_d_gpu_facet_count, sizeof(int), cudaMemcpyDeviceToHost, m_cuda_stream);
+        cudaMemcpyAsync(&m_h_pinball_meta_pinned[6], m_d_gpu_surf_node_count, sizeof(int), cudaMemcpyDeviceToHost, m_cuda_stream);
+        cudaStreamSynchronize(m_cuda_stream);
+
+        const size_t needed_facets = static_cast<size_t>(std::max(0, m_h_pinball_meta_pinned[5]));
+        const size_t needed_snodes = static_cast<size_t>(std::max(0, m_h_pinball_meta_pinned[6]));
+        if (needed_facets <= m_allocated_facets) {
+            m_num_surface_facets = needed_facets;
+            m_num_surface_nodes = std::min(needed_snodes, m_allocated_surface_nodes);
+            break;
+        }
+        // Grow facet buffer and re-extract strictly on GPU
+        cudaFree(m_d_facets);
+        m_allocated_facets = std::max(needed_facets * 2, m_allocated_facets * 2 + 4096);
+        checkAlloc(cudaMalloc(&m_d_facets, sizeof(FEMFacet3D<T>) * m_allocated_facets), "m_d_facets grow");
+        if (m_cpu_solver.getContactSearchMethod() != FEMContactSearchMethod::ElementPinball) {
+            ensureOctaveHashCapacity(m_allocated_facets);
+        }
+    }
+}
+
+template <typename T>
+void FEMSolver3DCUDA<T>::solveElementPinballOnDevice(T dt) {
+    const auto& nodes = m_cpu_solver.getNodes();
+    const auto& elements = m_cpu_solver.getElements();
+    const int num_nodes = static_cast<int>(nodes.size());
+    const int num_elements = static_cast<int>(elements.size());
+    if (num_nodes == 0 || num_elements == 0 || !m_d_nodes || !m_d_elements) return;
+
+    ensurePinballBuffersAllocated(static_cast<size_t>(num_elements));
+
+    constexpr int block_size = 256;
+    const int node_grid = (num_nodes + block_size - 1) / block_size;
+    const int elem_grid = (num_elements + block_size - 1) / block_size;
+    const int hash_grid = static_cast<int>((4u * kPinballTableSize + block_size - 1) / block_size);
+
+    // 1. Reset nodal contact forces
+    fem_reset_nodal_contact_forces_kernel_device<T><<<node_grid, block_size, 0, m_cuda_stream>>>(
+        m_d_nodes, num_nodes, m_d_node_normals
+    );
+
+    // 2. Sync all intact element pinballs + advance free eroded debris + track [r_min, r_max]
+    float init_rmin_f = 1.0e30f;
+    float init_rmax_f = 0.0f;
+    int init_rmin_bits = 0, init_rmax_bits = 0;
+    std::memcpy(&init_rmin_bits, &init_rmin_f, sizeof(int));
+    std::memcpy(&init_rmax_bits, &init_rmax_f, sizeof(int));
+    m_h_pinball_meta_pinned[0] = init_rmin_bits;
+    m_h_pinball_meta_pinned[1] = init_rmax_bits;
+    cudaMemcpyAsync(m_d_pinball_rmin_int, &m_h_pinball_meta_pinned[0], 2 * sizeof(int), cudaMemcpyHostToDevice, m_cuda_stream);
+
+    const int* bc = m_cpu_solver.getDomainBoundaryConditions();
+    const T restitution = std::max(static_cast<T>(0.0f), static_cast<T>(1.0f) - static_cast<T>(2.0f) * m_cpu_solver.getContactDamping());
+    fem_pinball_sync_elements_kernel_3d<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+        m_d_nodes, m_d_elements, m_d_face_neighbors, m_d_materials, num_elements,
+        m_d_pinballs, m_d_pinball_rmin_int,
+        m_cpu_solver.getPinballRadiusScale(), dt,
+        m_cpu_solver.getErosionCriteria().erode_to_pinballs,
+        m_cpu_solver.getDomainXMin(), m_cpu_solver.getDomainXMax(),
+        m_cpu_solver.getDomainYMin(), m_cpu_solver.getDomainYMax(),
+        m_cpu_solver.getDomainZMin(), m_cpu_solver.getDomainZMax(),
+        bc[0], bc[1], bc[2], bc[3], bc[4], bc[5],
+        m_cpu_solver.getFrictionKinetic(), restitution
+    );
+
+    cudaMemcpyAsync(&m_h_pinball_meta_pinned[0], m_d_pinball_rmin_int, 2 * sizeof(int), cudaMemcpyDeviceToHost, m_cuda_stream);
+    cudaStreamSynchronize(m_cuda_stream);
+
+    float rmin_f = 1.0e30f, rmax_f = 0.0f;
+    std::memcpy(&rmin_f, &m_h_pinball_meta_pinned[0], sizeof(float));
+    std::memcpy(&rmax_f, &m_h_pinball_meta_pinned[1], sizeof(float));
+    if (rmin_f >= 1.0e29f || rmin_f <= 1.0e-9f) return;
+
+    // Guarantee octave 3 cell size (8 * base_cell) >= 2 * r_max so no large pinball is ever clipped
+    const T base_cell = std::max(
+        std::max(static_cast<T>(2.0f * rmin_f), static_cast<T>(0.25f * rmax_f)),
+        static_cast<T>(1.0e-6f));
+
+    // 3. Clear & populate 4-octave spatial hash
+    fem_pinball_clear_hash_kernel_3d<<<hash_grid, block_size, 0, m_cuda_stream>>>(m_d_pinball_cell_head, 4u * kPinballTableSize);
+    cudaMemsetAsync(m_d_pinball_octave_used, 0, sizeof(int) * 4u, m_cuda_stream);
+    fem_pinball_insert_kernel_3d<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+        m_d_pinballs, num_elements, base_cell, kPinballTableSize,
+        m_d_pinball_cell_head, m_d_pinball_next, m_d_pinball_octave, m_d_pinball_octave_used
+    );
+
+    // 4. Four Jacobi-relaxed velocity-impulse sweeps (93.75% single-step arrest, exact momentum conservation)
+    cudaMemsetAsync(m_d_pinball_J_total, 0, sizeof(T) * static_cast<size_t>(num_elements) * 3, m_cuda_stream);
+    const T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
+    const T inv_dt = static_cast<T>(1.0f) / dt_safe;
+    const T jacobi_omega = static_cast<T>(0.5f);
+
+    for (int sweep = 0; sweep < 4; ++sweep) {
+        cudaMemsetAsync(m_d_pinball_J_accum, 0, sizeof(T) * static_cast<size_t>(num_elements) * 3, m_cuda_stream);
+        fem_pinball_resolve_sweep_kernel_3d<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+            m_d_pinballs, m_d_elements, num_elements,
+            base_cell, kPinballTableSize,
+            m_d_pinball_cell_head, m_d_pinball_next, m_d_pinball_octave, m_d_pinball_octave_used,
+            dt_safe, m_cpu_solver.getFrictionKinetic(), jacobi_omega, m_d_pinball_J_accum,
+            m_cpu_solver.getFrictionStatic(), m_d_contact_pairs, m_num_contact_pairs
+        );
+        fem_pinball_apply_sweep_kernel_3d<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+            m_d_pinballs, m_d_pinball_J_accum, m_d_pinball_J_total, num_elements
+        );
+    }
+
+    // 5. Scatter accumulated contact force f_contact = J_total / dt to intact element corner nodes
+    fem_pinball_scatter_forces_kernel_3d<T><<<elem_grid, block_size, 0, m_cuda_stream>>>(
+        m_d_pinballs, m_d_elements, m_d_pinball_J_total, num_elements, inv_dt, m_d_nodes
+    );
+}
+
+template <typename T>
 void FEMSolver3DCUDA<T>::stepWithDt(T dt) {
     auto& nodes = m_cpu_solver.getNodes();
     auto& elements = m_cpu_solver.getElements();
@@ -5009,10 +5786,57 @@ void FEMSolver3DCUDA<T>::stepWithDt(T dt) {
         );
     }
 
-    // 2. Penalty Surface Contact Handling using GPU Spatial Grid (100% on GPU!)
+    // 2. Contact Handling on GPU (4-Octave Element Pinball OR Octave/LBVH Facet Contact)
     const bool need_debris_contact = (m_cuda_mpm_solver && m_cuda_mpm_solver->getParticleCount() > 0 &&
                                       m_cpu_solver.getContactPenaltyScale() > static_cast<T>(0.0f));
     if (m_cpu_solver.getContactPenaltyScale() > static_cast<T>(0.0f) &&
+        m_cpu_solver.getContactSearchMethod() == FEMContactSearchMethod::ElementPinball &&
+        num_elements > 0) {
+        solveElementPinballOnDevice(dt);
+        if ((m_cpu_solver.getLysmerParams().enabled || need_debris_contact) && m_num_surface_facets > 0) {
+            launch_fem_update_surface_facets_kernel_3d<T>(
+                m_d_nodes, num_nodes, m_d_elements, num_elements, m_d_facets, static_cast<int>(m_num_surface_facets), m_d_node_normals, m_cuda_stream
+            );
+        }
+        if (m_has_pending_mpm_impulse && m_d_mpm_impulse_accum) {
+            T inv_dt = (dt > static_cast<T>(1.0e-15f)) ? (static_cast<T>(1.0f) / dt) : static_cast<T>(0.0f);
+            int block_size = 256;
+            int grid_size = (num_nodes + block_size - 1) / block_size;
+            fem_flush_mpm_impulse_kernel_3d_device<T><<<grid_size, block_size, 0, m_cuda_stream>>>(
+                m_d_nodes, num_nodes, m_d_mpm_impulse_accum, inv_dt
+            );
+            m_has_pending_mpm_impulse = false;
+        } else if (need_debris_contact && m_num_surface_facets > 0) {
+            buildOctaveHashOnDevice();
+            launch_fem_mpm_debris_contact_kernel_3d<T>(
+                m_cuda_mpm_solver->getDeviceParticlesSoA(),
+                static_cast<int>(m_cuda_mpm_solver->getParticleCount()),
+                m_d_nodes, num_nodes,
+                m_d_elements, num_elements,
+                m_d_facets, static_cast<int>(m_num_surface_facets),
+                m_d_trusses, num_trusses,
+                m_d_beams, num_beams,
+                m_d_materials,
+                m_d_cell_counts,
+                m_d_cell_offsets,
+                m_d_cell_facet_ids,
+                static_cast<int>(m_allocated_hash_entries),
+                m_d_oversized_facets,
+                m_d_oversized_count,
+                static_cast<int>(m_allocated_oversized_facets),
+                static_cast<uint32_t>(m_spatial_grid_capacity),
+                m_base_cell_size,
+                m_cpu_solver.getContactPenaltyScale(),
+                m_cpu_solver.getFrictionStatic(),
+                m_cpu_solver.getFrictionKinetic(),
+                m_cpu_solver.getContactDamping(),
+                dt,
+                nullptr,
+                false,
+                m_cuda_stream
+            );
+        }
+    } else if (m_cpu_solver.getContactPenaltyScale() > static_cast<T>(0.0f) &&
         m_num_surface_facets > 0 && (m_num_surface_nodes > 0 || need_debris_contact)) {
         launch_fem_update_surface_facets_kernel_3d<T>(
             m_d_nodes, num_nodes, m_d_elements, num_elements, m_d_facets, static_cast<int>(m_num_surface_facets), m_d_node_normals, m_cuda_stream
@@ -5208,6 +6032,15 @@ void FEMSolver3DCUDA<T>::stepWithDt(T dt) {
             enable_cohesive_splitting, m_d_face_neighbors, enable_nonlocal_damage
         );
     }
+    if ((m_d_trusses && num_trusses > 0) || (m_d_beams && num_beams > 0)) {
+        int max_tb = std::max(num_trusses, num_beams);
+        int tb_block = 256;
+        int tb_grid = (max_tb + tb_block - 1) / tb_block;
+        fem_truss_beam_timestep_erosion_kernel_3d_device<T><<<tb_grid, tb_block, 0, m_cuda_stream>>>(
+            m_d_nodes, num_nodes, m_d_trusses, num_trusses, m_d_beams, num_beams,
+            m_d_materials, erosion, m_d_erosion_flag
+        );
+    }
 
     if (num_elements > 0) {
         const int check_interval = 4;
@@ -5219,7 +6052,14 @@ void FEMSolver3DCUDA<T>::stepWithDt(T dt) {
                 *m_h_erosion_flag_pinned = 0;
                 cudaMemsetAsync(m_d_erosion_flag, 0, sizeof(int), m_cuda_stream);
                 m_topology_dirty = true;
-                syncTopologyAfterSplitOrErosion(any_cohesive_splitting);
+                const bool need_cpu_topology = any_cohesive_splitting ||
+                    (m_cpu_solver.getPhysicsParams().convert_failed_elements_to_mpm &&
+                     (m_cpu_solver.getMPMSolver() != nullptr || m_cuda_mpm_solver != nullptr));
+                if (need_cpu_topology) {
+                    syncTopologyAfterSplitOrErosion(any_cohesive_splitting);
+                } else {
+                    rebuildSurfaceTopologyOnDevice();
+                }
             }
         }
     }
@@ -5242,6 +6082,13 @@ size_t FEMSolver3DCUDA<T>::getAllocatedVRAM() const {
     if (m_d_erosion_flag) total += sizeof(int);
     if (m_d_part_mat_id) total += sizeof(int) * m_allocated_part_mat_id;
     if (m_d_elements) total += sizeof(FEMElement3D<T>) * m_allocated_elements;
+    if (m_d_pinballs) total += sizeof(FEMPinball3D<T>) * m_allocated_pinballs;
+    if (m_d_pinball_cell_head) total += sizeof(int) * 4u * kPinballTableSize;
+    if (m_d_pinball_next) total += sizeof(int) * m_allocated_pinballs;
+    if (m_d_pinball_octave) total += sizeof(int) * m_allocated_pinballs;
+    if (m_d_pinball_J_accum) total += sizeof(T) * m_allocated_pinballs * 3;
+    if (m_d_pinball_J_total) total += sizeof(T) * m_allocated_pinballs * 3;
+    if (m_d_is_surface_node) total += sizeof(uint8_t) * m_allocated_is_surface_node;
     if (m_d_reduction_buffer) {
         size_t max_elem = std::max({m_allocated_elements, m_allocated_trusses, m_allocated_beams, static_cast<size_t>(1)});
         int grid_size = static_cast<int>((max_elem + 255) / 256);

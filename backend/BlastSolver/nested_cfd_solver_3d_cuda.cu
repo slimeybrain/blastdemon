@@ -2115,11 +2115,11 @@ public:
         patches_[0]->coupleFSIWithMPMGPU(mpm_solver_cuda);
     }
 
-    void coupleFSIWithFEMGPU(void* fem_solver_cuda) override {
+    void coupleFSIWithFEMGPU(void* fem_solver_cuda, bool erosion_venting = true) override {
         if (plan_.max_level > 0) {
             throw std::runtime_error("Nested 3D SubMesh3D is supported strictly for pure 3D CFD; FEM-FSI coupling with SubMesh3D is out of scope.");
         }
-        patches_[0]->coupleFSIWithFEMGPU(fem_solver_cuda);
+        patches_[0]->coupleFSIWithFEMGPU(fem_solver_cuda, erosion_venting);
     }
 };
 

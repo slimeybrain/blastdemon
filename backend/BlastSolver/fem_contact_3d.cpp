@@ -497,7 +497,9 @@ void FEMContact3D<T>::applyPenaltyForces(FEMSolver3D<T>& solver, T dt) {
             if (facet.element_id >= 0 && facet.element_id < static_cast<int>(elements.size())) {
                 const auto& elem = elements[facet.element_id];
                 if (elem.mat_id >= 0 && elem.mat_id < static_cast<int>(materials.size())) {
-                    T sigma_y = static_cast<T>(materials[elem.mat_id].yield_stress > 0.0f ? materials[elem.mat_id].yield_stress : 400.0e6f);
+                    const auto& f_mat = materials[elem.mat_id];
+                    float raw_sy = std::max(std::max(f_mat.yield_stress, f_mat.jc_A), std::max(f_mat.sg_Y0, f_mat.fc));
+                    T sigma_y = static_cast<T>(raw_sy > 0.0f ? raw_sy : 400.0e6f);
                     T f_mat_cap = std::max(static_cast<T>(1.5f) * sigma_y, p_elem_master) * facet.area;
                     if (f_max > f_mat_cap && f_mat_cap > static_cast<T>(1.0e3f)) f_max = f_mat_cap;
                 }
@@ -593,7 +595,210 @@ void FEMContact3D<T>::applyPenaltyForces(FEMSolver3D<T>& solver, T dt) {
 }
 
 template <typename T>
+void FEMContact3D<T>::solveElementPinballContact(FEMSolver3D<T>& solver, T dt) {
+    auto& nodes = solver.getNodes();
+    const auto& elements = solver.getElements();
+    auto& pinballs = solver.getPinballs();
+    const int num_elems = static_cast<int>(elements.size());
+    if (num_elems == 0 || pinballs.size() != elements.size()) return;
+
+    // Reset nodal contact forces
+    for (auto& n : nodes) {
+        n.f_contact[0] = n.f_contact[1] = n.f_contact[2] = static_cast<T>(0.0f);
+    }
+
+    // Determine base cell size from [r_min, r_max] so octave 3 always covers 2 * r_max
+    T r_min = static_cast<T>(1.0e30f);
+    T r_max = static_cast<T>(0.0f);
+    int active_count = 0;
+    for (int e = 0; e < num_elems; ++e) {
+        const auto& pb = pinballs[e];
+        if ((pb.flags & FEM_PINBALL_ACTIVE) && pb.R > static_cast<T>(1.0e-9f)) {
+            if (pb.R < r_min) r_min = pb.R;
+            if (pb.R > r_max) r_max = pb.R;
+            active_count++;
+        }
+    }
+    if (active_count < 2 || r_min >= static_cast<T>(1.0e29f)) return;
+
+    const T base_cell = std::max(
+        std::max(static_cast<T>(2.0f) * r_min, static_cast<T>(0.25f) * r_max),
+        static_cast<T>(1.0e-6f));
+    const uint32_t table_size = kPinballTableSize;
+    if (m_pb_cell_head.size() != static_cast<size_t>(4u * table_size)) {
+        m_pb_cell_head.assign(4u * table_size, -1);
+    } else {
+        std::fill(m_pb_cell_head.begin(), m_pb_cell_head.end(), -1);
+    }
+    if (m_pb_next.size() < static_cast<size_t>(num_elems)) {
+        m_pb_next.resize(num_elems, -1);
+        m_pb_octave.resize(num_elems, 0);
+        m_pb_J_accum.resize(static_cast<size_t>(num_elems) * 3, static_cast<T>(0.0f));
+        m_pb_J_total.resize(static_cast<size_t>(num_elems) * 3, static_cast<T>(0.0f));
+    }
+
+    // Insert all active intact elements + active free eroded debris into 4-octave spatial hash
+    bool octave_used[4] = {false, false, false, false};
+    for (int e = 0; e < num_elems; ++e) {
+        const auto& pb = pinballs[e];
+        if (!(pb.flags & FEM_PINBALL_ACTIVE) || pb.R <= static_cast<T>(1.0e-9f)) {
+            m_pb_next[e] = -1;
+            continue;
+        }
+        const T ratio = (static_cast<T>(2.0f) * pb.R) / base_cell;
+        int oct = 0;
+        if (ratio > static_cast<T>(1.0f)) {
+            oct = static_cast<int>(std::ceil(std::log2(static_cast<double>(ratio))));
+            if (oct < 0) oct = 0;
+            if (oct > 3) oct = 3;
+        }
+        m_pb_octave[e] = oct;
+        octave_used[oct] = true;
+        const T cell_h = base_cell * static_cast<T>(1 << oct);
+        const T inv_h = static_cast<T>(1.0f) / cell_h;
+        const int cx = static_cast<int>(std::floor(pb.x[0] * inv_h));
+        const int cy = static_cast<int>(std::floor(pb.x[1] * inv_h));
+        const int cz = static_cast<int>(std::floor(pb.x[2] * inv_h));
+        const uint32_t bucket = static_cast<uint32_t>(oct) * table_size + femPinballHashCell3D(cx, cy, cz, table_size);
+        m_pb_next[e] = m_pb_cell_head[bucket];
+        m_pb_cell_head[bucket] = e;
+    }
+
+    // Store total impulse applied to intact elements across 4 Jacobi sweeps
+    std::fill(m_pb_J_total.begin(), m_pb_J_total.begin() + static_cast<size_t>(num_elems) * 3, static_cast<T>(0.0f));
+    const T dt_safe = (dt > static_cast<T>(1.0e-12f)) ? dt : static_cast<T>(1.0e-12f);
+    const T inv_dt = static_cast<T>(1.0f) / dt_safe;
+    const T jacobi_omega = static_cast<T>(0.5f);
+
+    for (int sweep = 0; sweep < 4; ++sweep) {
+        std::fill(m_pb_J_accum.begin(), m_pb_J_accum.begin() + static_cast<size_t>(num_elems) * 3, static_cast<T>(0.0f));
+
+        for (int e = 0; e < num_elems; ++e) {
+            const auto& pbA = pinballs[e];
+            if (!(pbA.flags & FEM_PINBALL_ACTIVE) || pbA.R <= static_cast<T>(1.0e-9f)) continue;
+            const bool a_free = (pbA.flags & FEM_PINBALL_FREE_DEBRIS) != 0;
+            const bool a_surf = a_free || ((pbA.flags & FEM_PINBALL_EXPOSED) != 0);
+            const bool a_tet = (pbA.flags & FEM_PINBALL_TET4) != 0;
+            const int octA = m_pb_octave[e];
+
+            const int oct_start = a_surf ? octA : (octA + 1);
+            if (oct_start >= 4) continue;
+
+            for (int octB = oct_start; octB < 4; ++octB) {
+                if (!octave_used[octB]) continue;
+                const T cell_h = base_cell * static_cast<T>(1 << octB);
+                const T inv_h = static_cast<T>(1.0f) / cell_h;
+                const int cx0 = static_cast<int>(std::floor(pbA.x[0] * inv_h));
+                const int cy0 = static_cast<int>(std::floor(pbA.x[1] * inv_h));
+                const int cz0 = static_cast<int>(std::floor(pbA.x[2] * inv_h));
+
+                for (int dz = -1; dz <= 1; ++dz) {
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const uint32_t bucket = static_cast<uint32_t>(octB) * table_size +
+                                                    femPinballHashCell3D(cx0 + dx, cy0 + dy, cz0 + dz, table_size);
+                            for (int nb = m_pb_cell_head[bucket]; nb >= 0; nb = m_pb_next[nb]) {
+                                const auto& pbB = pinballs[nb];
+                                if (!(pbB.flags & FEM_PINBALL_ACTIVE)) continue;
+                                const bool b_free = (pbB.flags & FEM_PINBALL_FREE_DEBRIS) != 0;
+                                const bool b_surf = b_free || ((pbB.flags & FEM_PINBALL_EXPOSED) != 0);
+                                if (!a_surf && !b_surf) continue;
+                                // Evaluate each unordered pair exactly once
+                                if (a_surf && b_surf && octB == octA && nb <= e) continue;
+                                const bool b_tet = (pbB.flags & FEM_PINBALL_TET4) != 0;
+
+                                // Exact shared-node exclusion for intact elements
+                                if (!a_free && !b_free) {
+                                    if (femElementsShareNode(elements[e], a_tet, elements[nb], b_tet)) continue;
+                                }
+
+                                const auto& contact_pairs = solver.getContactPairs();
+                                T pair_mu_s = m_mu_static, pair_mu_k = m_mu_kinetic, pair_pen = m_penalty_scale, pair_damp = m_contact_damping;
+                                if (!contact_pairs.empty()) {
+                                    resolveFEMContactPair<T>(
+                                        pbA.part_id, pbB.part_id,
+                                        contact_pairs.data(), static_cast<int>(contact_pairs.size()),
+                                        m_mu_static, m_mu_kinetic, m_penalty_scale, m_contact_damping,
+                                        pair_mu_s, pair_mu_k, pair_pen, pair_damp);
+                                }
+                                if (pair_pen <= static_cast<T>(0.0f)) continue;
+
+                                T J_on_A[3];
+                                if (computePinballPairImpulse<T>(
+                                        pbA.x, pbA.v, pbA.m, pbA.R,
+                                        pbB.x, pbB.v, pbB.m, pbB.R,
+                                        dt_safe, pair_mu_k, jacobi_omega, J_on_A, pair_mu_s)) {
+                                    m_pb_J_accum[e * 3 + 0] += J_on_A[0];
+                                    m_pb_J_accum[e * 3 + 1] += J_on_A[1];
+                                    m_pb_J_accum[e * 3 + 2] += J_on_A[2];
+                                    m_pb_J_accum[nb * 3 + 0] -= J_on_A[0];
+                                    m_pb_J_accum[nb * 3 + 1] -= J_on_A[1];
+                                    m_pb_J_accum[nb * 3 + 2] -= J_on_A[2];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Apply sweep velocity update for next sweep feedback and accumulate total impulse
+        for (int e = 0; e < num_elems; ++e) {
+            auto& pb = pinballs[e];
+            if (!(pb.flags & FEM_PINBALL_ACTIVE)) continue;
+            const T jx = m_pb_J_accum[e * 3 + 0];
+            const T jy = m_pb_J_accum[e * 3 + 1];
+            const T jz = m_pb_J_accum[e * 3 + 2];
+            if (jx == static_cast<T>(0.0f) && jy == static_cast<T>(0.0f) && jz == static_cast<T>(0.0f)) continue;
+            if (pb.m > static_cast<T>(1.0e-20f)) {
+                const T inv_m = static_cast<T>(1.0f) / pb.m;
+                pb.v[0] += jx * inv_m;
+                pb.v[1] += jy * inv_m;
+                pb.v[2] += jz * inv_m;
+            }
+            m_pb_J_total[e * 3 + 0] += jx;
+            m_pb_J_total[e * 3 + 1] += jy;
+            m_pb_J_total[e * 3 + 2] += jz;
+        }
+    }
+
+    // Distribute accumulated impulse as contact force f_contact = m_pb_J_total / dt to intact element corner nodes
+    for (int e = 0; e < num_elems; ++e) {
+        const auto& pb = pinballs[e];
+        if (!(pb.flags & FEM_PINBALL_ACTIVE) || (pb.flags & FEM_PINBALL_FREE_DEBRIS)) continue;
+        const T fx = m_pb_J_total[e * 3 + 0] * inv_dt;
+        const T fy = m_pb_J_total[e * 3 + 1] * inv_dt;
+        const T fz = m_pb_J_total[e * 3 + 2] * inv_dt;
+        if (fx == static_cast<T>(0.0f) && fy == static_cast<T>(0.0f) && fz == static_cast<T>(0.0f)) continue;
+
+        const auto& elem = elements[e];
+        const bool is_tet = (pb.flags & FEM_PINBALL_TET4) != 0;
+        if (!is_tet) {
+            const T w = static_cast<T>(0.125f);
+            for (int k = 0; k < 8; ++k) {
+                const int nid = elem.node_ids[k];
+                nodes[nid].f_contact[0] += w * fx;
+                nodes[nid].f_contact[1] += w * fy;
+                nodes[nid].f_contact[2] += w * fz;
+            }
+        } else {
+            for (int k = 0; k < 4; ++k) {
+                const int nid = elem.node_ids[k];
+                const T w = pb.tet_w[k];
+                nodes[nid].f_contact[0] += w * fx;
+                nodes[nid].f_contact[1] += w * fy;
+                nodes[nid].f_contact[2] += w * fz;
+            }
+        }
+    }
+}
+
+template <typename T>
 void FEMContact3D<T>::solveContact(FEMSolver3D<T>& solver, T dt) {
+    if (solver.getContactSearchMethod() == FEMContactSearchMethod::ElementPinball) {
+        solveElementPinballContact(solver, dt);
+        return;
+    }
     updateDynamicSurfaceNormals(solver);
     buildSpatialHash(solver);
     findCandidatePairs(solver);

@@ -593,21 +593,46 @@ export function syncModelFEMSetup(
         // Standard single-part or primitive structural node
         let existingPart = config.parts.find(pt => pt.node_id === node.id || pt.name === (p.name || node.id));
         let secType: FEMSectionType = 'SolidHex8';
+        const domTopoRaw = String(domainNode?.parameters?.element_topology || '');
+        const nodeTopoRaw = String(p.element_topology || '');
+        const effTopoRaw = (!nodeTopoRaw || nodeTopoRaw === 'Inherit' || nodeTopoRaw === 'Inherit Domain') ? domTopoRaw : nodeTopoRaw;
         if (node.type === 'FEMBeam3D') secType = 'Beam3D';
         else if (node.type === 'FEMRebar3D') secType = 'Truss1D';
-        else if (p.element_topology) secType = topologyToSectionType(String(p.element_topology));
+        else if (effTopoRaw) secType = topologyToSectionType(effTopoRaw);
         else if (p.element_type) secType = topologyToSectionType(String(p.element_type));
         else if (p.hourglass_model === 'BBar_SRI') secType = 'SolidHex8_SRI';
         else if (p.section_type) secType = p.section_type as FEMSectionType;
-        else if (p.shape_type === 'STL') secType = 'SolidTet4_ANP';
         else if (p.shape_type === 'Plate' || p.shape_type === 'Shell') secType = 'Shell4';
 
-        const nx = Math.max(1, Number(p.nx ?? 10));
-        const ny = Math.max(1, Number(p.ny ?? 10));
-        const nz = Math.max(1, Number(p.nz ?? 10));
-        const sx = Number(p.size_x ?? 1.0);
-        const sy = Number(p.size_y ?? 1.0);
-        const sz = Number(p.size_z ?? 1.0);
+        // Resolve effective voxel size: object voxel_size > linked FEM DomainMesh3D/SparseDomainMesh3D cell_size > domain voxel_size
+        let voxelH = Number(p.voxel_size ?? 0);
+        if (!(voxelH > 1e-9)) {
+            const hasCFD = model.nodes.some((n: any) => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
+            const gridNode = model.nodes.find((n: any) =>
+                (n.id === p.voxel_grid || n.id === domainNode?.parameters?.voxel_grid) &&
+                (n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D')
+            ) || (!hasCFD ? model.nodes.find((n: any) => n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D') : undefined);
+            const gridH = Number(gridNode?.parameters?.cell_size ?? 0);
+            if (gridH > 1e-9) {
+                voxelH = gridH;
+            } else {
+                const domH = Number(domainNode?.parameters?.voxel_size ?? 0);
+                if (domH > 1e-9) voxelH = domH;
+            }
+        }
+
+        const sx = Math.max(1e-6, Number(p.size_x ?? 1.0));
+        const sy = Math.max(1e-6, Number(p.size_y ?? 1.0));
+        const sz = Math.max(1e-6, Number(p.size_z ?? 1.0));
+        const nx = (voxelH > 1e-9 && p.shape_type !== 'Cylinder' && p.shape_type !== 'STL')
+            ? Math.max(1, Math.min(512, Math.round(sx / voxelH)))
+            : Math.max(1, Number(p.nx ?? 10));
+        const ny = (voxelH > 1e-9 && p.shape_type !== 'Cylinder' && p.shape_type !== 'STL')
+            ? Math.max(1, Math.min(512, Math.round(sy / voxelH)))
+            : Math.max(1, Number(p.ny ?? 10));
+        const nz = (voxelH > 1e-9 && p.shape_type !== 'Cylinder' && p.shape_type !== 'STL')
+            ? Math.max(1, Math.min(512, Math.round(sz / voxelH)))
+            : Math.max(1, Number(p.nz ?? 10));
         const px = Number(p.pos_x ?? 0.0);
         const py = Number(p.pos_y ?? 0.0);
         const pz = Number(p.pos_z ?? 0.0);
@@ -615,8 +640,43 @@ export function syncModelFEMSetup(
         const calcBounds: [number, number, number, number, number, number] = isCAD
             ? [px, px + sx, py, py + sy, pz, pz + sz]
             : [px - 0.5 * sx, px + 0.5 * sx, py - 0.5 * sy, py + 0.5 * sy, pz - 0.5 * sz, pz + 0.5 * sz];
-        const estElements = secType === 'Shell4' ? (nx * ny) : ((secType === 'Beam3D' || secType === 'Truss1D') ? nz : ((secType === 'SolidTet4' || secType === 'SolidTet4_ANP') ? 6 * nx * ny * nz : (nx * ny * nz)));
-        const estNodes = secType === 'Shell4' ? ((nx + 1) * (ny + 1)) : ((secType === 'Beam3D' || secType === 'Truss1D') ? (nz + 1) : ((nx + 1) * (ny + 1) * (nz + 1)));
+
+        const tetMult = (secType === 'SolidTet4' || secType === 'SolidTet4_ANP') ? 6 : 1;
+        let estElements = 0;
+        let estNodes = 0;
+        if (secType === 'Shell4') {
+            estElements = nx * ny;
+            estNodes = (nx + 1) * (ny + 1);
+        } else if (secType === 'Beam3D' || secType === 'Truss1D') {
+            estElements = nz;
+            estNodes = nz + 1;
+        } else if (p.shape_type === 'Cylinder' && voxelH > 1e-9) {
+            const r = Math.max(1e-6, Number(p.radius ?? 0.1));
+            const rIn = Math.max(0.0, Number(p.inner_radius ?? 0.0));
+            const h = Math.max(1e-6, Number(p.height ?? 0.2));
+            const vol = Math.PI * Math.max(0, r * r - rIn * rIn) * h;
+            const numHexes = Math.max(1, Math.round(vol / Math.max(1e-18, voxelH * voxelH * voxelH)));
+            estElements = numHexes * tetMult;
+            const surf = 2 * Math.PI * (r + rIn) * h + 2 * Math.PI * Math.max(0, r * r - rIn * rIn);
+            estNodes = Math.max(8, Math.round(numHexes + 0.5 * (surf / (voxelH * voxelH))));
+        } else if (p.shape_type === 'STL' && voxelH > 1e-9) {
+            const stlVol = Number(p.stl_volume ?? 0);
+            const scX = Math.abs(Number(p.scale_x ?? 1.0)) || 1.0;
+            const scY = Math.abs(Number(p.scale_y ?? 1.0)) || 1.0;
+            const scZ = Math.abs(Number(p.scale_z ?? 1.0)) || 1.0;
+            if (stlVol > 0) {
+                const vol = stlVol * scX * scY * scZ;
+                const numHexes = Math.max(1, Math.round(vol / Math.max(1e-18, voxelH * voxelH * voxelH)));
+                estElements = numHexes * tetMult;
+                estNodes = Math.max(8, Math.round(numHexes * 1.15));
+            } else {
+                estElements = Math.max(1, Math.round(nx * ny * nz * tetMult * 0.45));
+                estNodes = Math.max(8, Math.round((nx + 1) * (ny + 1) * (nz + 1) * 0.55));
+            }
+        } else {
+            estElements = nx * ny * nz * tetMult;
+            estNodes = (nx + 1) * (ny + 1) * (nz + 1);
+        }
 
         if (existingPart) {
             existingPart.node_id = node.id;
@@ -661,23 +721,25 @@ export function syncModelFEMSetup(
             // Keep section_type and element_topology strictly aligned with zero drift:
             // Prefer non-default node topology or explicit part formulation over stale default 'Hex8'/'SolidHex8'.
             const nodeTopo = p.element_topology ? String(p.element_topology) : '';
-            const partTopo = existingPart.element_topology || (existingPart.section_type ? sectionTypeToTopology(existingPart.section_type) : '');
+            const isInheritNodeTopo = !nodeTopo || nodeTopo === 'Inherit Domain' || nodeTopo === 'Inherit';
+            const rawPartTopo = existingPart.element_topology || (existingPart.section_type ? sectionTypeToTopology(existingPart.section_type) : '');
+            const partTopo = (rawPartTopo && rawPartTopo !== 'Inherit Domain' && rawPartTopo !== 'Inherit') ? String(rawPartTopo) : '';
             if (node.type === 'FEMBeam3D') {
                 existingPart.section_type = 'Beam3D';
                 existingPart.element_topology = 'Beam3D';
             } else if (node.type === 'FEMRebar3D') {
                 existingPart.section_type = 'Truss1D';
                 existingPart.element_topology = 'Truss1D';
-            } else if (nodeTopo && (nodeTopo !== 'Hex8' || !partTopo || partTopo === 'Hex8')) {
+            } else if (isInheritNodeTopo) {
+                existingPart.section_type = secType;
+                existingPart.element_topology = sectionTypeToTopology(secType);
+            } else if (nodeTopo !== 'Hex8' || !partTopo || partTopo === 'Hex8') {
                 existingPart.element_topology = nodeTopo;
                 existingPart.section_type = topologyToSectionType(nodeTopo);
-            } else if (partTopo) {
+            } else {
                 existingPart.element_topology = partTopo;
                 existingPart.section_type = topologyToSectionType(partTopo);
                 p.element_topology = partTopo;
-            } else {
-                existingPart.section_type = secType;
-                existingPart.element_topology = sectionTypeToTopology(secType);
             }
             if (!existingPart.section_properties) existingPart.section_properties = {};
             existingPart.section_properties.hourglass_model = normalizeFEMHourglassModel(

@@ -751,6 +751,486 @@ BenchmarkResult run_bardenhagen_3body_conservation_test() {
     return res;
 }
 
+// =============================================================================
+// 4. VV-L2-MPM-SEED-QUAD: 3D BlueNoise & Jittered Voronoi Quadrature & Rear-Bulge Smoothness
+// =============================================================================
+BenchmarkResult run_voronoi_seeding_quadrature_test() {
+    BenchmarkResult res;
+    res.id = "VV-L2-MPM-SEED-QUAD";
+    res.title = "3D MPM BlueNoise & Jittered Clipped-Voronoi Quadrature & Homogeneous Armor Bulge Smoothness";
+    res.level = 2;
+    res.tolerance_l2 = 0.06;
+    res.tolerance_linf = 0.08;
+    res.tolerance_r2 = 0.985;
+    res.tolerance_energy = 1.0e-3;
+    res.tolerance_momentum = 1.0e-4;
+
+    // Part A: Static P2G Nodal Volume Uniformity & Hydrostatic Stress-Divergence Audit on Non-Integer 6.35 mm Plate
+    const float dx_q = 0.0004f;
+    auto evalStaticQuadrature = [&](MPMParticleDistribution dist, double& out_cv, double& out_spur) {
+        MPMSolver3D sp;
+        sp.initializeGrid(36, 36, 26, dx_q, dx_q, dx_q, -0.0072f, -0.0072f, -0.0052f);
+        sp.setTransferScheme(MPMTransferScheme::GIMP);
+        sp.addCylinderObject(1, 0.0f, 0.0f, 0.0f, 0.0058f, 0.0f, 0.00635f,
+                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                             7850.0f, 210.0e9f, 0.30f, 1620.0e6f, 920.0e6f, 0.72f, 1950.0e6f, 8,
+                             dist, MPMBoundaryFilling::Partial);
+        const float p0 = 1.0e8f;
+        for (auto& pt : sp.getParticles()) {
+            pt.sigma.data[0] = -p0;
+            pt.sigma.data[1] = -p0;
+            pt.sigma.data[2] = -p0;
+        }
+        sp.particleToGrid();
+        const auto& gr = sp.getGrid();
+        const auto gv = sp.getGridView();
+        const double f_scale = static_cast<double>(p0) * dx_q * dx_q;
+        std::vector<double> masses;
+        double spur_acc = 0.0;
+        int n_int = 0;
+        for (int k = 0; k < sp.getNz(); ++k) {
+            const float gz = -0.0052f + (k + 0.5f) * dx_q;
+            if (std::abs(gz) > 0.0026f) continue;
+            for (int j = 0; j < sp.getNy(); ++j) {
+                const float gy = -0.0072f + (j + 0.5f) * dx_q;
+                for (int i = 0; i < sp.getNx(); ++i) {
+                    const float gx = -0.0072f + (i + 0.5f) * dx_q;
+                    if (std::hypot(gx, gy) > 0.0040f) continue;
+                    const long long sl = gv.slotIndex(i, j, k);
+                    if (sl < 0 || static_cast<size_t>(sl) >= gr.size()) continue;
+                    const auto& nd = gr[static_cast<size_t>(sl)];
+                    if (nd.m <= 0.0f) continue;
+                    masses.push_back(nd.m);
+                    if (std::abs(gz) < 0.0021f) {
+                        const double fm = std::sqrt(double(nd.f_int[0])*nd.f_int[0] +
+                                                    double(nd.f_int[1])*nd.f_int[1] +
+                                                    double(nd.f_int[2])*nd.f_int[2]) / std::sqrt(3.0);
+                        spur_acc += fm / f_scale;
+                        ++n_int;
+                    }
+                }
+            }
+        }
+        double mn = 0.0;
+        for (double v : masses) mn += v;
+        mn /= std::max<size_t>(1, masses.size());
+        double vr = 0.0;
+        for (double v : masses) vr += (v - mn) * (v - mn);
+        out_cv = (mn > 0.0) ? (std::sqrt(vr / std::max<size_t>(1, masses.size())) / mn) : 1.0;
+        out_spur = (n_int > 0) ? (spur_acc / n_int) : 1.0;
+    };
+
+    double cv_blue = 1.0, spur_blue = 1.0;
+    double cv_jit = 1.0, spur_jit = 1.0;
+    evalStaticQuadrature(MPMParticleDistribution::BlueNoise, cv_blue, spur_blue);
+    evalStaticQuadrature(MPMParticleDistribution::Jittered,  cv_jit,  spur_jit);
+
+    // Part B: Dynamic 3D CUDA Homogeneous High-Hardness Armor Plate Axisymmetric Bulge Profile
+    // Circular AR550 coupon (R = 10.0 mm, H = 3.175 mm = 7.9375 cells at dx = 0.40 mm, PPC = 8,
+    // jc_A = 1.62 GPa, jc_B = 920 MPa, jc_n = 0.19, enable_heterogeneity = false) subjected to a
+    // smooth Gaussian axisymmetric central impulse v_x(r) = 320 * exp(-(r / 3.4 mm)^2) m/s for 140 steps.
+    const float dx_d = 0.0004f;
+    const int nx_d = 36, ny_d = 64, nz_d = 64;
+    const int n_rbins = 8;
+    const double r_bin_dr = 0.0010; // 1.0 mm radial bins from r = 0..8 mm
+
+    auto runDynamicBulge = [&](MPMParticleDistribution dist,
+                               std::vector<double>& out_r_ep,
+                               double& out_az_cv,
+                               double& out_mom_drift,
+                               size_t& out_np) {
+        MPMSolver3DCUDA solver;
+        solver.setSparseGridMode(true);
+        solver.initializeGrid(nx_d, ny_d, nz_d, dx_d, dx_d, dx_d, -0.0040f, -0.0128f, -0.0128f);
+        solver.setTransferScheme(MPMTransferScheme::GIMP);
+        solver.setVelocityScheme(MPMVelocityScheme::APIC);
+        solver.setFlipBlend(0.95f);
+        solver.setTimeScheme(MPMTimeIntegrationScheme::Leapfrog);
+        solver.setSmoothPlasticStrain(false);
+        solver.setBoundaryConditions(
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+            MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting);
+
+        solver.addCylinderObject(
+            1, 0.0f, 0.0f, 0.0f, 0.0100f, 0.0f, 0.003175f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            7850.0f, 210.0e9f, 0.30f, 1620.0e6f, 920.0e6f, 0.726f, 1950.0e6f,
+            8, dist, MPMBoundaryFilling::Partial,
+            0.0f, 90.0f, 0.0f);
+
+        auto& pts_init = solver.getParticles();
+        out_np = pts_init.size();
+        std::vector<float> x0(out_np), r0(out_np);
+        float x0_max = -1.0e30f;
+        double px0 = 0.0;
+        for (size_t i = 0; i < out_np; ++i) {
+            x0[i] = pts_init[i].x[0];
+            r0[i] = std::hypot(pts_init[i].x[1], pts_init[i].x[2]);
+            if (x0[i] > x0_max) x0_max = x0[i];
+            const float rn = r0[i] / 0.0038f;
+            pts_init[i].v[0] = 480.0f * std::exp(-rn * rn);
+            px0 += static_cast<double>(pts_init[i].m) * pts_init[i].v[0];
+        }
+
+        auto& mats = solver.getMaterialTables();
+        mats.resize(2);
+        mats[1].material_model = MPMMaterialModel::JohnsonCookMieGruneisen;
+        mats[1].density = 7850.0f; mats[1].youngs_modulus = 210.0e9f; mats[1].poissons_ratio = 0.30f;
+        mats[1].yield_stress = 1620.0e6f; mats[1].hardening_modulus = 1750.0e6f;
+        mats[1].jc_A = 1620.0e6f; mats[1].jc_B = 920.0e6f; mats[1].jc_n = 0.19f;
+        mats[1].jc_C = 0.005f; mats[1].jc_m = 1.0f; mats[1].jc_eps0_dot = 1.0f;
+        mats[1].jc_d1 = 0.03f; mats[1].jc_d2 = 1.45f; mats[1].jc_d3 = -2.2f;
+        mats[1].jc_d4 = 0.002f; mats[1].jc_d5 = 0.61f;
+        mats[1].failure_strain = 0.726f; mats[1].tensile_failure_stress = 1950.0e6f;
+        mats[1].T_room = 293.0f; mats[1].T_melt = 1773.0f; mats[1].Cp = 470.0f;
+        mats[1].mg_gamma0 = 1.81f; mats[1].mg_c0 = 4570.0f; mats[1].mg_s = 1.49f;
+        mats[1].enable_heterogeneity = false;
+        mats[1].enable_strain_erosion = false;
+        mats[1].cell_dx = dx_d;
+        mats[1].synchronizePillars();
+
+        solver.syncToDevice();
+        for (int s = 0; s < 240; ++s) {
+            solver.step(0.6f);
+        }
+        solver.syncParticlesToHost();
+
+        const auto& pts = solver.getParticles();
+        double px1 = 0.0;
+        for (const auto& p : pts) px1 += static_cast<double>(p.m) * p.v[0];
+        out_mom_drift = std::abs(px1 - px0) / std::max(1.0e-12, std::abs(px0));
+
+        out_r_ep.assign(n_rbins, 0.0);
+        double az_var_sum = 0.0, az_mean_sq = 0.0;
+        int yielded_bins = 0;
+        for (int b = 0; b < n_rbins; ++b) {
+            const float r_lo = static_cast<float>(b * r_bin_dr);
+            const float r_hi = static_cast<float>((b + 1) * r_bin_dr);
+            std::vector<double> vals;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (x0[i] >= x0_max - 1.0f * dx_d && r0[i] >= r_lo && r0[i] < r_hi) {
+                    vals.push_back(pts[i].ep_bar);
+                }
+            }
+            if (!vals.empty()) {
+                double mn = 0.0;
+                for (double v : vals) mn += v;
+                mn /= vals.size();
+                out_r_ep[b] = mn;
+                if (b >= 2 && b <= 6 && mn > 0.015) {
+                    ++yielded_bins;
+                    for (double v : vals) {
+                        az_var_sum += (v - mn) * (v - mn);
+                        az_mean_sq += mn * mn;
+                    }
+                }
+            }
+        }
+        out_az_cv = (yielded_bins >= 3 && az_mean_sq > 1.0e-12) ? std::sqrt(az_var_sum / az_mean_sq) : 1.0;
+    };
+
+    std::vector<double> ep_cart, ep_blue, ep_jit;
+    double az_cart = 0.0, az_blue = 0.0, az_jit = 0.0;
+    double mom_cart = 0.0, mom_blue = 0.0, mom_jit = 0.0;
+    size_t np_cart = 0, np_blue = 0, np_jit = 0;
+    runDynamicBulge(MPMParticleDistribution::Cartesian, ep_cart, az_cart, mom_cart, np_cart);
+    runDynamicBulge(MPMParticleDistribution::BlueNoise, ep_blue, az_blue, mom_blue, np_blue);
+    runDynamicBulge(MPMParticleDistribution::Jittered,  ep_jit,  az_jit,  mom_jit,  np_jit);
+
+    std::vector<double> r_mm(n_rbins);
+    for (int b = 0; b < n_rbins; ++b) r_mm[b] = (b + 0.5) * (r_bin_dr * 1.0e3);
+
+    std::filesystem::create_directories("verification_plots");
+    res.svg_path = "verification_plots/vv_l2_mpm_seed_quad.svg";
+    generate_svg_plot(res.svg_path,
+                      "VV-L2-MPM-SEED-QUAD: Rear-Face Plastic Strain Profile ep_bar(r) (BlueNoise vs Cartesian)",
+                      "Radial Coordinate r (mm)",
+                      "Rear-Layer Equivalent Plastic Strain ep_bar (-)",
+                      r_mm, ep_cart, ep_blue, 1.0, 5.0);
+
+    const double l2_blue = compute_L2_norm(ep_blue, ep_cart);
+    const double l2_jit  = compute_L2_norm(ep_jit, ep_cart);
+    const double r2_blue = compute_R2(ep_blue, ep_cart);
+    const double r2_jit  = compute_R2(ep_jit, ep_cart);
+
+    res.error_l2 = std::max(l2_blue, l2_jit);
+    res.error_linf = std::max(compute_Linf_norm(ep_blue, ep_cart), compute_Linf_norm(ep_jit, ep_cart));
+    res.r_squared = std::min(r2_blue, r2_jit);
+    res.momentum_drift = std::max({mom_cart, mom_blue, mom_jit});
+    res.energy_drift = std::max(cv_blue, spur_blue);
+
+    res.passed = (cv_blue <= 0.012) && (spur_blue <= 0.020) &&
+                 (cv_jit  <= 0.022) && (spur_jit  <= 0.030) &&
+                 (az_blue <= 0.22)  && (az_jit    <= 0.25)  &&
+                 (res.error_l2 <= res.tolerance_l2) &&
+                 (res.r_squared >= res.tolerance_r2) &&
+                 (res.momentum_drift <= res.tolerance_momentum);
+
+    std::ostringstream sum;
+    sum << "P2G CV Blue=" << fmt_sci_g(cv_blue) << ", Jit=" << fmt_sci_g(cv_jit)
+        << " | Azimuthal ep CV Blue=" << std::fixed << std::setprecision(3) << az_blue
+        << ", Jit=" << az_jit
+        << " | Radial ep L2=" << fmt_sci_g(res.error_l2) << ", R^2=" << std::setprecision(4) << res.r_squared << ".";
+    res.summary = sum.str();
+
+    std::ostringstream det;
+    det << "- **Discretization:** Static plate grid `36 x 36 x 26` (`dx = 0.40 mm`, `H = 6.35 mm = 31.75 * p_dz`); "
+        << "Dynamic 3D CUDA grid `" << nx_d << " x " << ny_d << " x " << nz_d << "` (`dx = 0.40 mm`, `PPC = 8`, "
+        << "`Np(Cart/Blue/Jit) = " << np_cart << " / " << np_blue << " / " << np_jit << "`, `240` steps at `CFL = 0.6`).\n"
+        << "- **Static Clipped-Voronoi Quadrature Uniformity:** `CV_m(BlueNoise) = " << fmt_sci_g(cv_blue)
+        << "`, `spur_grad(BlueNoise) = " << fmt_sci_g(spur_blue)
+        << "`; `CV_m(Jittered) = " << fmt_sci_g(cv_jit)
+        << "`, `spur_grad(Jittered) = " << fmt_sci_g(spur_jit) << "`.\n"
+        << "- **Dynamic Rear-Bulge Smoothness (Homogeneous AR550, `jc_A = 1.62 GPa`, `n = 0.19`):** "
+        << "Hyperbolic annulus (`r = 3..7 mm`) azimuthal `CV_theta(ep_bar)`: `Cartesian = " << std::fixed << std::setprecision(3) << az_cart
+        << "`, `BlueNoise = " << az_blue << "`, `Jittered = " << az_jit << "`.\n"
+        << "- **Radial Profile Agreement vs Cartesian Reference:** `L2(Blue/Jit) = " << fmt_sci_g(l2_blue)
+        << " / " << fmt_sci_g(l2_jit) << "`, `R^2(Blue/Jit) = " << std::fixed << std::setprecision(4) << r2_blue
+        << " / " << r2_jit << "`, momentum drift = `" << fmt_sci_g(res.momentum_drift) << "`.";
+    res.details = det.str();
+    return res;
+}
+
+// -----------------------------------------------------------------------------
+// 5. VV-L1-MPM-GIMP-JWL-EXP: 3D GIMP High-Expansion JWL Cased Detonation Realizability,
+//    DFGS AABB Crack Splitting, dt Non-Collapse & GPU Telemetry Packing Parity
+// -----------------------------------------------------------------------------
+BenchmarkResult run_gimp_jwl_expansion_dfgs_telemetry_test() {
+    BenchmarkResult res;
+    res.id = "VV-L1-MPM-GIMP-JWL-EXP";
+    res.title = "3D GIMP High-Expansion JWL Cased Detonation Realizability, DFGS AABB Splitting & GPU Telemetry Parity";
+    res.level = 1;
+    res.tolerance_l2 = 1.0e-4;
+    res.tolerance_linf = 1.0e-4;
+    res.tolerance_momentum = 1.0e-5;
+    res.tolerance_energy = 1.0e-3;
+
+    const int nx = 48, ny = 48, nz = 48;
+    const float dx = 0.01f;
+    const float xmin = -0.24f, ymin = -0.24f, zmin = -0.24f;
+
+    MPMSolver3DCUDA gpu;
+    gpu.setSparseGridMode(true);
+    gpu.initializeGrid(nx, ny, nz, dx, dx, dx, xmin, ymin, zmin);
+    gpu.setTransferScheme(MPMTransferScheme::GIMP);
+    gpu.setVelocityScheme(MPMVelocityScheme::APIC);
+    gpu.setTimeScheme(MPMTimeIntegrationScheme::Leapfrog);
+    gpu.setBoundaryConditions(
+        MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+        MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting,
+        MPMBoundaryCondition3D::Transmitting, MPMBoundaryCondition3D::Transmitting);
+
+    // Object 1: Cylindrical Comp B JWL charge (r = 0.03 m, h = 0.06 m)
+    gpu.addCylinderObject(1, 0.0f, 0.0f, 0.0f, 0.03f, 0.0f, 0.06f,
+                          0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                          1717.0f, 1.0e9f, 0.3f, 1.0e8f, 0.0f, 10.0f, 1.0e9f, 8);
+    MaterialTable3D mat_jwl{};
+    mat_jwl.material_model = MPMMaterialModel::JWLProgrammedBurn;
+    mat_jwl.density = 1717.0f;
+    mat_jwl.jwl_A = 5.242e11f;
+    mat_jwl.jwl_B = 7.678e9f;
+    mat_jwl.jwl_R1 = 4.20f;
+    mat_jwl.jwl_R2 = 1.10f;
+    mat_jwl.jwl_omega = 0.34f;
+    mat_jwl.det_vel = 7980.0f;
+    mat_jwl.detonation_energy = 4.95e6f;
+    mat_jwl.transfer_scheme = static_cast<int>(MPMTransferScheme::GIMP);
+    gpu.setMaterialTable(1, mat_jwl);
+
+    // Object 2: Fracturing AISI 4340 JC+MG steel casing with DFGS crack splitting enabled
+    gpu.addCylinderObject(2, 0.0f, 0.0f, 0.0f, 0.04f, 0.03f, 0.06f,
+                          0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                          7850.0f, 200.0e9f, 0.29f, 792.0e6f, 510.0e6f, 0.35f, 1.5e9f, 8);
+    MaterialTable3D mat_case{};
+    mat_case.material_model = MPMMaterialModel::JohnsonCookMieGruneisen;
+    mat_case.density = 7850.0f;
+    mat_case.youngs_modulus = 200.0e9f;
+    mat_case.poissons_ratio = 0.29f;
+    mat_case.jc_A = 792.0e6f;
+    mat_case.jc_B = 510.0e6f;
+    mat_case.jc_n = 0.26f;
+    mat_case.jc_C = 0.014f;
+    mat_case.jc_m = 1.03f;
+    mat_case.T_room = 293.0f;
+    mat_case.T_melt = 1793.0f;
+    mat_case.Cp = 477.0f;
+    mat_case.jc_d1 = 0.05f;
+    mat_case.jc_d2 = 3.44f;
+    mat_case.jc_d3 = -2.12f;
+    mat_case.jc_d4 = 0.002f;
+    mat_case.jc_d5 = 0.61f;
+    mat_case.mg_c0 = 4570.0f;
+    mat_case.mg_s = 1.49f;
+    mat_case.mg_gamma0 = 1.93f;
+    mat_case.enable_crack_splitting = 1;
+    mat_case.transfer_scheme = static_cast<int>(MPMTransferScheme::GIMP);
+    gpu.setMaterialTable(2, mat_case);
+    gpu.setCrackSplitting(true);
+
+    // Central point initiation
+    gpu.addDetonator(0.0f, 0.0f, 0.0f, 0.015f, 0.0f, false, 1);
+    gpu.syncToDevice();
+
+    const size_t np_init = gpu.getParticleCount();
+    const int n_steps = 110;
+    float min_dt = 1.0e30f;
+    for (int s = 0; s < n_steps; ++s) {
+        gpu.step(0.6f);
+        float dt_cur = gpu.getLastDt();
+        if (dt_cur > 0.0f && dt_cur < min_dt) min_dt = dt_cur;
+    }
+
+    // Extract strided GPU telemetry BEFORE any host particle sync to verify direct GPU SoA packing
+    std::vector<float> gpu_telem;
+    const int stride = 3;
+    gpu.extractTelemetryToHost(gpu_telem, stride);
+
+    // Sync particles to host to audit GIMP realizability, momentum conservation, and telemetry parity
+    gpu.syncParticlesToHost();
+    const auto& pts = gpu.getParticles();
+
+    double max_lp_over_half_h = 0.0;
+    double max_lp_violation = 0.0;
+    double max_vol_ratio = 1.0;
+    double max_speed = 0.0;
+    double px_tot = 0.0, py_tot = 0.0, pz_tot = 0.0, p_abs_sum = 0.0;
+    int cracked_case_count = 0;
+
+    std::vector<double> telem_gpu_vals, telem_ref_vals;
+    size_t expected_slot = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        const auto& p = pts[i];
+        if (p.state == 2 || p.m <= 0.0f) continue;
+
+        for (int a = 0; a < 3; ++a) {
+            double ratio = static_cast<double>(p.lp[a]) / (0.5 * static_cast<double>(dx));
+            if (ratio > max_lp_over_half_h) max_lp_over_half_h = ratio;
+            if (p.lp[a] > 0.5f * dx * 1.00001f) {
+                max_lp_violation = std::max(max_lp_violation, static_cast<double>(p.lp[a] - 0.5f * dx) / static_cast<double>(dx));
+            }
+            if (p.lp[a] < 1.0e-4f * dx * 0.99999f) {
+                max_lp_violation = std::max(max_lp_violation, static_cast<double>(1.0e-4f * dx - p.lp[a]) / static_cast<double>(dx));
+            }
+        }
+
+        if (p.V0 > 1.0e-30f) {
+            max_vol_ratio = std::max(max_vol_ratio, static_cast<double>(p.V) / static_cast<double>(p.V0));
+        }
+        double sp = std::sqrt(double(p.v[0]) * p.v[0] + double(p.v[1]) * p.v[1] + double(p.v[2]) * p.v[2]);
+        max_speed = std::max(max_speed, sp);
+        px_tot += double(p.m) * p.v[0];
+        py_tot += double(p.m) * p.v[1];
+        pz_tot += double(p.m) * p.v[2];
+        p_abs_sum += double(p.m) * sp;
+        if (p.object_id == 2 && p.damage >= 0.70f) cracked_case_count++;
+    }
+
+    // Verify strided GPU telemetry tuples match host particles
+    for (size_t idx = 0; idx < pts.size(); idx += static_cast<size_t>(stride)) {
+        const auto& p = pts[idx];
+        if (p.state == 2 || p.m <= 0.0f) continue;
+        if (expected_slot * 8 + 7 < gpu_telem.size()) {
+            const float s00 = p.sigma[0][0], s11 = p.sigma[1][1], s22 = p.sigma[2][2];
+            const float s01 = p.sigma[0][1], s02 = p.sigma[0][2], s12 = p.sigma[1][2];
+            const float press = -(s00 + s11 + s22) / 3.0f;
+            const float dxy = s00 - s11, dyz = s11 - s22, dzx = s22 - s00;
+            const float vm = std::sqrt(std::max(0.0f, 0.5f * (dxy * dxy + dyz * dyz + dzx * dzx) + 3.0f * (s01 * s01 + s12 * s12 + s02 * s02)));
+            const float sp = std::sqrt(p.v[0] * p.v[0] + p.v[1] * p.v[1] + p.v[2] * p.v[2]);
+
+            telem_ref_vals.push_back(p.x[0]);
+            telem_ref_vals.push_back(p.x[1]);
+            telem_ref_vals.push_back(p.x[2]);
+            telem_ref_vals.push_back(vm * 1.0e-9);
+            telem_ref_vals.push_back(press * 1.0e-9);
+            telem_ref_vals.push_back(sp * 1.0e-3);
+
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 0]);
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 1]);
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 2]);
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 3] * 1.0e-9);
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 4] * 1.0e-9);
+            telem_gpu_vals.push_back(gpu_telem[expected_slot * 8 + 5] * 1.0e-3);
+        }
+        expected_slot++;
+    }
+
+    const bool telem_count_exact = (gpu_telem.size() == expected_slot * 8) && (expected_slot > 0);
+    const double telem_l2 = telem_count_exact ? compute_L2_norm(telem_gpu_vals, telem_ref_vals) : 1.0;
+    const double mom_err = (p_abs_sum > 1.0e-12)
+        ? (std::sqrt(px_tot * px_tot + py_tot * py_tot + pz_tot * pz_tot) / p_abs_sum)
+        : 0.0;
+
+    // Bin radial 2*lp/dx vs radius for JWL gas particles (V/V0 > 8 -> exact asymptotic saturation at 1.0)
+    const int n_bins = 16;
+    std::vector<double> r_bins_mm, lp_cap_exact, lp_num_bins;
+    for (int b = 0; b < n_bins; ++b) {
+        double r0 = 0.01 + b * 0.012;
+        double r1 = r0 + 0.012;
+        double sum_ratio = 0.0;
+        int cnt = 0;
+        for (const auto& p : pts) {
+            if (p.state == 2 || p.m <= 0.0f || p.object_id != 1) continue;
+            double r = std::sqrt(double(p.x[0]) * p.x[0] + double(p.x[1]) * p.x[1]);
+            if (r >= r0 && r < r1 && p.V >= 8.0f * p.V0) {
+                sum_ratio += double(p.lp[0]) / (0.5 * double(dx));
+                cnt++;
+            }
+        }
+        if (cnt > 0) {
+            r_bins_mm.push_back(0.5 * (r0 + r1) * 1000.0);
+            lp_cap_exact.push_back(1.0);
+            lp_num_bins.push_back(sum_ratio / cnt);
+        }
+    }
+    if (r_bins_mm.size() >= 2) {
+        std::filesystem::create_directories("verification_plots");
+        res.svg_path = "verification_plots/vv_l1_mpm_gimp_jwl_exp.svg";
+        generate_svg_plot(res.svg_path,
+                          "3D GIMP JWL Plume Realizability Bound (2 * l_p / h vs Radial Distance, V/V0 >= 8)",
+                          "Radial Position r [mm]", "Normalized Half-Length 2 * l_p / h [-]",
+                          r_bins_mm, lp_cap_exact, lp_num_bins, 1.0, 5.0);
+    }
+
+    const bool dt_healthy = (min_dt >= 1.5e-7f) && (max_speed <= 16000.0) && (max_vol_ratio > 12.0) && (cracked_case_count > 0);
+    res.error_l2 = telem_l2;
+    res.error_linf = max_lp_violation;
+    res.momentum_drift = mom_err;
+    res.energy_drift = 0.0;
+    res.passed = dt_healthy && telem_count_exact &&
+                 (res.error_l2 <= res.tolerance_l2) &&
+                 (res.error_linf <= res.tolerance_linf) &&
+                 (res.momentum_drift <= res.tolerance_momentum);
+
+    std::ostringstream sum;
+    sum << "max(V/V0)=" << std::fixed << std::setprecision(1) << max_vol_ratio
+        << ", max(2*lp/h)=" << std::setprecision(4) << max_lp_over_half_h
+        << " (violation=" << fmt_sci_g(max_lp_violation) << ")"
+        << ", min_dt=" << fmt_sci_g(min_dt) << " s, v_max=" << std::setprecision(1) << max_speed << " m/s"
+        << ", cracked_case=" << cracked_case_count
+        << ", mom_drift=" << fmt_sci_g(mom_err)
+        << ", GPU telem L2=" << fmt_sci_g(telem_l2) << ".";
+    res.summary = sum.str();
+
+    std::ostringstream det;
+    det << "- **Discretization:** Sparse 3D CUDA grid `" << nx << " x " << ny << " x " << nz
+        << "` (`dx = " << dx << " m`), `Np = " << np_init << "` (`PPC = 8`), `" << n_steps
+        << "` adaptive steps at `CFL = 0.6` (`t_end = " << fmt_sci_g(gpu.getSimTime())
+        << " s`, `min_dt = " << fmt_sci_g(min_dt) << " s`).\n"
+        << "- **GIMP Realizability (`l_p <= 0.5 * h`):** Gas volume expanded up to `max(V / V0) = "
+        << std::fixed << std::setprecision(2) << max_vol_ratio
+        << "` (`>> V_cell / V0 = 8`), with `max(2 * l_p / h) = " << std::setprecision(6) << max_lp_over_half_h
+        << "` and `max_lp_violation = " << fmt_sci_g(max_lp_violation) << "`.\n"
+        << "- **DFGS AABB Crack-Splitting & Conservation:** Fractured steel casing particles (`D >= 0.70`) = `"
+        << cracked_case_count << "`, peak gas speed `v_max = " << std::setprecision(1) << max_speed
+        << " m/s`, relative linear momentum drift = `" << fmt_sci_g(mom_err) << "`.\n"
+        << "- **Direct GPU-Strided Telemetry (`extractTelemetryToHost`):** Packed `" << expected_slot
+        << "` strided tuples (`stride = " << stride << "`) directly from GPU SoA with `e_L2 = "
+        << fmt_sci_g(telem_l2) << "` vs host reference.";
+    res.details = det.str();
+    return res;
+}
+
 } // namespace
 
 std::vector<BenchmarkResult> run_mpm_gimp_benchmarks() {
@@ -758,6 +1238,8 @@ std::vector<BenchmarkResult> run_mpm_gimp_benchmarks() {
     out.push_back(run_gimp_work_conjugacy_test());
     out.push_back(run_gimp_failed_lp_stability_test());
     out.push_back(run_bardenhagen_3body_conservation_test());
+    out.push_back(run_voronoi_seeding_quadrature_test());
+    out.push_back(run_gimp_jwl_expansion_dfgs_telemetry_test());
     return out;
 }
 

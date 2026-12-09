@@ -15,17 +15,17 @@
   <rect width="800" height="450" fill="#0d1117" rx="8"/>
   <text x="400" y="30" text-anchor="middle" class="title">VV-L4-05: Submerged Containment Vessel Acoustic Pulse Propagation (MPa vs Distance)</text>
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
-  <text x="67" y="394" text-anchor="end" class="tick">-1.1</text>
+  <text x="67" y="394" text-anchor="end" class="tick">-1.26</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">3.16</text>
+  <text x="67" y="326" text-anchor="end" class="tick">3.61</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">7.43</text>
+  <text x="67" y="258" text-anchor="end" class="tick">8.49</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">11.7</text>
+  <text x="67" y="190" text-anchor="end" class="tick">13.4</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">16</text>
+  <text x="67" y="122" text-anchor="end" class="tick">18.2</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">20.2</text>
+  <text x="67" y="54" text-anchor="end" class="tick">23.1</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">0.5</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>

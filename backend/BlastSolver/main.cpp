@@ -405,6 +405,8 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     mat.timestep_erosion_factor = static_cast<float>(get_json_double(obj, "timestep_erosion_factor", 0.10));
     mat.enable_damage_erosion = get_json_bool(obj, "enable_damage_erosion", false);
     mat.max_damage = static_cast<float>(get_json_double(obj, "max_damage", 1.0));
+    mat.enable_failed_cohesion = get_json_bool(obj, "enable_failed_cohesion", false);
+    mat.failed_bulking_limit = static_cast<float>(get_json_double(obj, "failed_bulking_limit", 1.5));
     mat.min_volume_ratio = static_cast<float>(get_json_double(obj, "min_volume_ratio", 0.02));
     mat.max_volume_ratio = static_cast<float>(get_json_double(obj, "max_volume_ratio", 5.00));
     mat.enable_density_erosion = get_json_bool(obj, "enable_density_erosion", false);
@@ -421,8 +423,9 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     mat.jc_n = static_cast<float>(get_json_double(obj, "jc_n", is_jc ? 0.26 : 0.0));
     mat.jc_C = static_cast<float>(get_json_double(obj, "jc_C", is_jc ? 0.014 : 0.0));
     mat.jc_m = static_cast<float>(get_json_double(obj, "jc_m", is_jc ? 1.03 : 0.0));
+    mat.jc_eps0_dot = static_cast<float>(std::max(1.0e-12, get_json_double(obj, "jc_eps0_dot", 1.0)));
     mat.T_melt = static_cast<float>(get_json_double(obj, "T_melt", 1793.0));
-    mat.T_room = static_cast<float>(get_json_double(obj, "initial_temperature", get_json_double(obj, "T_room", 293.0)));
+    mat.T_room = static_cast<float>(get_json_double(obj, "T_room", get_json_double(obj, "initial_temperature", 293.0)));
     mat.Cp = static_cast<float>(get_json_double(obj, "Cp", 477.0));
     mat.mg_gamma0 = static_cast<float>(get_json_double(obj, "mg_gamma0", is_jc ? 1.81 : 0.0));
     mat.mg_c0 = static_cast<float>(get_json_double(obj, "mg_c0", is_jc ? 4570.0 : 0.0));
@@ -435,7 +438,7 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     mat.davis_s1 = static_cast<float>(get_json_double(obj, "davis_s1", 2.12));
     mat.davis_gamma0 = static_cast<float>(get_json_double(obj, "davis_gamma0", 0.65));
     mat.davis_cv = static_cast<float>(get_json_double(obj, "davis_cv", 1000.0));
-    mat.davis_t0 = static_cast<float>(get_json_double(obj, "initial_temperature", get_json_double(obj, "davis_t0", 293.0)));
+    mat.davis_t0 = static_cast<float>(get_json_double(obj, "davis_t0", get_json_double(obj, "initial_temperature", 293.0)));
     mat.davis_rho0 = static_cast<float>(get_json_double(obj, "davis_rho0", mat.density));
 
     // Davis Product Gas
@@ -634,6 +637,19 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
             else mat.enable_crack_splitting = -1; // "Default"
         }
     }
+    mat.mpm_formulation = -1; // Inherit domain default unless explicitly specified on material
+    if (obj.contains("mpm_formulation")) {
+        const auto& mf = obj["mpm_formulation"];
+        if (mf.is_number_integer()) {
+            int v = mf.get<int>();
+            mat.mpm_formulation = (v < 0) ? -1 : (v > 0 ? 1 : 0);
+        } else if (mf.is_string()) {
+            std::string s = mf.get<std::string>();
+            if (s == "Total Lagrangian (TLMPM)" || s == "TLMPM" || s == "TotalLagrangian" || s == "1") mat.mpm_formulation = 1;
+            else if (s == "Updated Lagrangian (ULMPM)" || s == "ULMPM" || s == "UpdatedLagrangian" || s == "0") mat.mpm_formulation = 0;
+            else mat.mpm_formulation = -1; // "Default"
+        }
+    }
 
     // Transfer scheme: the frontend resolves object > material > domain and sends an EXPLICIT scheme per object.
     // 'Default' / absent means "inherit the solver (domain) scheme" (-1). Any other unrecognised string is a hard
@@ -663,10 +679,16 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
     // Realistic Fragmentation & Heterogeneity Parameters Parsing
     bool enable_het = get_json_bool(obj, "enable_heterogeneity", false);
     mat.enable_heterogeneity = enable_het;
-    mat.weibull_modulus = static_cast<float>(get_json_double(obj, "weibull_modulus", enable_het ? 8.0 : 0.0));
+    const double fallback_m = (Blast::isConcreteModel(mat.material_model) || Blast::isBrittleCeramicModel(mat.material_model) || Blast::isGeomaterialModel(mat.material_model))
+        ? 8.0
+        : (Blast::isFoamModel(mat.material_model) ? 15.0 : 24.0);
+    mat.weibull_modulus = static_cast<float>(get_json_double(obj, "weibull_modulus", enable_het ? fallback_m : 0.0));
+    if (enable_het && mat.weibull_modulus <= 0.001f) mat.weibull_modulus = static_cast<float>(fallback_m);
     if (!enable_het) mat.weibull_modulus = 0.0f;
     mat.weibull_scale = static_cast<float>(get_json_double(obj, "weibull_scale", 1.0));
     mat.weibull_ref_volume = static_cast<float>(get_json_double(obj, "weibull_ref_volume", 0.0));
+    mat.weibull_corr_length = static_cast<float>(get_json_double(obj, "weibull_corr_length", 0.0));
+    mat.weibull_seed = static_cast<uint32_t>(get_json_int(obj, "weibull_seed", get_json_int(obj, "random_seed", 42)));
 
     // Directional Material Anisotropy Controls
     mat.enable_anisotropy = get_json_bool(obj, "enable_anisotropy", false);
@@ -764,9 +786,11 @@ inline void setupMPM2DObjectFromJson(
     float vel_x = static_cast<float>(get_json_double(obj, "vel_x", 0.0));
     float vel_y = static_cast<float>(get_json_double(obj, "vel_y", 0.0));
     float angular_vel = static_cast<float>(get_json_double(obj, "angular_vel", 0.0));
-    int ppc = std::max(1, get_json_int(obj, "ppc", domain_ppc));
+    int raw_ppc = get_json_int(obj, "ppc", 0);
+    int ppc = std::max(1, (raw_ppc >= 1) ? raw_ppc : domain_ppc);
 
     std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
+    if (p_dist_str.empty() || p_dist_str == "Default") p_dist_str = domain_p_dist_str;
     auto parse_p_dist = [](const std::string& s) -> Blast::MPMParticleDistribution {
         if (s == "Hexagonal") return Blast::MPMParticleDistribution::Hexagonal;
         if (s == "Jittered")  return Blast::MPMParticleDistribution::Jittered;
@@ -776,6 +800,7 @@ inline void setupMPM2DObjectFromJson(
     Blast::MPMParticleDistribution particle_dist = parse_p_dist(p_dist_str);
 
     std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
+    if (b_fill_str.empty() || b_fill_str == "Default") b_fill_str = domain_b_fill_str;
     Blast::MPMBoundaryFilling boundary_fill = (b_fill_str == "Partial")
         ? Blast::MPMBoundaryFilling::Partial
         : Blast::MPMBoundaryFilling::Stairstepped;
@@ -914,8 +939,20 @@ inline void setupMPM2DObjectFromJson(
         p.weibull_modulus = parsed_mat.weibull_modulus;
         p.weibull_scale = parsed_mat.weibull_scale;
         p.weibull_ref_volume = parsed_mat.weibull_ref_volume;
+        p.weibull_corr_length = parsed_mat.weibull_corr_length;
+        p.weibull_seed = parsed_mat.weibull_seed;
         if (parsed_mat.enable_heterogeneity && parsed_mat.weibull_modulus > 0.001f) {
-            p.weibull_factor = Blast::computeWeibullFactor2D(p.x[0], p.x[1], p.V0, parsed_mat.weibull_modulus, parsed_mat.weibull_scale, parsed_mat.weibull_ref_volume);
+            const float h_2d = std::sqrt(std::max(1.0e-18f, solver.getDx() * solver.getDy()));
+            const float def_lc_2d = Blast::isConcreteModel(parsed_mat.material_model) ? 0.030f
+                : (Blast::isGeomaterialModel(parsed_mat.material_model) ? 0.025f
+                : (Blast::isBrittleCeramicModel(parsed_mat.material_model) ? 0.0015f
+                : (Blast::isFoamModel(parsed_mat.material_model) ? 0.005f : 0.002f)));
+            const float lc_2d = Blast::Materials::resolvePhysicalWeibullCorrLength(
+                parsed_mat.weibull_corr_length, parsed_mat.nonlocal_radius, def_lc_2d, 0.0f);
+            p.weibull_factor = Blast::computeWeibullFactor2D(
+                p.x[0] - pos_x, p.x[1] - pos_y, p.V0,
+                parsed_mat.weibull_modulus, parsed_mat.weibull_scale, parsed_mat.weibull_ref_volume,
+                lc_2d, h_2d, parsed_mat.weibull_seed ^ (static_cast<uint32_t>(obj_idx) * 0x9E3779B1u));
         } else {
             p.weibull_factor = 1.0f;
         }
@@ -978,10 +1015,12 @@ inline bool hasMaterialOverrideKeys(const nlohmann::json& j) {
         "enable_strain_erosion", "erosion_strain", "failure_strain",
         "enable_stress_erosion", "erosion_stress", "tensile_failure_stress",
         "enable_damage_erosion", "max_damage",
+        "enable_failed_cohesion", "failed_bulking_limit",
         "enable_timestep_erosion", "timestep_erosion_factor",
         "min_volume_ratio", "max_volume_ratio",
         "enable_cohesive_splitting", "cohesive_fracture_energy",
-        "enable_heterogeneity", "weibull_modulus", "weibull_scale",
+        "enable_heterogeneity", "weibull_modulus", "weibull_scale", "weibull_ref_volume",
+        "weibull_corr_length", "weibull_seed",
         "enable_anisotropy", "anisotropy_ratio", "anisotropy_axis"
     };
     for (const char* k : kKeys) {
@@ -1023,6 +1062,12 @@ inline void applyMaterialErosionAndHeterogeneityOverrides(Blast::MaterialTable3D
     if (obj.contains("max_damage")) {
         mat.max_damage = static_cast<float>(get_json_double(obj, "max_damage", mat.max_damage));
     }
+    if (obj.contains("enable_failed_cohesion")) {
+        mat.enable_failed_cohesion = get_json_bool(obj, "enable_failed_cohesion", mat.enable_failed_cohesion);
+    }
+    if (obj.contains("failed_bulking_limit")) {
+        mat.failed_bulking_limit = static_cast<float>(get_json_double(obj, "failed_bulking_limit", mat.failed_bulking_limit));
+    }
     if (obj.contains("enable_timestep_erosion")) {
         mat.enable_timestep_erosion = get_json_bool(obj, "enable_timestep_erosion", mat.enable_timestep_erosion);
     }
@@ -1038,11 +1083,24 @@ inline void applyMaterialErosionAndHeterogeneityOverrides(Blast::MaterialTable3D
     if (obj.contains("enable_heterogeneity") || obj.contains("weibull_modulus")) {
         bool enable_het = get_json_bool(obj, "enable_heterogeneity", mat.enable_heterogeneity);
         mat.enable_heterogeneity = enable_het;
-        mat.weibull_modulus = static_cast<float>(get_json_double(obj, "weibull_modulus", enable_het ? 8.0 : 0.0));
+        const double fallback_m = (Blast::isConcreteModel(mat.material_model) || Blast::isBrittleCeramicModel(mat.material_model) || Blast::isGeomaterialModel(mat.material_model))
+            ? 8.0
+            : (Blast::isFoamModel(mat.material_model) ? 15.0 : 24.0);
+        mat.weibull_modulus = static_cast<float>(get_json_double(obj, "weibull_modulus", enable_het ? (mat.weibull_modulus > 0.001f ? mat.weibull_modulus : fallback_m) : 0.0));
+        if (enable_het && mat.weibull_modulus <= 0.001f) mat.weibull_modulus = static_cast<float>(fallback_m);
         if (!enable_het) mat.weibull_modulus = 0.0f;
     }
     if (obj.contains("weibull_scale")) {
         mat.weibull_scale = static_cast<float>(get_json_double(obj, "weibull_scale", mat.weibull_scale));
+    }
+    if (obj.contains("weibull_ref_volume")) {
+        mat.weibull_ref_volume = static_cast<float>(get_json_double(obj, "weibull_ref_volume", mat.weibull_ref_volume));
+    }
+    if (obj.contains("weibull_corr_length")) {
+        mat.weibull_corr_length = static_cast<float>(get_json_double(obj, "weibull_corr_length", mat.weibull_corr_length));
+    }
+    if (obj.contains("weibull_seed") || obj.contains("random_seed")) {
+        mat.weibull_seed = static_cast<uint32_t>(get_json_int(obj, "weibull_seed", get_json_int(obj, "random_seed", static_cast<int>(mat.weibull_seed))));
     }
     if (obj.contains("enable_anisotropy")) {
         mat.enable_anisotropy = get_json_bool(obj, "enable_anisotropy", mat.enable_anisotropy);
@@ -1126,7 +1184,7 @@ inline void loadAndTransformLSDynaMesh(
         if (obj_json->contains("fem_parts") && (*obj_json)["fem_parts"].is_array()) {
             for (const auto& p : (*obj_json)["fem_parts"]) {
                 int pid = p.value("part_id", 1);
-                if (p.value("suppressed", false)) {
+                if (get_json_bool(p, "suppressed", false)) {
                     suppressed_part_ids.insert(pid);
                 }
                 if (p.contains("initial_velocity") && p["initial_velocity"].is_array() && p["initial_velocity"].size() >= 3) {
@@ -1356,7 +1414,7 @@ inline void loadAndTransformLSDynaMesh(
     if (obj_json && obj_json->is_object()) {
         if (obj_json->contains("boundary_conditions") && (*obj_json)["boundary_conditions"].is_array()) {
             for (const auto& bc : (*obj_json)["boundary_conditions"]) {
-                if (!bc.value("active", true)) continue;
+                if (!get_json_bool(bc, "active", true)) continue;
                 std::string bc_type = bc.value("bc_type", "SPC");
                 std::string target_type = bc.value("target_type", "NODE_SET");
                 const bool default_prescribed = (bc_type == "PRESCRIBED_VELOCITY");
@@ -1444,6 +1502,8 @@ inline void populateFEMPhysicsParams(const nlohmann::json& msg, Blast::BlastPhys
     physics_params.material_heterogeneity = static_cast<T>(het_val);
     physics_params.weibull_modulus = static_cast<T>(w_mod);
     physics_params.weibull_scale = static_cast<T>(get_json_double(msg, "weibull_scale", 1.0));
+    physics_params.weibull_ref_volume = static_cast<T>(get_json_double(msg, "weibull_ref_volume", 0.0));
+    physics_params.weibull_corr_length = static_cast<T>(get_json_double(msg, "weibull_corr_length", 0.0));
 
     physics_params.enable_anisotropy = get_json_bool(msg, "enable_anisotropy", false);
     physics_params.anisotropy_ratio = static_cast<T>(get_json_double(msg, "anisotropy_ratio", 1.0));
@@ -1468,7 +1528,7 @@ inline void populateFEMPhysicsParams(const nlohmann::json& msg, Blast::BlastPhys
     physics_params.debris_velocity_smoothing = static_cast<T>(get_json_double(msg, "debris_velocity_smoothing", 0.25));
     physics_params.debris_clumping = static_cast<T>(get_json_double(msg, "debris_clumping", 0.40));
     physics_params.debris_max_clump_size = get_json_int(msg, "debris_max_clump_size", 8);
-    physics_params.random_seed = get_json_int(msg, "random_seed", 42);
+    physics_params.random_seed = get_json_int(msg, "random_seed", get_json_int(msg, "weibull_seed", 42));
     physics_params.enable_directional_crack_band = get_json_bool(msg, "enable_directional_crack_band", true);
     physics_params.enable_nonlocal_damage = get_json_bool(msg, "enable_nonlocal_damage", true);
     physics_params.enable_cohesive_splitting = get_json_bool(msg, "enable_cohesive_splitting", false);
@@ -1486,7 +1546,6 @@ inline void populateFEMPhysicsParams(const nlohmann::json& msg, Blast::BlastPhys
 
 template <typename T>
 inline Blast::FEMErosionCriteria<T> populateFEMErosionCriteria(const nlohmann::json& msg) {
-    (void)msg;
     Blast::FEMErosionCriteria<T> erosion{};
     // Erosion is configured per-Material and/or per-Object (MaterialTable3D), never globally forced from FEMDomain3D.
     erosion.enable_strain_erosion = false;
@@ -1499,12 +1558,16 @@ inline Blast::FEMErosionCriteria<T> populateFEMErosionCriteria(const nlohmann::j
     erosion.max_volume_ratio = static_cast<T>(5.00);
     erosion.max_damage = static_cast<T>(1.0);
     erosion.tensile_failure_stress = static_cast<T>(600.0e6);
+    erosion.crack_open_erosion_ratio = static_cast<T>(get_json_double(msg, "crack_open_erosion_ratio", 1.30));
+    std::string search_str = msg.value("contact_search_method", "Hierarchical Octave Hash Grid");
+    bool is_pinball = (search_str == "Element Pinball (Eroding Self-Contact)" || search_str == "ElementPinball" || search_str == "Pinball");
+    erosion.erode_to_pinballs = get_json_bool(msg, "erode_to_pinballs", is_pinball);
     return erosion;
 }
 
 inline Blast::LysmerBoundaryParams populateFEMLysmerParams(const nlohmann::json& m) {
     Blast::LysmerBoundaryParams p;
-    p.enabled = m.value("lysmer_enabled", false);
+    p.enabled = get_json_bool(m, "lysmer_enabled", false);
     std::string bc_fem = m.value("bc_fem", "");
     if (bc_fem == "Lysmer" || bc_fem == "LysmerDashpot" || bc_fem == "Absorbing" || bc_fem == "NonReflecting" || bc_fem == "Transmitting" || bc_fem == "TRANSMISSIVE") {
         p.enabled = true;
@@ -1514,7 +1577,7 @@ inline Blast::LysmerBoundaryParams populateFEMLysmerParams(const nlohmann::json&
     p.c_s = static_cast<float>(get_json_double(m, "lysmer_cs", get_json_double(m, "lysmer_c_s", 1000.0)));
     p.normal_relaxation = static_cast<float>(get_json_double(m, "lysmer_normal_relaxation", 1.0));
     p.shear_relaxation = static_cast<float>(get_json_double(m, "lysmer_shear_relaxation", 1.0));
-    p.filter_box = m.value("lysmer_filter_box", false);
+    p.filter_box = get_json_bool(m, "lysmer_filter_box", false);
     if (m.contains("lysmer_x_min")) p.x_min = static_cast<float>(get_json_double(m, "lysmer_x_min", -1e9));
     if (m.contains("lysmer_x_max")) p.x_max = static_cast<float>(get_json_double(m, "lysmer_x_max", 1e9));
     if (m.contains("lysmer_y_min")) p.y_min = static_cast<float>(get_json_double(m, "lysmer_y_min", -1e9));
@@ -1528,6 +1591,7 @@ inline Blast::LysmerBoundaryParams populateFEMLysmerParams(const nlohmann::json&
 template <typename SolverPtr, typename T>
 inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& msg) {
     fem->clearDetonators();
+    fem->clearSharedVoxelOccupancy();
     auto parse_fem_detonator = [](const nlohmann::json& d, int default_part_id) -> Blast::FEMDetonator3D {
         Blast::FEMDetonator3D det{};
         det.x = static_cast<float>(get_json_double(d, "trigger_x", get_json_double(d, "detonator_x", get_json_double(d, "det_x", get_json_double(d, "x", 0.5)))));
@@ -1583,11 +1647,30 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
             const nlohmann::json* single_part_cfg = nullptr;
             if (obj.contains("fem_parts") && obj["fem_parts"].is_array() && !obj["fem_parts"].empty() &&
                 mesh_src != "LS-DYNA Keyword File" && shape_type != "LS-DYNA File" && k_file.empty()) {
-                for (const auto& p : obj["fem_parts"]) {
-                    int pid = p.value("part_id", 1);
-                    if (pid == obj_part_id || pid == 1 || single_part_cfg == nullptr) {
-                        single_part_cfg = &p;
-                        if (pid == obj_part_id || pid == 1) break;
+                const std::string obj_node_id = obj.value("id", "");
+                if (!obj_node_id.empty()) {
+                    for (const auto& p : obj["fem_parts"]) {
+                        const std::string cid = p.value("canvas_node_id", p.value("node_id", p.value("id", "")));
+                        if (!cid.empty() && cid == obj_node_id) {
+                            single_part_cfg = &p;
+                            break;
+                        }
+                    }
+                }
+                if (!single_part_cfg) {
+                    for (const auto& p : obj["fem_parts"]) {
+                        int pid = p.value("part_id", -1);
+                        if (pid == obj_part_id) {
+                            single_part_cfg = &p;
+                            break;
+                        }
+                    }
+                }
+                if (!single_part_cfg && obj["fem_parts"].size() == 1) {
+                    const auto& only_p = obj["fem_parts"][0];
+                    const std::string cid = only_p.value("canvas_node_id", only_p.value("node_id", ""));
+                    if (cid.empty() || obj_node_id.empty() || cid == obj_node_id) {
+                        single_part_cfg = &only_p;
                     }
                 }
             }
@@ -1610,14 +1693,17 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                 }
             }
 
-            std::string elem_topo = obj.value("element_topology", msg.value("element_topology", "Hex8"));
+            std::string elem_topo = obj.value("element_topology", "");
+            if (elem_topo.empty() || elem_topo == "Inherit Domain" || elem_topo == "Inherit") {
+                elem_topo = msg.value("element_topology", "Hex8");
+            }
             Blast::FEMElementFormulation obj_form = parseFEMElementFormulationStr(elem_topo);
             if (single_part_cfg) {
                 std::string p_form_str = single_part_cfg->value(
                     "element_formulation",
                     single_part_cfg->value("element_topology", single_part_cfg->value("integration_scheme", ""))
                 );
-                if (!p_form_str.empty() && p_form_str != "Inherit" && p_form_str != "Default") {
+                if (!p_form_str.empty() && p_form_str != "Inherit" && p_form_str != "Inherit Domain" && p_form_str != "Default") {
                     Blast::FEMElementFormulation p_form = parseFEMElementFormulationStr(p_form_str);
                     if (p_form != Blast::FEMElementFormulation::Auto) {
                         obj_form = p_form;
@@ -1625,8 +1711,7 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                 }
             }
             const std::string scheme_str = obj.value("integration_scheme", msg.value("integration_scheme", ""));
-            if (!scheme_str.empty() &&
-                (obj_form == Blast::FEMElementFormulation::Auto || obj_form == Blast::FEMElementFormulation::Hex8_OnePoint)) {
+            if (!scheme_str.empty() && obj_form == Blast::FEMElementFormulation::Auto) {
                 Blast::FEMElementFormulation s_form = parseFEMElementFormulationStr(scheme_str);
                 if (s_form != Blast::FEMElementFormulation::Auto) obj_form = s_form;
             }
@@ -1647,7 +1732,17 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                     if (hc >= 0.0) obj_hg_coeff = static_cast<float>(hc);
                 }
             }
+            const size_t prev_node_count = fem->getNodes().size();
             const size_t prev_elem_count = fem->getElements().size();
+
+            T obj_voxel_size = static_cast<T>(get_json_double(obj, "voxel_size", 0.0));
+            T voxel_size = (obj_voxel_size > static_cast<T>(1.0e-9))
+                ? obj_voxel_size
+                : static_cast<T>(get_json_double(msg, "voxel_size", 0.0));
+            T voxel_origin_x = static_cast<T>(get_json_double(obj, "voxel_origin_x", get_json_double(msg, "voxel_origin_x", 0.0)));
+            T voxel_origin_y = static_cast<T>(get_json_double(obj, "voxel_origin_y", get_json_double(msg, "voxel_origin_y", 0.0)));
+            T voxel_origin_z = static_cast<T>(get_json_double(obj, "voxel_origin_z", get_json_double(msg, "voxel_origin_z", 0.0)));
+            int shared_grid_id = get_json_int(obj, "shared_grid_id", 0);
 
             if (mesh_src == "Cylinder Generator" || shape_type == "Cylinder") {
                 T radius = static_cast<T>(get_json_double(obj, "radius", 0.1));
@@ -1655,17 +1750,30 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                 T inner_radius = static_cast<T>(get_json_double(obj, "inner_radius", 0.0));
                 T height = static_cast<T>(get_json_double(obj, "height", 0.2));
                 if (height <= static_cast<T>(0.0)) height = static_cast<T>(get_json_double(obj, "size_z", 0.2));
-                T cyl_start_z = (origin_mode == "CAD Origin" || origin_mode == "Min Corner") ? pos_z : (pos_z - static_cast<T>(0.5) * height);
-                if (use_tet4) {
-                    fem->addStructuredTetCylinderMesh(nx_fem, nz_fem, radius, height, pos_x, pos_y, cyl_start_z, obj_mat, vel_x, vel_y, vel_z, inner_radius, bc_cond, rot_x, rot_y, rot_z);
+                if (voxel_size > static_cast<T>(1.0e-9)) {
+                    T cyl_center_z = (origin_mode == "Min Corner") ? (pos_z + static_cast<T>(0.5) * height) : pos_z;
+                    fem->addVoxelizedCylinderMesh(pos_x, pos_y, cyl_center_z, radius, inner_radius, height, rot_x, rot_y, rot_z, voxel_size, voxel_origin_x, voxel_origin_y, voxel_origin_z, obj_mat, vel_x, vel_y, vel_z, use_tet4, bc_cond, shared_grid_id);
                 } else {
-                    fem->addStructuredCylinderMesh(nx_fem, nz_fem, radius, height, pos_x, pos_y, cyl_start_z, obj_mat, vel_x, vel_y, vel_z, inner_radius, bc_cond, rot_x, rot_y, rot_z);
+                    T cyl_start_z = (origin_mode == "Min Corner") ? pos_z : (pos_z - static_cast<T>(0.5) * height);
+                    if (use_tet4) {
+                        fem->addStructuredTetCylinderMesh(nx_fem, nz_fem, radius, height, pos_x, pos_y, cyl_start_z, obj_mat, vel_x, vel_y, vel_z, inner_radius, bc_cond, rot_x, rot_y, rot_z);
+                    } else {
+                        fem->addStructuredCylinderMesh(nx_fem, nz_fem, radius, height, pos_x, pos_y, cyl_start_z, obj_mat, vel_x, vel_y, vel_z, inner_radius, bc_cond, rot_x, rot_y, rot_z);
+                    }
                 }
+            } else if (mesh_src == "Sphere Generator" || shape_type == "Sphere") {
+                T radius = static_cast<T>(get_json_double(obj, "radius", 0.1));
+                if (radius <= static_cast<T>(0.0)) radius = static_cast<T>(get_json_double(obj, "size_x", 0.2) * 0.5);
+                T inner_radius = static_cast<T>(get_json_double(obj, "inner_radius", 0.0));
+                const bool use_voxel_sph = (voxel_size > static_cast<T>(1.0e-9));
+                T sph_h = use_voxel_sph ? voxel_size : static_cast<T>(2.0 * static_cast<double>(radius) / std::max(nx_fem, 4));
+                int sph_grid_id = use_voxel_sph ? shared_grid_id : -1;
+                fem->addVoxelizedSphereMesh(pos_x, pos_y, pos_z, radius, inner_radius, sph_h, voxel_origin_x, voxel_origin_y, voxel_origin_z, obj_mat, vel_x, vel_y, vel_z, use_tet4, bc_cond, sph_grid_id);
             } else if (mesh_src == "STL File" || shape_type == "STL" || !stl_file.empty()) {
                 T scale_x = static_cast<T>(get_json_double(obj, "scale_x", get_json_double(obj, "scale_factor", 1.0)));
                 T scale_y = static_cast<T>(get_json_double(obj, "scale_y", get_json_double(obj, "scale_factor", 1.0)));
                 T scale_z = static_cast<T>(get_json_double(obj, "scale_z", get_json_double(obj, "scale_factor", 1.0)));
-                fem->addSTLMesh(stl_file, nx_fem, ny_fem, nz_fem, pos_x, pos_y, pos_z, scale_x, scale_y, scale_z, rot_x, rot_y, rot_z, origin_mode, obj_mat, vel_x, vel_y, vel_z, use_tet4, bc_cond);
+                fem->addSTLMesh(stl_file, nx_fem, ny_fem, nz_fem, pos_x, pos_y, pos_z, scale_x, scale_y, scale_z, rot_x, rot_y, rot_z, origin_mode, obj_mat, vel_x, vel_y, vel_z, use_tet4, bc_cond, voxel_size, voxel_origin_x, voxel_origin_y, voxel_origin_z, shared_grid_id);
             } else if (mesh_src == "LS-DYNA Keyword File" || shape_type == "LS-DYNA File" || !k_file.empty()) {
                 std::vector<Blast::FEMNode3D<T>> nodes;
                 std::vector<Blast::FEMElement3D<T>> elements;
@@ -1711,14 +1819,32 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                          nodes.size(), elements.size(), trusses.size(), beams.size(), rebar_form.c_str());
                 emit_kernel_log("INFO", log_buf, 0.0, "fem_3d", 0);
             } else {
-                T start_x = (origin_mode == "CAD Origin" || origin_mode == "Min Corner") ? pos_x : (pos_x - static_cast<T>(0.5) * lx);
-                T start_y = (origin_mode == "CAD Origin" || origin_mode == "Min Corner") ? pos_y : (pos_y - static_cast<T>(0.5) * ly);
-                T start_z = (origin_mode == "CAD Origin" || origin_mode == "Min Corner") ? pos_z : (pos_z - static_cast<T>(0.5) * lz);
+                // Box / Plate: treat "Min Corner" as min corner; "Center" and "CAD Origin" as center (matches MPM Box convention)
+                T start_x = (origin_mode == "Min Corner") ? pos_x : (pos_x - static_cast<T>(0.5) * lx);
+                T start_y = (origin_mode == "Min Corner") ? pos_y : (pos_y - static_cast<T>(0.5) * ly);
+                T start_z = (origin_mode == "Min Corner") ? pos_z : (pos_z - static_cast<T>(0.5) * lz);
+                int box_nx = (voxel_size > static_cast<T>(1.0e-9))
+                    ? std::clamp(static_cast<int>(std::llround(static_cast<double>(lx) / static_cast<double>(voxel_size))), 1, 2048)
+                    : nx_fem;
+                int box_ny = (voxel_size > static_cast<T>(1.0e-9))
+                    ? std::clamp(static_cast<int>(std::llround(static_cast<double>(ly) / static_cast<double>(voxel_size))), 1, 2048)
+                    : ny_fem;
+                int box_nz = (voxel_size > static_cast<T>(1.0e-9))
+                    ? std::clamp(static_cast<int>(std::llround(static_cast<double>(lz) / static_cast<double>(voxel_size))), 1, 2048)
+                    : nz_fem;
                 if (use_tet4) {
-                    fem->addStructuredTetBoxMesh(nx_fem, ny_fem, nz_fem, lx, ly, lz, start_x, start_y, start_z, obj_mat, vel_x, vel_y, vel_z, bc_cond, rot_x, rot_y, rot_z);
+                    fem->addStructuredTetBoxMesh(box_nx, box_ny, box_nz, lx, ly, lz, start_x, start_y, start_z, obj_mat, vel_x, vel_y, vel_z, bc_cond, rot_x, rot_y, rot_z);
                 } else {
-                    fem->addStructuredBoxMesh(nx_fem, ny_fem, nz_fem, lx, ly, lz, start_x, start_y, start_z, obj_mat, vel_x, vel_y, vel_z, bc_cond, rot_x, rot_y, rot_z);
+                    fem->addStructuredBoxMesh(box_nx, box_ny, box_nz, lx, ly, lz, start_x, start_y, start_z, obj_mat, vel_x, vel_y, vel_z, bc_cond, rot_x, rot_y, rot_z);
                 }
+            }
+
+            // Optional rigid-body angular velocity (rifled projectile spin)
+            T omega_x = static_cast<T>(get_json_double(obj, "angular_vel_x", 0.0));
+            T omega_y = static_cast<T>(get_json_double(obj, "angular_vel_y", 0.0));
+            T omega_z = static_cast<T>(get_json_double(obj, "angular_vel_z", 0.0));
+            if (omega_x != static_cast<T>(0) || omega_y != static_cast<T>(0) || omega_z != static_cast<T>(0)) {
+                fem->applyAngularVelocityToNodeRange(prev_node_count, fem->getNodes().size(), omega_x, omega_y, omega_z);
             }
 
             if (obj_form != Blast::FEMElementFormulation::Auto || obj_hg_model >= 0 || obj_hg_coeff >= 0.0f) {
@@ -1767,6 +1893,16 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                 pre_det.target_part_id = obj_part_id;
                 pre_det.fired = true;
                 pending_detonators.push_back(pre_det);
+            }
+            const size_t added_elems = fem->getElements().size() - prev_elem_count;
+            {
+                std::string obj_name = obj.value("name", "FEMObject3D");
+                char obj_log[256];
+                snprintf(obj_log, sizeof(obj_log),
+                         "FEM Object '%s' (%s, %s): h = %.4g m -> %zu elems",
+                         obj_name.c_str(), shape_type.c_str(), elem_topo.c_str(),
+                         static_cast<double>(voxel_size), added_elems);
+                emit_kernel_log("INFO", obj_log, 0.0, "fem_3d", 0);
             }
             obj_part_id++;
         }
@@ -1925,9 +2061,9 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                         fy = bc["dofs"][1].is_boolean() ? bc["dofs"][1].get<bool>() : (bc["dofs"][1].get<int>() != 0);
                         fz = bc["dofs"][2].is_boolean() ? bc["dofs"][2].get<bool>() : (bc["dofs"][2].get<int>() != 0);
                     } else if (bc.contains("dofs") && bc["dofs"].is_object()) {
-                        fx = bc["dofs"].value("tx", false);
-                        fy = bc["dofs"].value("ty", false);
-                        fz = bc["dofs"].value("tz", false);
+                        fx = get_json_bool(bc["dofs"], "tx", false);
+                        fy = get_json_bool(bc["dofs"], "ty", false);
+                        fz = get_json_bool(bc["dofs"], "tz", false);
                     }
                     auto it = assembly_node_sets.find(target_set);
                     if (it != assembly_node_sets.end()) {
@@ -1956,9 +2092,9 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
                         py = bc["dofs"][1].is_boolean() ? bc["dofs"][1].get<bool>() : (bc["dofs"][1].get<int>() != 0);
                         pz = bc["dofs"][2].is_boolean() ? bc["dofs"][2].get<bool>() : (bc["dofs"][2].get<int>() != 0);
                     } else if (bc.contains("dofs") && bc["dofs"].is_object()) {
-                        px = bc["dofs"].value("tx", true);
-                        py = bc["dofs"].value("ty", true);
-                        pz = bc["dofs"].value("tz", true);
+                        px = get_json_bool(bc["dofs"], "tx", true);
+                        py = get_json_bool(bc["dofs"], "ty", true);
+                        pz = get_json_bool(bc["dofs"], "tz", true);
                     }
                     auto it = assembly_node_sets.find(target_set);
                     if (it != assembly_node_sets.end()) {
@@ -1981,19 +2117,46 @@ inline void ingestFEMObjectsAndDetonators(SolverPtr& fem, const nlohmann::json& 
         }
 
         if (msg.contains("fem_contacts") && msg["fem_contacts"].is_array()) {
+            fem->clearContactPairs();
+            bool merged_tied_once = false;
             for (const auto& c : msg["fem_contacts"]) {
-                std::string ctype = c.value("type", "");
-                if (c.contains("fs") || c.contains("fd")) {
-                    T fs_val = static_cast<T>(get_json_double(c, "fs", get_json_double(msg, "friction_static", 0.3)));
-                    T fd_val = static_cast<T>(get_json_double(c, "fd", get_json_double(msg, "friction_kinetic", 0.2)));
-                    fem->setFrictionCoefficients(fs_val, fd_val);
+                if (c.contains("active") && c["active"].is_boolean() && !c["active"].get<bool>()) continue;
+                std::string cid = c.value("id", "");
+                std::string ctype = c.value("type", c.value("contact_type", ""));
+                // Do NOT let the auto-generated default contact card silently clobber explicit FEMDomain3D friction/penalty settings.
+                const bool is_auto_default = (cid == "contact_auto_default");
+                if (!is_auto_default) {
+                    int pa = static_cast<int>(get_json_double(c, "master_part_id", get_json_double(c, "msid", -1)));
+                    int pb = static_cast<int>(get_json_double(c, "slave_part_id", get_json_double(c, "ssid", -1)));
+                    T fs_val = static_cast<T>(get_json_double(c, "fs", get_json_double(c, "friction_static", get_json_double(msg, "friction_static", 0.3))));
+                    T fd_val = static_cast<T>(get_json_double(c, "fd", get_json_double(c, "friction_kinetic", get_json_double(msg, "friction_kinetic", 0.2))));
+                    T pen_val = static_cast<T>(get_json_double(c, "penalty_scale", get_json_double(msg, "contact_penalty_scale", 1.0)));
+                    T damp_val = static_cast<T>(get_json_double(c, "damping", get_json_double(msg, "contact_damping", 0.20)));
+                    if (pa > 0 || pb > 0) {
+                        Blast::FEMContactPairParam<T> pair{};
+                        pair.part_a = pa;
+                        pair.part_b = pb;
+                        pair.mu_static = fs_val;
+                        pair.mu_kinetic = fd_val;
+                        pair.penalty_scale = pen_val;
+                        pair.damping = damp_val;
+                        fem->addContactPair(pair);
+                    } else {
+                        if (c.contains("fs") || c.contains("fd") || c.contains("friction_static") || c.contains("friction_kinetic")) {
+                            fem->setFrictionCoefficients(fs_val, fd_val);
+                        }
+                        if (c.contains("penalty_scale")) {
+                            fem->setContactPenaltyScale(pen_val);
+                        }
+                        if (c.contains("damping")) {
+                            fem->setContactDamping(damp_val);
+                        }
+                    }
                 }
-                if (c.contains("penalty_scale")) {
-                    fem->setContactPenaltyScale(static_cast<T>(get_json_double(c, "penalty_scale", 1.0)));
-                }
-                if (ctype.find("TIED") != std::string::npos || ctype.find("Tied") != std::string::npos) {
+                if (!merged_tied_once && (ctype.find("TIED") != std::string::npos || ctype.find("Tied") != std::string::npos)) {
                     T merge_tol = static_cast<T>(get_json_double(c, "tolerance", get_json_double(msg, "node_merge_tolerance", 1.0e-3)));
                     fem->mergeCoincidentNodes(merge_tol);
+                    merged_tied_once = true;
                 }
             }
         }
@@ -2044,6 +2207,8 @@ inline void ingestStandaloneBeams(SolverPtr& fem, const nlohmann::json& msg, con
                  beam_count, truss_count, rebar_form.c_str());
         emit_kernel_log("INFO", log_buf, 0.0, "fem_3d", 0);
     }
+    // Release temporary shared-lattice deduplication hash map once all parts are ingested
+    fem->clearSharedVoxelOccupancy();
 }
 
 static void ensure_mpm_debris_solver(const nlohmann::json& msg_obj, bool use_gpu);
@@ -2055,6 +2220,20 @@ inline void configureFEMSolverFromJson(
     const Blast::LysmerBoundaryParams& fem_lysmer,
     bool allow_init_mpm_debris
 ) {
+    // Initialize physical FEM domain bounds so domain boundary conditions (Transmitting/Reflecting/RigidWall)
+    // evaluate against the actual mesh/domain box rather than the default [0, 1]^3 unit cube.
+    if (msg.contains("xmin") && msg.contains("xmax") && msg.contains("ymin") && msg.contains("ymax") && msg.contains("zmin") && msg.contains("zmax")) {
+        T d_xmin = static_cast<T>(get_json_double(msg, "xmin", 0.0));
+        T d_xmax = static_cast<T>(get_json_double(msg, "xmax", 1.0));
+        T d_ymin = static_cast<T>(get_json_double(msg, "ymin", 0.0));
+        T d_ymax = static_cast<T>(get_json_double(msg, "ymax", 1.0));
+        T d_zmin = static_cast<T>(get_json_double(msg, "zmin", 0.0));
+        T d_zmax = static_cast<T>(get_json_double(msg, "zmax", 1.0));
+        if (d_xmax > d_xmin && d_ymax > d_ymin && d_zmax > d_zmin) {
+            fem->initializeDomain(d_xmin, d_xmax, d_ymin, d_ymax, d_zmin, d_zmax);
+        }
+    }
+
     fem->setHourglassCoeff(static_cast<T>(get_json_double(msg, "hourglass_coeff", 0.1)));
     fem->setContactPenaltyScale(static_cast<T>(get_json_double(msg, "contact_penalty_scale", 1.0)));
     fem->setContactDamping(static_cast<T>(get_json_double(msg, "contact_damping", 0.20)));
@@ -2064,11 +2243,40 @@ inline void configureFEMSolverFromJson(
     );
     {
         std::string search_str = msg.value("contact_search_method", "Hierarchical Octave Hash Grid");
-        if (search_str == "Linear BVH (Morton Code)" || search_str == "LinearBVH" || search_str == "LBVH") {
+        if (search_str == "Element Pinball (Eroding Self-Contact)" || search_str == "ElementPinball" || search_str == "Pinball") {
+            fem->setContactSearchMethod(Blast::FEMContactSearchMethod::ElementPinball);
+        } else if (search_str == "Linear BVH (Morton Code)" || search_str == "LinearBVH" || search_str == "LBVH") {
             fem->setContactSearchMethod(Blast::FEMContactSearchMethod::LinearBVH);
         } else {
             fem->setContactSearchMethod(Blast::FEMContactSearchMethod::HierarchicalOctaveGrid);
         }
+        fem->setPinballRadiusScale(static_cast<T>(get_json_double(msg, "pinball_radius_scale", 1.0)));
+
+        auto parseDomainBC = [](const std::string& s) -> Blast::FEMDomainBoundaryCondition {
+            if (s == "Transmitting" || s == "Outflow" || s == "Absorbing" || s == "TRANSMISSIVE") {
+                return Blast::FEMDomainBoundaryCondition::Transmitting;
+            }
+            if (s == "Reflecting" || s == "Symmetry" || s == "FreeSlip" || s == "Free Slip" || s == "REFLECTIVE") {
+                return Blast::FEMDomainBoundaryCondition::Reflecting;
+            }
+            if (s == "RigidWall" || s == "Rigid Wall" || s == "NoSlip" || s == "No Slip" || s == "Sticky") {
+                return Blast::FEMDomainBoundaryCondition::RigidWall;
+            }
+            return Blast::FEMDomainBoundaryCondition::Infinite;
+        };
+        auto readFemBC = [&](const char* fem_key, const char* fallback_key) -> std::string {
+            if (msg.contains(fem_key) && msg[fem_key].is_string()) return msg[fem_key].get<std::string>();
+            if (msg.contains(fallback_key) && msg[fallback_key].is_string()) return msg[fallback_key].get<std::string>();
+            return "Infinite";
+        };
+        fem->setDomainBoundaryConditions(
+            parseDomainBC(readFemBC("fem_bc_x_min", "bc_x_min")),
+            parseDomainBC(readFemBC("fem_bc_x_max", "bc_x_max")),
+            parseDomainBC(readFemBC("fem_bc_y_min", "bc_y_min")),
+            parseDomainBC(readFemBC("fem_bc_y_max", "bc_y_max")),
+            parseDomainBC(readFemBC("fem_bc_z_min", "bc_z_min")),
+            parseDomainBC(readFemBC("fem_bc_z_max", "bc_z_max"))
+        );
     }
 
     std::string hg_model_str = msg.value("hourglass_model", "FlanaganBelytschkoViscous");
@@ -2117,10 +2325,27 @@ inline void configureFEMSolverFromJson(
     fem->setErosionCriteria(erosion);
     fem->setLysmerParams(fem_lysmer);
     if constexpr (IsCUDA) {
+        fem->getCpuSolver().ensureGaussPointHistory();
         fem->syncToDevice();
     } else {
         fem->ensureGaussPointHistory();
     }
+
+    const char* contact_label =
+        (fem->getContactSearchMethod() == Blast::FEMContactSearchMethod::ElementPinball) ? "Element Pinball (Eroding Self-Contact)" :
+        (fem->getContactSearchMethod() == Blast::FEMContactSearchMethod::LinearBVH) ? "Linear BVH (Morton Code)" :
+        "Hierarchical Octave Hash Grid";
+    double dom_voxel = get_json_double(msg, "voxel_size", 0.0);
+    char init_log[384];
+    snprintf(init_log, sizeof(init_log),
+             "FEM 3D Ready (%s): %zu Nodes, %zu Elements | Contact: %s | Free Pinballs: %s | Voxel h=%.4gm",
+             IsCUDA ? "CUDA" : "CPU",
+             fem->getNodes().size(),
+             fem->getElements().size(),
+             contact_label,
+             erosion.erode_to_pinballs ? "ON" : "OFF",
+             dom_voxel);
+    emit_kernel_log("INFO", init_log, 0.0, "fem_3d", 0);
 }
 
 template <typename CouplerPtr, typename T>
@@ -2146,6 +2371,8 @@ inline void configureFEMFSICouplerCUDA(CouplerPtr& coupler, const nlohmann::json
     T rho_vac = static_cast<T>(get_json_double(msg, "fsi_rho_vac", 1.0e-6));
     T p_vac = static_cast<T>(get_json_double(msg, "fsi_p_vac", 1.0e-2));
     coupler->setVacuumState(rho_vac, p_vac);
+    bool erosion_venting = get_json_bool(msg, "erosion_venting", true);
+    coupler->setErosionVenting(erosion_venting);
 }
 
 template <typename CouplerPtr, typename T>
@@ -3535,6 +3762,7 @@ void init_3d_thread_func(nlohmann::json msg) {
             g_pending_exec_3d.has_pending = false;
             emit_kernel_log("INFO", "Executing queued " + cmd + " after 3D initialization completed.", 0.0, "3d");
             if (cmd == "STEP_3D") {
+                parse_vtk_config(p_msg);
                 init_gauges(p_msg, false);
                 int steps = p_msg.value("steps", 1);
                 global_cfl_3d = p_msg.value("cfl", 0.6);
@@ -3551,6 +3779,7 @@ void init_3d_thread_func(nlohmann::json msg) {
                     sim3d_paused = false;
                 }
             } else if (cmd == "EXEC_ALL_3D") {
+                parse_vtk_config(p_msg);
                 init_gauges(p_msg, false);
                 global_cfl_3d = p_msg.value("cfl", 0.6);
                 if (p_msg.contains("endtime")) global_endtime_3d = p_msg.value("endtime", 1.0);
@@ -4261,7 +4490,7 @@ void worker_mpm_3d_thread_func() {
                          global_solver_mpm_3d_cuda->getLastDt(),
                          global_solver_mpm_3d_cuda->getLastCFL(),
                          global_solver_mpm_3d_cuda->getMaxVelocity(),
-                         global_solver_mpm_3d_cuda->getParticles().size());
+                         global_solver_mpm_3d_cuda->getParticleCount());
                 emit_kernel_log("SYSTEM", log_buf, sim_time, "mpm_3d", current_step);
 
                 nlohmann::json progress_msg;
@@ -4655,6 +4884,12 @@ void worker_fem_3d_thread_func() {
                 interval_compute_ms = 0.0;
                 interval_io_ms = 0.0;
                 interval_steps = 0;
+                auto contactMethodTag = [](Blast::FEMContactSearchMethod m) -> const char* {
+                    if (m == Blast::FEMContactSearchMethod::ElementPinball) return "Pinball";
+                    if (m == Blast::FEMContactSearchMethod::LinearBVH) return "LBVH";
+                    return "Octave";
+                };
+                const char* active_contact_tag = "Octave";
                 if (global_fem_solvers_cuda_float.count(m_id) && global_fem_solvers_cuda_float[m_id]) {
                     auto* fem = global_fem_solvers_cuda_float[m_id].get();
                     current_step = fem->getStepCount();
@@ -4664,6 +4899,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodeCount();
                     n_elems = fem->getElementCount();
                     e_int = static_cast<double>(fem->getEnergyTracker().E_int);
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (global_fem_solvers_cuda_double.count(m_id) && global_fem_solvers_cuda_double[m_id]) {
                     auto* fem = global_fem_solvers_cuda_double[m_id].get();
                     current_step = fem->getStepCount();
@@ -4673,6 +4909,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodeCount();
                     n_elems = fem->getElementCount();
                     e_int = fem->getEnergyTracker().E_int;
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (global_fem_solvers_float.count(m_id) && global_fem_solvers_float[m_id]) {
                     auto* fem = global_fem_solvers_float[m_id].get();
                     current_step = fem->getStepCount();
@@ -4682,6 +4919,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodes().size();
                     n_elems = fem->getElements().size();
                     e_int = static_cast<double>(fem->getEnergyTracker().E_int);
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (global_fem_solvers_double.count(m_id) && global_fem_solvers_double[m_id]) {
                     auto* fem = global_fem_solvers_double[m_id].get();
                     current_step = fem->getStepCount();
@@ -4691,6 +4929,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodes().size();
                     n_elems = fem->getElements().size();
                     e_int = fem->getEnergyTracker().E_int;
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (!global_fem_solvers_cuda_float.empty()) {
                     auto* fem = global_fem_solvers_cuda_float.begin()->second.get();
                     current_step = fem->getStepCount();
@@ -4700,6 +4939,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodeCount();
                     n_elems = fem->getElementCount();
                     e_int = static_cast<double>(fem->getEnergyTracker().E_int);
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (!global_fem_solvers_cuda_double.empty()) {
                     auto* fem = global_fem_solvers_cuda_double.begin()->second.get();
                     current_step = fem->getStepCount();
@@ -4709,6 +4949,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodeCount();
                     n_elems = fem->getElementCount();
                     e_int = fem->getEnergyTracker().E_int;
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (!global_fem_solvers_float.empty()) {
                     auto* fem = global_fem_solvers_float.begin()->second.get();
                     current_step = fem->getStepCount();
@@ -4718,6 +4959,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodes().size();
                     n_elems = fem->getElements().size();
                     e_int = static_cast<double>(fem->getEnergyTracker().E_int);
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 } else if (!global_fem_solvers_double.empty()) {
                     auto* fem = global_fem_solvers_double.begin()->second.get();
                     current_step = fem->getStepCount();
@@ -4727,6 +4969,7 @@ void worker_fem_3d_thread_func() {
                     n_nodes = fem->getNodes().size();
                     n_elems = fem->getElements().size();
                     e_int = fem->getEnergyTracker().E_int;
+                    active_contact_tag = contactMethodTag(fem->getContactSearchMethod());
                 }
 
                 if (!global_gauges.empty()) record_gauges_fem_3d(sim_time);
@@ -4745,8 +4988,9 @@ void worker_fem_3d_thread_func() {
 
                 char log_buf[512];
                 snprintf(log_buf, sizeof(log_buf),
-                         "Step %d | Time = %.4e s | dt = %.2e s | CFL = %.2f | v_max = %.1f m/s | sig_max = %.2e Pa | ep_max = %.3f | E_int = %.2e J | Nodes = %zu | Hex8 = %zu",
+                         "Step %d | Contact = %s | Time = %.4e s | dt = %.2e s | CFL = %.2f | v_max = %.1f m/s | sig_max = %.2e Pa | ep_max = %.3f | E_int = %.2e J | Nodes = %zu | Elems = %zu",
                          current_step,
+                         active_contact_tag,
                          sim_time,
                          last_dt,
                          cfl,
@@ -6527,15 +6771,17 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
                 density = fallback_rho;
             }
         }
-        float E = static_cast<float>(get_json_double(obj, "E", 210.0e9));
-        float nu = static_cast<float>(get_json_double(obj, "nu", 0.3));
+        float E = static_cast<float>(get_json_double(obj, "youngs_modulus", get_json_double(obj, "E", 210.0e9)));
+        float nu = static_cast<float>(get_json_double(obj, "poissons_ratio", get_json_double(obj, "nu", 0.3)));
         float yield_stress = static_cast<float>(get_json_double(obj, "yield_stress", 400.0e6));
-        float hardening = static_cast<float>(get_json_double(obj, "tangent_modulus", 1.0e9));
+        float hardening = static_cast<float>(get_json_double(obj, "hardening_modulus", get_json_double(obj, "tangent_modulus", 1.0e9)));
         float failure_strain = static_cast<float>(get_json_double(obj, "failure_strain", 0.25));
         float tensile_failure_stress = static_cast<float>(get_json_double(obj, "tensile_failure_stress", 600.0e6));
 
-        int ppc = get_json_int(obj, "ppc", domain_ppc);
+        int raw_ppc = get_json_int(obj, "ppc", 0);
+        int ppc = std::max(1, (raw_ppc >= 1) ? raw_ppc : domain_ppc);
         std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
+        if (p_dist_str.empty() || p_dist_str == "Default") p_dist_str = domain_p_dist_str;
         Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
         if (p_dist_str == "Hexagonal") {
             particle_dist = Blast::MPMParticleDistribution::Hexagonal;
@@ -6546,6 +6792,7 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
         }
 
         std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
+        if (b_fill_str.empty() || b_fill_str == "Default") b_fill_str = domain_b_fill_str;
         Blast::MPMBoundaryFilling boundary_fill = Blast::MPMBoundaryFilling::Stairstepped;
         if (b_fill_str == "Partial") {
             boundary_fill = Blast::MPMBoundaryFilling::Partial;
@@ -6674,13 +6921,25 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
     bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
+    auto parse_mpm_form = [](const json& j) -> Blast::MPMFormulation {
+        if (!j.contains("mpm_formulation")) return Blast::MPMFormulation::UpdatedLagrangian;
+        const auto& v = j["mpm_formulation"];
+        if (v.is_number_integer()) return (v.get<int>() > 0) ? Blast::MPMFormulation::TotalLagrangian : Blast::MPMFormulation::UpdatedLagrangian;
+        if (v.is_string()) {
+            std::string s = v.get<std::string>();
+            if (s == "Total Lagrangian (TLMPM)" || s == "TLMPM" || s == "TotalLagrangian" || s == "1") return Blast::MPMFormulation::TotalLagrangian;
+        }
+        return Blast::MPMFormulation::UpdatedLagrangian;
+    };
+    Blast::MPMFormulation mpm_form = parse_mpm_form(msg);
     if (global_solver_mpm_3d_cuda) {
         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
         global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
-        global_solver_mpm_3d_cuda->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+        global_solver_mpm_3d_cuda->setFormulation(mpm_form);
+        global_solver_mpm_3d_cuda->setInitialContactTie(get_json_bool(msg, "bardenhagen_initial_tie", true));
         global_solver_mpm_3d_cuda->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
         global_solver_mpm_3d_cuda->uploadMaterialTableToDevice();
         global_solver_mpm_3d_cuda->syncToDevice();
@@ -6690,7 +6949,8 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
         global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
-        global_solver_mpm_3d->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+        global_solver_mpm_3d->setFormulation(mpm_form);
+        global_solver_mpm_3d->setInitialContactTie(get_json_bool(msg, "bardenhagen_initial_tie", true));
         global_solver_mpm_3d->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
         global_solver_mpm_3d->particleToGrid();
     }
@@ -6798,7 +7058,9 @@ static void ensure_mpm_debris_solver(const nlohmann::json& msg_obj, bool use_gpu
         auto mpm_bc5 = parse_bc_mpm3d(msg_obj.value("bc_z_min", "Reflecting"));
         auto mpm_bc6 = parse_bc_mpm3d(msg_obj.value("bc_z_max", "Transmitting"));
 
-        bool is_sparse_mpm = get_json_bool(msg_obj, "mpm_sparse_grid", get_json_bool(msg_obj, "sparse_grid", false));
+        const bool default_sparse = (convert_mpm && !has_mpm_objects) ||
+            (static_cast<int64_t>(nx) * static_cast<int64_t>(ny) * static_cast<int64_t>(nz) > 2000000LL);
+        bool is_sparse_mpm = get_json_bool(msg_obj, "mpm_sparse_grid", get_json_bool(msg_obj, "sparse_grid", default_sparse));
 
         if (!use_gpu || convert_mpm) {
             if (!global_solver_mpm_3d) {
@@ -7148,6 +7410,7 @@ int main() {
                         global_solver->setInitialConditionTNT(explosive_radius, high_rho, ambient_rho, ambient_p);
                     }
 
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     record_gauges_1d(global_t);
 
@@ -7156,6 +7419,7 @@ int main() {
 
                 } else if (command == "STEP") {
                     if (!global_solver) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     int steps = msg.value("steps", 1);
                     global_cfl = msg.value("cfl", 0.6);
@@ -7173,6 +7437,7 @@ int main() {
                     }
                 } else if (command == "EXEC_ALL" || command == "EXEC_END") {
                     if (!global_solver) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     global_cfl = msg.value("cfl", 0.6);
                     if (msg.contains("endtime")) global_endtime = msg.value("endtime", 1.0);
@@ -7577,12 +7842,14 @@ int main() {
                     
                     apply_obstacles_2d(msg, nr, nz, max_r, max_z);
                     solver2d_initialized = true;
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     record_gauges_2d(global_t2d);
                     emit_kernel_log("SYSTEM", "2D Solver Initialized", global_t2d, "2d");
                     emit_telemetry_2d(global_t2d, false);
                 } else if (command == "STEP_2D") {
                     if (!has_solver_2d()) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     int steps = msg.value("steps", 1);
                     global_cfl_2d = msg.value("cfl", 0.6);
@@ -7600,6 +7867,7 @@ int main() {
                     }
                 } else if (command == "EXEC_ALL_2D") {
                     if (!has_solver_2d()) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     global_cfl_2d = msg.value("cfl", 0.6);
                     if (msg.contains("endtime")) global_endtime_2d = msg.value("endtime", 1.0);
@@ -7701,6 +7969,7 @@ int main() {
                     }
 
                     global_solver_mpm_2d->particleToGrid();
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     record_gauges_2d(0.0);
                     emit_telemetry_mpm_2d(0.0, false, 0);
@@ -7708,6 +7977,7 @@ int main() {
                     emit_kernel_log("SYSTEM", init_log, 0.0, "mpm_2d");
                 } else if (command == "STEP_MPM" || command == "STEP_2D_MPM") {
                     if (!global_solver_mpm_2d) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     int steps = get_json_int(msg, "steps", 1);
                     global_cfl_mpm = static_cast<float>(get_json_double(msg, "cfl", 0.6));
@@ -7725,6 +7995,7 @@ int main() {
                     }
                 } else if (command == "EXEC_ALL_MPM") {
                     if (!global_solver_mpm_2d) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     global_cfl_mpm = static_cast<float>(get_json_double(msg, "cfl", 0.6));
                     if (msg.contains("endtime")) global_endtime_mpm = msg.value("endtime", 1.0);
@@ -7865,6 +8136,7 @@ int main() {
                               ((space_time_scheme == "USL") ? Blast::MPMTimeIntegrationScheme::USL : Blast::MPMTimeIntegrationScheme::Leapfrog));
 
                     bool smooth_ps = get_json_bool(msg, "smooth_plastic_strain", true);
+                    float nonlocal_radius = std::max(0.0f, static_cast<float>(get_json_double(msg, "nonlocal_radius", 0.0)));
                     bool enable_dem_contact = get_json_bool(msg, "enable_dem_contact", false);
                     float dem_friction = static_cast<float>(get_json_double(msg, "dem_friction", 0.20));
                     float dem_restitution = static_cast<float>(get_json_double(msg, "dem_restitution", 0.0));
@@ -7896,15 +8168,18 @@ int main() {
                                                       ((contact_method == Blast::MPMContactMethod::SubGridDEM) ? "SubGridDEM" : "SingleVelocity");
                     std::cout << "[BlastSolver] 3D MPM Contact Method: '" << contact_method_str << "' -> " << parsed_contact_name << std::endl;
 
-                    bool enable_sdf_barrier = get_json_bool(msg, "enable_sdf_barrier", true);
-                    float sdf_restitution = static_cast<float>(get_json_double(msg, "sdf_barrier_restitution", 0.10));
-                    float sdf_friction = static_cast<float>(get_json_double(msg, "sdf_barrier_friction", 0.25));
-                    float sdf_skin = static_cast<float>(get_json_double(msg, "sdf_barrier_skin", 0.15));
-
                     bool enable_impact_welding = get_json_bool(msg, "enable_impact_welding", false);
                     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
                     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
                     bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
+                    Blast::MPMFormulation mpm_form = Blast::MPMFormulation::UpdatedLagrangian;
+                    if (msg.contains("mpm_formulation")) {
+                        const auto& v = msg["mpm_formulation"];
+                        if ((v.is_number_integer() && v.get<int>() > 0) ||
+                            (v.is_string() && (v.get<std::string>() == "Total Lagrangian (TLMPM)" || v.get<std::string>() == "TLMPM" || v.get<std::string>() == "TotalLagrangian" || v.get<std::string>() == "1"))) {
+                            mpm_form = Blast::MPMFormulation::TotalLagrangian;
+                        }
+                    }
 
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setTransferScheme(ts);
@@ -7912,26 +8187,28 @@ int main() {
                         global_solver_mpm_3d_cuda->setFlipBlend(flip_blend);
                         global_solver_mpm_3d_cuda->setTimeScheme(st);
                         global_solver_mpm_3d_cuda->setSmoothPlasticStrain(smooth_ps);
+                        global_solver_mpm_3d_cuda->setNonlocalRadius(nonlocal_radius);
                         global_solver_mpm_3d_cuda->setDemContact(enable_dem_contact, dem_friction, dem_restitution, dem_contact_scale, dem_mode, dem_v_thresh);
                         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
                         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
                         global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
-                        global_solver_mpm_3d_cuda->setSdfBarrier(enable_sdf_barrier, sdf_restitution, sdf_friction, sdf_skin);
+                        global_solver_mpm_3d_cuda->setFormulation(mpm_form);
                     } else {
                         global_solver_mpm_3d->setTransferScheme(ts);
                         global_solver_mpm_3d->setVelocityScheme(vs);
                         global_solver_mpm_3d->setFlipBlend(flip_blend);
                         global_solver_mpm_3d->setTimeScheme(st);
                         global_solver_mpm_3d->setSmoothPlasticStrain(smooth_ps);
+                        global_solver_mpm_3d->setNonlocalRadius(nonlocal_radius);
                         global_solver_mpm_3d->setDemContact(enable_dem_contact, dem_friction, dem_restitution, dem_contact_scale, dem_mode, dem_v_thresh);
                         global_solver_mpm_3d->setContactMethod(contact_method);
                         global_solver_mpm_3d->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
                         global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
-                        global_solver_mpm_3d->setSdfBarrier(enable_sdf_barrier, sdf_restitution, sdf_friction, sdf_skin);
+                        global_solver_mpm_3d->setFormulation(mpm_form);
                     }
 
                     auto bc1 = parse_bc_mpm3d(msg.value("bc_x_min", "Reflecting"));
@@ -7991,10 +8268,12 @@ int main() {
                             float hardening = static_cast<float>(get_json_double(obj, "hardening_modulus", 1.0e9));
                             float failure_strain = static_cast<float>(get_json_double(obj, "failure_strain", 0.25));
                             float tensile_failure_stress = static_cast<float>(get_json_double(obj, "tensile_failure_stress", 600.0e6));
-                            int ppc = std::max(1, get_json_int(obj, "ppc", domain_ppc));
+                            int raw_ppc = get_json_int(obj, "ppc", 0);
+                            int ppc = std::max(1, (raw_ppc >= 1) ? raw_ppc : domain_ppc);
 
 
                             std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
+                            if (p_dist_str.empty() || p_dist_str == "Default") p_dist_str = domain_p_dist_str;
                             Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
                             if (p_dist_str == "Hexagonal") {
                                 particle_dist = Blast::MPMParticleDistribution::Hexagonal;
@@ -8005,6 +8284,7 @@ int main() {
                             }
 
                             std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
+                            if (b_fill_str.empty() || b_fill_str == "Default") b_fill_str = domain_b_fill_str;
                             Blast::MPMBoundaryFilling boundary_fill = Blast::MPMBoundaryFilling::Stairstepped;
                             if (b_fill_str == "Partial") {
                                 boundary_fill = Blast::MPMBoundaryFilling::Partial;
@@ -8075,9 +8355,19 @@ int main() {
                                 parsed_mat.erode_to_fv_grid = get_json_bool(msg, "erode_to_fv_grid", true);
                             }
                             std::string mat_model_str = obj.value("material_model", "Hypoelastic");
-                            std::cout << "[BlastSolver] Object " << obj_idx << " Constitutive Model: " << mat_model_str
-                                      << " -> Enum=" << static_cast<int>(parsed_mat.material_model) << std::endl;
-                            emit_kernel_log("SYSTEM", "Object " + std::to_string(obj_idx) + " Material Model: " + mat_model_str + " (Enum=" + std::to_string(static_cast<int>(parsed_mat.material_model)) + ")", 0.0, "mpm_3d");
+                            std::string obj_label = obj.value("name", "Object_" + std::to_string(obj_idx));
+                            std::string mat_label = obj.value("material_name", obj.value("preset", "unnamed"));
+                            std::ostringstream mat_summary;
+                            mat_summary << "Object " << obj_idx << " (" << obj_label << ") -> Material '" << mat_label
+                                        << "' [" << mat_model_str << ", Enum=" << static_cast<int>(parsed_mat.material_model) << "]"
+                                        << " rho=" << parsed_mat.density
+                                        << " Y/A=" << (parsed_mat.material_model == Blast::MPMMaterialModel::JohnsonCookMieGruneisen ? parsed_mat.jc_A : parsed_mat.yield_stress) * 1e-6f << "MPa"
+                                        << " D1..D5=(" << parsed_mat.jc_d1 << "," << parsed_mat.jc_d2 << "," << parsed_mat.jc_d3 << "," << parsed_mat.jc_d4 << "," << parsed_mat.jc_d5 << ")"
+                                        << " eps_f=" << parsed_mat.failure_strain
+                                        << " T_melt=" << parsed_mat.T_melt << "K T_room=" << parsed_mat.T_room << "K"
+                                        << " erosion=" << (parsed_mat.enable_strain_erosion ? "ON" : "OFF");
+                            std::cout << "[BlastSolver] " << mat_summary.str() << std::endl;
+                            emit_kernel_log("SYSTEM", mat_summary.str(), 0.0, "mpm_3d");
                             if (global_solver_mpm_3d_cuda) {
                                 auto& mat_tables = global_solver_mpm_3d_cuda->getMaterialTables();
                                 if (obj_idx >= static_cast<int>(mat_tables.size())) {
@@ -8211,9 +8501,14 @@ int main() {
                             }
 
                             int ignited_count = 0;
+                            const float t_init_obj = static_cast<float>(get_json_double(obj, "initial_temperature", parsed_mat.T_room));
+                            const float e_init_thermal = (!is_explosive && parsed_mat.Cp > 0.0f && t_init_obj > parsed_mat.T_room)
+                                ? (parsed_mat.Cp * (t_init_obj - parsed_mat.T_room))
+                                : 0.0f;
                             for (auto& p : particles_ref) {
                                 if (p.object_id == obj_idx) {
-                                    p.temperature = parsed_mat.T_room;
+                                    p.temperature = t_init_obj;
+                                    if (e_init_thermal > 0.0f) p.e_int = e_init_thermal;
 
                                     if (is_jwl_prog) {
                                         if (is_predetonated) {
@@ -8365,13 +8660,14 @@ int main() {
                     std::vector<int> obj_to_mat;
                     int num_unique_materials = build_mpm_object_material_mapping(msg, obj_to_mat);
 
+                    const bool initial_tie = get_json_bool(msg, "bardenhagen_initial_tie", true);
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
-                        global_solver_mpm_3d_cuda->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+                        global_solver_mpm_3d_cuda->setInitialContactTie(initial_tie);
                         global_solver_mpm_3d_cuda->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
                     } else {
                         global_solver_mpm_3d->setContactMethod(contact_method);
-                        global_solver_mpm_3d->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+                        global_solver_mpm_3d->setInitialContactTie(initial_tie);
                         global_solver_mpm_3d->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
                     }
 
@@ -8383,12 +8679,44 @@ int main() {
                         global_solver_mpm_3d->particleToGrid();
                     }
 
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     emit_telemetry_mpm_3d(0.0, false);
                     size_t n_p = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getParticles().size() : global_solver_mpm_3d->getParticles().size();
                     std::string cm_name = (contact_method == Blast::MPMContactMethod::MultiVelocityBardenhagen) ? ("Multi-Velocity (Bardenhagen, " + std::to_string(num_unique_materials) + " mats)") : ((contact_method == Blast::MPMContactMethod::SubGridDEM) ? "Discrete Element (DEM)" : "Single-Velocity");
                     std::string init_log = "3D MPM Solver Initialized (" + std::to_string(n_p) + " particles, PPC=" + std::to_string(domain_ppc) + ", Contact=" + cm_name + ", Device=" + (is_cuda_device(device) ? "CUDA GPU" : "CPU") + ")";
                     emit_kernel_log("SYSTEM", init_log, 0.0, "mpm_3d");
+
+                    // Emit effective configuration echo for runtime UI->backend verification
+                    const auto& eff_mats = global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getMaterialTables() : global_solver_mpm_3d->getMaterialTables();
+                    bool any_mat_dfgs = enable_crack_splitting;
+                    if (!enable_crack_splitting) {
+                        for (size_t mi = 1; mi < eff_mats.size(); ++mi) {
+                            if (eff_mats[mi].enable_crack_splitting > 0) { any_mat_dfgs = true; break; }
+                        }
+                    }
+                    std::ostringstream eff_cfg;
+                    eff_cfg << "[SOLVER_EFFECTIVE_CONFIG] INIT_MPM_3D"
+                            << " device=" << (is_cuda_device(device) ? "CUDA" : "CPU")
+                            << " grid=" << nx << "x" << ny << "x" << nz << " dx=" << dx
+                            << " ppc=" << domain_ppc
+                            << " transfer=" << transfer_scheme
+                            << " vel=" << velocity_scheme
+                            << " flip_blend=" << flip_blend
+                            << " time=" << space_time_scheme
+                            << " formulation=" << (mpm_form == Blast::MPMFormulation::TotalLagrangian ? "TLMPM" : "ULMPM")
+                            << " contact=" << parsed_contact_name
+                            << " initial_tie=" << (initial_tie ? "ON" : "OFF")
+                            << " smooth_ps=" << (smooth_ps ? "ON" : "OFF")
+                            << " nonlocal_r=" << nonlocal_radius
+                            << " dfgs_domain=" << (enable_crack_splitting ? "ON" : "OFF")
+                            << " dfgs_any=" << (any_mat_dfgs ? "ON" : "OFF")
+                            << " impact_weld=" << (enable_impact_welding ? "ON" : "OFF")
+                            << " fric_heat=" << (enable_frictional_heating ? "ON" : "OFF")
+                            << " thermal_cond=" << (enable_thermal_conduction ? "ON" : "OFF")
+                            << " dem=" << (enable_dem_contact ? "ON" : "OFF");
+                    std::cout << eff_cfg.str() << std::endl;
+                    emit_kernel_log("SYSTEM", eff_cfg.str(), 0.0, "mpm_3d");
                 } catch (const std::exception& e) {
                     std::cerr << "[ERROR] Exception in INIT_MPM_3D: " << e.what() << std::endl;
                     emit_kernel_log("ERROR", std::string("3D MPM initialization failed: ") + e.what(), 0.0, "mpm_3d");
@@ -8601,6 +8929,7 @@ int main() {
                     }
 
                         global_solver_mpm_2d->particleToGrid();
+                        parse_vtk_config(msg);
                         init_gauges(msg);
                         record_gauges_2d(global_t2d);
                         emit_kernel_log("SYSTEM", "2D Coupled FSI Solver (CFD + MPM) Initialized", global_t2d, "2d");
@@ -8947,6 +9276,7 @@ int main() {
                               ((space_time_scheme == "USF") ? Blast::MPMTimeIntegrationScheme::USF :
                               ((space_time_scheme == "USL") ? Blast::MPMTimeIntegrationScheme::USL : Blast::MPMTimeIntegrationScheme::Leapfrog));
                     bool smooth_ps = get_json_bool(msg, "smooth_plastic_strain", true);
+                    float nonlocal_radius = static_cast<float>(get_json_double(msg, "nonlocal_radius", 0.0));
                     bool enable_dem_contact = get_json_bool(msg, "enable_dem_contact", false);
                     float dem_friction = static_cast<float>(get_json_double(msg, "dem_friction", 0.20));
                     float dem_restitution = static_cast<float>(get_json_double(msg, "dem_restitution", 0.0));
@@ -8979,6 +9309,14 @@ int main() {
                     bool enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
                     bool enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
                     bool enable_crack_splitting = get_json_bool(msg, "enable_crack_splitting", false);
+                    Blast::MPMFormulation mpm_form = Blast::MPMFormulation::UpdatedLagrangian;
+                    if (msg.contains("mpm_formulation")) {
+                        const auto& v = msg["mpm_formulation"];
+                        if ((v.is_number_integer() && v.get<int>() > 0) ||
+                            (v.is_string() && (v.get<std::string>() == "Total Lagrangian (TLMPM)" || v.get<std::string>() == "TLMPM" || v.get<std::string>() == "TotalLagrangian" || v.get<std::string>() == "1"))) {
+                            mpm_form = Blast::MPMFormulation::TotalLagrangian;
+                        }
+                    }
 
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setTransferScheme(ts);
@@ -8986,24 +9324,28 @@ int main() {
                         global_solver_mpm_3d_cuda->setFlipBlend(flip_blend);
                         global_solver_mpm_3d_cuda->setTimeScheme(st);
                         global_solver_mpm_3d_cuda->setSmoothPlasticStrain(smooth_ps);
+                        global_solver_mpm_3d_cuda->setNonlocalRadius(nonlocal_radius);
                         global_solver_mpm_3d_cuda->setDemContact(enable_dem_contact, dem_friction, dem_restitution, dem_contact_scale, dem_mode, dem_v_thresh);
                         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
                         global_solver_mpm_3d_cuda->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d_cuda->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d_cuda->setThermalConduction(enable_thermal_conduction);
                         global_solver_mpm_3d_cuda->setCrackSplitting(enable_crack_splitting);
+                        global_solver_mpm_3d_cuda->setFormulation(mpm_form);
                     } else {
                         global_solver_mpm_3d->setTransferScheme(ts);
                         global_solver_mpm_3d->setVelocityScheme(vs);
                         global_solver_mpm_3d->setFlipBlend(flip_blend);
                         global_solver_mpm_3d->setTimeScheme(st);
                         global_solver_mpm_3d->setSmoothPlasticStrain(smooth_ps);
+                        global_solver_mpm_3d->setNonlocalRadius(nonlocal_radius);
                         global_solver_mpm_3d->setDemContact(enable_dem_contact, dem_friction, dem_restitution, dem_contact_scale, dem_mode, dem_v_thresh);
                         global_solver_mpm_3d->setContactMethod(contact_method);
                         global_solver_mpm_3d->setImpactWelding(enable_impact_welding);
                         global_solver_mpm_3d->setFrictionalHeating(enable_frictional_heating);
                         global_solver_mpm_3d->setThermalConduction(enable_thermal_conduction);
                         global_solver_mpm_3d->setCrackSplitting(enable_crack_splitting);
+                        global_solver_mpm_3d->setFormulation(mpm_form);
                     }
 
                     auto mpm_bc1 = parse_bc_mpm3d(msg.value("bc_x_min", "Reflecting"));
@@ -9075,9 +9417,11 @@ int main() {
                             float hardening = static_cast<float>(get_json_double(obj, "hardening_modulus", 1.0e9));
                             float failure_strain = static_cast<float>(get_json_double(obj, "failure_strain", 0.25));
                             float tensile_failure_stress = static_cast<float>(get_json_double(obj, "tensile_failure_stress", 600.0e6));
-                            int ppc = std::max(1, get_json_int(obj, "ppc", domain_ppc));
+                            int raw_ppc = get_json_int(obj, "ppc", 0);
+                            int ppc = std::max(1, (raw_ppc >= 1) ? raw_ppc : domain_ppc);
 
                             std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
+                            if (p_dist_str.empty() || p_dist_str == "Default") p_dist_str = domain_p_dist_str;
                             Blast::MPMParticleDistribution particle_dist = Blast::MPMParticleDistribution::Cartesian;
                             if (p_dist_str == "Hexagonal") {
                                 particle_dist = Blast::MPMParticleDistribution::Hexagonal;
@@ -9088,6 +9432,7 @@ int main() {
                             }
 
                             std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
+                            if (b_fill_str.empty() || b_fill_str == "Default") b_fill_str = domain_b_fill_str;
                             Blast::MPMBoundaryFilling boundary_fill = Blast::MPMBoundaryFilling::Stairstepped;
                             if (b_fill_str == "Partial") {
                                 boundary_fill = Blast::MPMBoundaryFilling::Partial;
@@ -9457,11 +9802,11 @@ int main() {
 
                     if (global_solver_mpm_3d_cuda) {
                         global_solver_mpm_3d_cuda->setContactMethod(contact_method);
-                        global_solver_mpm_3d_cuda->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+                        global_solver_mpm_3d_cuda->setInitialContactTie(get_json_bool(msg, "bardenhagen_initial_tie", true));
                         global_solver_mpm_3d_cuda->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
                     } else {
                         global_solver_mpm_3d->setContactMethod(contact_method);
-                        global_solver_mpm_3d->setInitialContactTie(msg.value("bardenhagen_initial_tie", true));
+                        global_solver_mpm_3d->setInitialContactTie(get_json_bool(msg, "bardenhagen_initial_tie", true));
                         global_solver_mpm_3d->setObjectMaterialMapping(obj_to_mat, num_unique_materials);
                     }
                     if (is_stratified_fsi) {
@@ -9530,6 +9875,7 @@ int main() {
                     }
 
                     setup_phase_tracking_particles_3d(msg);
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     record_gauges_3d(global_t3d);
                     emit_kernel_log("SYSTEM", "3D Coupled FSI Solver (CFD + MPM) Initialized", global_t3d, "3d");
@@ -9607,6 +9953,7 @@ int main() {
                             global_fem_solvers_float[model_id] = std::move(fem);
                         }
                     }
+                    parse_vtk_config(msg);
                     init_gauges(msg);
                     record_gauges_fem_3d(0.0);
                     emit_kernel_log("SYSTEM", "3D Hexahedral Explicit FEM Solver Initialized for model " + model_id, 0.0, "3d");
@@ -10004,6 +10351,7 @@ int main() {
                         }
 
                         setup_phase_tracking_particles_3d(msg);
+                        parse_vtk_config(msg);
                         init_gauges(msg);
                         record_gauges_3d(global_t3d);
                         emit_kernel_log("SYSTEM", "3D Coupled Multi-Physics Solver (CFD + MPM + FEM) Initialized", global_t3d, "3d");
@@ -10199,6 +10547,7 @@ int main() {
                         continue;
                     }
                     if (!global_solver_3d) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     int steps = msg.value("steps", 1);
                     global_cfl_3d = msg.value("cfl", 0.6);
@@ -10224,6 +10573,7 @@ int main() {
                         continue;
                     }
                     if (!global_solver_3d) continue;
+                    parse_vtk_config(msg);
                     init_gauges(msg, false);
                     global_cfl_3d = msg.value("cfl", 0.6);
                     if (msg.contains("endtime")) global_endtime_3d = msg.value("endtime", 1.0);
