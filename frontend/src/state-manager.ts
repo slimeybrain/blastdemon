@@ -2469,6 +2469,8 @@ export class StateManager {
     private modelStatusListeners: ((modelId: string, status: SimulationStatus) => void)[] = [];
     private modelTelemetryListeners: ((modelId: string, step: number, simTime: number) => void)[] = [];
     private inPlaceParameterListeners: ((nodeId: string, parameters: Record<string, any>) => void)[] = [];
+    private derivedStatsListeners: ((modelId?: string) => void)[] = [];
+    private modelLiveMPMStats: Map<string, LiveMPMStats> = new Map();
     private saveTimeout: any = null;
     private clipboardModel: Model | null = null;
 
@@ -2914,11 +2916,13 @@ export class StateManager {
             }
 
             if (effectiveStatus === 'UNINITIALIZED' || effectiveStatus === 'INCOMPLETE') {
+                this.modelLiveMPMStats.delete(modelId);
                 this.telemetryStore.delete(modelId + "-fem-mesh");
                 this.telemetryStore.delete("latest-fem-mesh");
                 this.telemetryStore.delete(modelId + "-binary");
                 this.telemetryStore.delete("latest-binary");
                 this.telemetryStore.delete(modelId + "-gauges");
+                this.notifyDerivedStatsChanged(modelId);
                 const targetModel = this.appState.models[modelId];
                 if (targetModel && Array.isArray(targetModel.nodes)) {
                     targetModel.nodes.forEach(vg => {
@@ -2980,6 +2984,46 @@ export class StateManager {
         this.modelTelemetryListeners.forEach(l => {
             try { l(modelId, step, simTime); } catch (e) { console.error(e); }
         });
+    }
+
+    onDerivedStatsChanged(listener: (modelId?: string) => void): () => void {
+        this.derivedStatsListeners.push(listener);
+        return () => {
+            this.derivedStatsListeners = this.derivedStatsListeners.filter(l => l !== listener);
+        };
+    }
+
+    notifyDerivedStatsChanged(modelId?: string): void {
+        this.derivedStatsListeners.forEach(l => {
+            try { l(modelId); } catch (e) { console.error(e); }
+        });
+    }
+
+    getLiveMPMStats(modelId?: string): LiveMPMStats | undefined {
+        const id = modelId || this.getActiveWorkspace()?.activeModelId || Object.keys(this.appState.models)[0];
+        if (!id) return undefined;
+        return this.modelLiveMPMStats.get(id);
+    }
+
+    setLiveMPMStats(modelId: string, stats: LiveMPMStats | null): void {
+        if (!modelId) return;
+        if (!stats) {
+            if (this.modelLiveMPMStats.delete(modelId)) {
+                this.notifyDerivedStatsChanged(modelId);
+            }
+            return;
+        }
+        const prev = this.modelLiveMPMStats.get(modelId);
+        const changed = !prev ||
+            prev.activeParticles !== stats.activeParticles ||
+            Math.abs(prev.vramTotalMB - stats.vramTotalMB) >= 0.5 ||
+            Math.abs(prev.vramDfgsMB - stats.vramDfgsMB) >= 0.5 ||
+            prev.activeTiles !== stats.activeTiles ||
+            prev.dfgsTiles !== stats.dfgsTiles;
+        this.modelLiveMPMStats.set(modelId, stats);
+        if (changed) {
+            this.notifyDerivedStatsChanged(modelId);
+        }
     }
 
     setModelSimTime(modelId: string, simTime: number): void {
@@ -5324,6 +5368,28 @@ export class StateManager {
         }
 
         if (!nodeId) return;
+
+        if (data && !(data instanceof ArrayBuffer) && typeof data === 'object') {
+            const ms = data.mpm_stats || data;
+            const livePts = Number(ms.active_particles ?? ms.mpm_active_particles ?? ms.num_particles ?? 0);
+            const liveVramTotal = Number(ms.vram_total_mb ?? data.vram_mb ?? 0);
+            if (livePts > 0 || Number(ms.vram_soa_mb ?? 0) > 0) {
+                const targetModelId = modelId || this.getActiveWorkspace()?.activeModelId || Object.keys(this.appState.models)[0];
+                if (targetModelId) {
+                    this.setLiveMPMStats(targetModelId, {
+                        activeParticles: livePts > 0 ? Math.round(livePts) : (this.modelLiveMPMStats.get(targetModelId)?.activeParticles ?? 0),
+                        vramTotalMB: liveVramTotal,
+                        vramSoAMB: Number(ms.vram_soa_mb ?? 0),
+                        vramGridMB: Number(ms.vram_grid_mb ?? 0),
+                        vramDfgsMB: Number(ms.vram_dfgs_mb ?? 0),
+                        vramMatGridMB: Number(ms.vram_mat_grid_mb ?? 0),
+                        activeTiles: Number(ms.active_tiles ?? 0),
+                        dfgsTiles: Number(ms.dfgs_tiles ?? 0),
+                        updatedAt: Date.now()
+                    });
+                }
+            }
+        }
 
         if (data && !(data instanceof ArrayBuffer) && data.gauges_history) {
             const normalizedGauges = this.normalizeGaugesTelemetry(data.gauges_history);
@@ -7769,7 +7835,9 @@ export class StateManager {
     }
 
     registerSTLVertices(filePath: string, vertices: Float32Array): STLGeometryMeta {
-        return registerSTLVertices(filePath, vertices);
+        const meta = registerSTLVertices(filePath, vertices);
+        this.notifyDerivedStatsChanged();
+        return meta;
     }
 
     selectNode(modelId: string, nodeId: string | null): void {
@@ -8725,6 +8793,18 @@ export function resolveSliceDomainBounds(axis: string, node?: Node | null, state
     return { min, max, step };
 }
 
+export interface LiveMPMStats {
+    activeParticles: number;
+    vramTotalMB: number;
+    vramSoAMB: number;
+    vramGridMB: number;
+    vramDfgsMB: number;
+    vramMatGridMB: number;
+    activeTiles: number;
+    dfgsTiles: number;
+    updatedAt: number;
+}
+
 export interface STLGeometryMeta {
     volume: number; // Volume in m^3 (unscaled)
     bounds: [number, number, number, number, number, number]; // [minX, maxX, minY, maxY, minZ, maxZ]
@@ -9331,22 +9411,71 @@ export function resolveFEMCounts(node: Node, state?: SimulationState): FEMCounts
     };
 }
 
+export function resolveEffectiveMPMPpc(rawObjPpc: any, domainPpc: number, is3D: boolean): number {
+    const parsed = Number(rawObjPpc);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+    if (Number.isFinite(domainPpc) && domainPpc > 0) return Math.round(domainPpc);
+    return is3D ? 8 : 4;
+}
+
+export function estimateMPM3DSoABytesPerParticle(domainNode?: Node, state?: SimulationState): number {
+    // Matches backend MPMSolver3DCUDA::computeSoAChannelMask() exact Phase 2 layout:
+    // 19 core floats (76 B) + 4 uint8_t metadata (4 B) = 80 B base
+    let bytes = 80;
+    const dp = domainNode?.parameters || {};
+    const velScheme = String(dp['velocity_scheme'] || 'APIC');
+    const timeScheme = String(dp['time_scheme'] || 'Leapfrog');
+    if (velScheme === 'APIC' || timeScheme === 'USF' || timeScheme === 'USL') {
+        bytes += 36; // B[3][3]
+    }
+    const domTransfer = String(dp['transfer_scheme'] || 'BSpline');
+    let needLp = (domTransfer === 'GIMP');
+    let needEpNl = Boolean(dp['smooth_plastic_strain']);
+    let needWeibull = false;
+    let needDem = Boolean(dp['enable_dem_contact']);
+    let needEnergetic = false;
+    let needHyper = false;
+    let needHill = false;
+
+    if (state) {
+        for (const n of state.nodes) {
+            if (n.type !== 'Material') continue;
+            const mp = n.parameters || {};
+            if (String(mp['transfer_scheme'] || '') === 'GIMP') needLp = true;
+            if (mp['smooth_plastic_strain'] === true || mp['smooth_plastic_strain'] === 'Enabled') needEpNl = true;
+            if (mp['enable_heterogeneity'] === true || Number(mp['material_heterogeneity'] ?? 0) > 0) needWeibull = true;
+            const mModel = String(mp['material_model'] || '');
+            if (/JWL|CREST|Lee.?Tarver|Concrete|RHT|K&C|CSCM|CDP|Drucker|Foam/i.test(mModel)) needEnergetic = true;
+            if (/Neo.?Hookean|Mooney|Yeoh|Ogden|Hyperelastic/i.test(mModel)) needHyper = true;
+            if (/Hill48/i.test(mModel)) needHill = true;
+        }
+    }
+    if (needLp) bytes += 12;
+    if (needEpNl) bytes += 4;
+    if (needWeibull) bytes += 4;
+    if (needDem) bytes += 4;
+    if (needEnergetic) bytes += 12;
+    if (needHyper) bytes += 36;
+    if (needHill) bytes += 24;
+    return bytes;
+}
+
 export function resolveMPMCounts(node: Node, state?: SimulationState) {
     const is3D = node.type === 'MPMObject3D' || node.type === 'MPMDomain3D';
-    const { cellSize, domainPpc } = resolveMPMGridAndDomain(node, state);
+    const { cellSize, domainPpc, domainNode, meshNode } = resolveMPMGridAndDomain(node, state);
+    const bytesPerParticle = is3D ? estimateMPM3DSoABytesPerParticle(domainNode, state) : 128;
+    const hostBytesPerParticle = is3D ? 220 : 128;
 
     if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
         const shapeType = String(node.parameters['shape_type'] || (is3D ? 'Box' : 'Rectangle'));
-        const rawObjPpc = Number(node.parameters['ppc']);
-        const ppc = (Number.isFinite(rawObjPpc) && rawObjPpc > 0) ? Math.round(rawObjPpc) : (domainPpc > 0 ? domainPpc : (is3D ? 8 : 4));
+        const ppc = resolveEffectiveMPMPpc(node.parameters['ppc'], domainPpc, is3D);
         const particlesPerDim = is3D ? Math.max(1, Math.round(Math.cbrt(ppc))) : Math.max(1, Math.round(Math.sqrt(ppc)));
         const p_dx = cellSize / particlesPerDim;
         const p_vol = is3D ? Math.pow(p_dx, 3) : Math.pow(p_dx, 2);
 
         const { volume, isStlEstimated } = getMPMObjectVolume(node, state);
         const estParticles = Math.max(1, Math.round(volume / (p_vol > 0 ? p_vol : 1e-9)));
-        const bytesPerParticle = is3D ? 292 : 128;
-        const ramMB = (estParticles * bytesPerParticle) / (1024 * 1024);
+        const ramMB = (estParticles * hostBytesPerParticle) / (1024 * 1024);
         const vramMB = (estParticles * bytesPerParticle) / (1024 * 1024);
 
         let stlFile = String(node.parameters['stl_file'] || '');
@@ -9361,44 +9490,108 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
         }
         const stlMeta = shapeType === 'STL' && stlFile ? getSTLGeometryMeta(stlFile) : undefined;
 
-        return { is3D, shapeType, ppc, p_dx, p_vol, volume, estParticles, ramMB, vramMB, stlFile, stlMeta, isStlEstimated };
+        return { is3D, shapeType, ppc, p_dx, p_vol, volume, estParticles, ramMB, vramMB, bytesPerParticle, stlFile, stlMeta, isStlEstimated };
     } else {
-        // MPMDomain3D or MPMDomain2D
-        const rawDomPpc = Number(node.parameters['ppc']);
-        const ppc = (Number.isFinite(rawDomPpc) && rawDomPpc > 0) ? Math.round(rawDomPpc) : (domainPpc > 0 ? domainPpc : (is3D ? 8 : 4));
+        // MPMDomain3D or MPMDomain2D — single source of truth: sum per-object resolveMPMCounts()
+        const ppc = resolveEffectiveMPMPpc(node.parameters['ppc'], domainPpc, is3D);
         const particlesPerDim = is3D ? Math.max(1, Math.round(Math.cbrt(ppc))) : Math.max(1, Math.round(Math.sqrt(ppc)));
         const p_dx = cellSize / particlesPerDim;
         const p_vol = is3D ? Math.pow(p_dx, 3) : Math.pow(p_dx, 2);
 
         let connectedParticles = 0;
+        let dfgsParticles = 0;
         let objCount = 0;
+        let hasAnyDfgs = Boolean(node.parameters['enable_crack_splitting']);
+        const hasAnyNonlocal = Boolean(node.parameters['smooth_plastic_strain']) ||
+            Boolean(state?.nodes.some(n => n.type === 'Material' && (n.parameters?.smooth_plastic_strain === true || n.parameters?.smooth_plastic_strain === 'Enabled')));
+
         if (state) {
             const objConns = state.connections.filter(c => c.toNode === node.id && (c.toPort === 'objects' || c.toPort === 'mpm'));
             objCount = objConns.length;
             for (const conn of objConns) {
                 const objNode = state.nodes.find(n => n.id === conn.fromNode);
-                if (objNode) {
-                    const { volume } = getMPMObjectVolume(objNode, state);
-                    const objPpc = Number(objNode.parameters?.ppc ?? ppc);
-                    const objPPerDim = is3D ? Math.max(1, Math.round(Math.cbrt(objPpc))) : Math.max(1, Math.round(Math.sqrt(objPpc)));
-                    const objPDx = cellSize / objPPerDim;
-                    const objPVol = is3D ? Math.pow(objPDx, 3) : Math.pow(objPDx, 2);
-                    connectedParticles += Math.max(1, Math.round(volume / (objPVol > 0 ? objPVol : 1e-9)));
+                if (objNode && (objNode.type === 'MPMObject3D' || objNode.type === 'MPMObject2D')) {
+                    const objCounts = resolveMPMCounts(objNode, state);
+                    const nObjPts = objCounts.estParticles ?? 0;
+                    connectedParticles += nObjPts;
+
+                    // Check if this object's material enables DFGS crack splitting
+                    let objDfgs = Boolean(node.parameters['enable_crack_splitting']);
+                    const matConn = state.connections.find(c => c.toNode === objNode.id && state.nodes.find(n => n.id === c.fromNode)?.type === 'Material');
+                    const matNode = matConn ? state.nodes.find(n => n.id === matConn.fromNode) : undefined;
+                    if (matNode && matNode.parameters?.enable_crack_splitting !== undefined && matNode.parameters?.enable_crack_splitting !== 'Default') {
+                        objDfgs = Boolean(matNode.parameters.enable_crack_splitting === true || matNode.parameters.enable_crack_splitting === 'Enabled');
+                    }
+                    if (objDfgs) {
+                        hasAnyDfgs = true;
+                        dfgsParticles += nObjPts;
+                    }
                 }
             }
         }
 
-        const bytesPerParticle = is3D ? 292 : 128;
         const totalVramMB = (connectedParticles * bytesPerParticle) / (1024 * 1024);
 
-        return { is3D, ppc, p_dx, p_vol, objCount, connectedParticles, cellSize, totalVramMB };
+        // Estimate Grid + DFGS VRAM (matches sparse 8x8x8 tile pool or dense grid)
+        let estGridVramMB = 0;
+        let estDfgsVramMB = 0;
+        if (is3D) {
+            const mp = meshNode?.parameters || node.parameters || {};
+            const xmin = Number(mp.xmin ?? -0.5);
+            const xmax = Number(mp.xmax ?? (xmin + 1.0));
+            const ymin = Number(mp.ymin ?? -0.5);
+            const ymax = Number(mp.ymax ?? (ymin + 1.0));
+            const zmin = Number(mp.zmin ?? -0.5);
+            const zmax = Number(mp.zmax ?? (zmin + 1.0));
+            const nx = Math.max(1, Math.round((xmax - xmin) / Math.max(1e-6, cellSize))) + 1;
+            const ny = Math.max(1, Math.round((ymax - ymin) / Math.max(1e-6, cellSize))) + 1;
+            const nz = Math.max(1, Math.round((zmax - zmin) / Math.max(1e-6, cellSize))) + 1;
+            const totalGridNodes = nx * ny * nz;
+            const isSparse = (meshNode?.type === 'SparseDomainMesh3D') ||
+                Boolean(node.parameters['mpm_sparse_grid']) ||
+                Boolean(node.parameters['sparse_grid']) ||
+                (totalGridNodes >= 262144);
+            const bytesPerNode = 96 + 8 + (hasAnyNonlocal ? 4 : 0); // MPMGridNode3D(96) + uint64 active(8) + ep_tmp(4)
+            if (isSparse) {
+                const totalTiles = Math.max(1, Math.ceil(nx / 8) * Math.ceil(ny / 8) * Math.ceil(nz / 8));
+                const estActiveTiles = Math.min(totalTiles, Math.max(64, Math.ceil((connectedParticles / (512 * Math.max(1, ppc))) * 2.5) + 64));
+                const tileDirBytes = totalTiles <= 4194304 ? (totalTiles * 4) : (estActiveTiles * 4 * 12);
+                estGridVramMB = (tileDirBytes + estActiveTiles * 512 * bytesPerNode) / (1024 * 1024);
+                if (hasAnyDfgs) {
+                    const estDfgsTiles = Math.min(estActiveTiles, Math.max(32, Math.ceil((dfgsParticles / (512 * Math.max(1, ppc))) * 2.5) + 32));
+                    estDfgsVramMB = (estDfgsTiles * 512 * 160) / (1024 * 1024);
+                }
+            } else {
+                estGridVramMB = (totalGridNodes * bytesPerNode) / (1024 * 1024);
+                if (hasAnyDfgs) {
+                    estDfgsVramMB = (totalGridNodes * 160) / (1024 * 1024);
+                }
+            }
+        }
+        const estTotalVramMB = totalVramMB + estGridVramMB + estDfgsVramMB;
+
+        // Attach live runtime stats if this model is currently initialized/running
+        let liveStats: LiveMPMStats | undefined;
+        if (activeStateManagerInstance) {
+            const ownerModelId = (state as any)?.id || activeStateManagerInstance.getActiveModel()?.id;
+            const status = ownerModelId ? activeStateManagerInstance.getModelStatus(ownerModelId) : undefined;
+            if (ownerModelId && status && status !== 'UNINITIALIZED' && status !== 'INCOMPLETE') {
+                liveStats = activeStateManagerInstance.getLiveMPMStats(ownerModelId);
+            }
+        }
+
+        return {
+            is3D, ppc, p_dx, p_vol, objCount, connectedParticles, cellSize,
+            bytesPerParticle, totalVramMB, estGridVramMB, estDfgsVramMB, estTotalVramMB,
+            hasAnyDfgs, liveStats
+        };
     }
 }
 
 function resolveMPMGridAndDomain(node: Node, state?: SimulationState) {
     let cellSize = 0.01;
     let domainPpc = 8;
-    if (!state) return { cellSize, domainPpc };
+    if (!state) return { cellSize, domainPpc, domainNode: undefined as Node | undefined, meshNode: undefined as Node | undefined };
 
     const is3D = node.type === 'MPMObject3D' || node.type === 'MPMDomain3D';
     const domainType = is3D ? 'MPMDomain3D' : 'MPMDomain2D';
@@ -9417,7 +9610,8 @@ function resolveMPMGridAndDomain(node: Node, state?: SimulationState) {
     }
 
     if (domainNode && domainNode.parameters['ppc'] !== undefined) {
-        domainPpc = Number(domainNode.parameters['ppc']);
+        const dp = Number(domainNode.parameters['ppc']);
+        if (Number.isFinite(dp) && dp > 0) domainPpc = Math.round(dp);
     }
 
     let meshNode: Node | undefined;
@@ -9432,10 +9626,11 @@ function resolveMPMGridAndDomain(node: Node, state?: SimulationState) {
         meshNode = state.nodes.find(n => is3D ? isDomainMesh3DNode(n.type) : isDomainMesh2DNode(n.type));
     }
     if (meshNode && meshNode.parameters['cell_size'] !== undefined) {
-        cellSize = Number(meshNode.parameters['cell_size']);
+        const cs = Number(meshNode.parameters['cell_size']);
+        if (Number.isFinite(cs) && cs > 0) cellSize = cs;
     }
 
-    return { cellSize, domainPpc };
+    return { cellSize, domainPpc, domainNode, meshNode };
 }
 
 export function resolveNodeEffectiveTransferScheme(node: Node, state?: SimulationState): ResolvedTransferScheme | null {
@@ -9480,7 +9675,6 @@ export function resolveNodeEffectiveTransferScheme(node: Node, state?: Simulatio
 }
 
 export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
-    const is3D = node.type === 'MPMObject3D' || node.type === 'MPMDomain3D';
     const info = resolveMPMCounts(node, state);
     const resolvedScheme = resolveNodeEffectiveTransferScheme(node, state);
 
@@ -9501,7 +9695,7 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
                `<div>Discretized Particles: <b style="color: #fff;">${info.estParticles?.toLocaleString()}</b> (PPC = ${info.ppc})</div>` +
                `<div>Particle Spacing: <b style="color: #4ec9b0;">${((info.p_dx ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
                schemeLine +
-               `<div>Est. Footprint: <b>RAM ${(info.ramMB ?? 0).toFixed(2)} MB</b> | <b>VRAM ${(info.vramMB ?? 0).toFixed(2)} MB</b></div>` +
+               `<div>Est. SoA Footprint: <b>Seed RAM ${(info.ramMB ?? 0).toFixed(1)} MB</b> | <b>GPU SoA ${(info.vramMB ?? 0).toFixed(1)} MB</b> (${info.bytesPerParticle ?? 116} B/p)</div>` +
                `</div>`;
     } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
         const overrides: string[] = [];
@@ -9515,12 +9709,30 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
         const schemeLine = resolvedScheme
             ? `<div>Transfer Scheme: <b style="color: #4ec9b0;">${resolvedScheme.scheme}</b> <span style="color:#94a3b8;">(domain default)</span>${overrides.length > 0 ? ` <span style="color:#f59e0b;" title="Materials overriding domain scheme: ${overrides.join(', ')}">· ${overrides.length} override${overrides.length === 1 ? '' : 's'}</span>` : ''}</div>`
             : '';
+        const live = info.liveStats;
+        const displayPts = (live && live.activeParticles > 0) ? live.activeParticles : (info.connectedParticles ?? 0);
+        const liveBadge = (live && live.activeParticles > 0)
+            ? ` <span style="background:#10b981;color:#052e16;font-size:9px;font-weight:700;padding:0 4px;border-radius:3px;">LIVE</span>`
+            : ` <span style="color:#94a3b8;font-size:10px;">(est.)</span>`;
+        const fmtMB = (mb: number) => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+        let vramLine = '';
+        if (live && live.vramTotalMB > 0) {
+            const parts: string[] = [];
+            if (live.vramSoAMB > 0) parts.push(`SoA ${fmtMB(live.vramSoAMB)}`);
+            if (live.vramGridMB > 0) parts.push(`Grid ${fmtMB(live.vramGridMB)}`);
+            if (live.vramDfgsMB > 0) parts.push(`DFGS ${fmtMB(live.vramDfgsMB)}`);
+            const detail = parts.length > 0 ? ` <span style="color:#94a3b8;">(${parts.join(' · ')})</span>` : '';
+            vramLine = `<div>Live Solver VRAM: <b style="color: #38bdf8;">${fmtMB(live.vramTotalMB)}</b>${detail}</div>`;
+        } else {
+            const dfgsPart = (info.estDfgsVramMB ?? 0) > 0 ? ` + DFGS ${fmtMB(info.estDfgsVramMB ?? 0)}` : '';
+            vramLine = `<div>Est. VRAM: <b style="color: #38bdf8;">${fmtMB(info.estTotalVramMB ?? info.totalVramMB ?? 0)}</b> <span style="color:#94a3b8;">(SoA ${fmtMB(info.totalVramMB ?? 0)} + Grid ${fmtMB(info.estGridVramMB ?? 0)}${dfgsPart})</span></div>`;
+        }
         return `<div style="background: rgba(78, 201, 176, 0.08); border: 1px solid #4ec9b0; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
                `<div style="color: #4ec9b0; font-weight: bold; margin-bottom: 3px;">⚡ MPM Domain & Particle Status</div>` +
-               `<div>Connected Bodies: <b style="color: #fff;">${info.objCount}</b> (${(info.connectedParticles ?? 0).toLocaleString()} particles)</div>` +
+               `<div>Connected Bodies: <b style="color: #fff;">${info.objCount}</b> (${displayPts.toLocaleString()} particles${liveBadge})</div>` +
                `<div>Background Grid Spacing: <b>${((info.cellSize ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
                schemeLine +
-               `<div>Est. Particle VRAM: <b style="color: #38bdf8;">${(info.totalVramMB ?? 0).toFixed(2)} MB</b></div>` +
+               vramLine +
                `</div>`;
     }
     return '';

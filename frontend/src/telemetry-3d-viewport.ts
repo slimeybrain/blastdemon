@@ -1,5 +1,5 @@
 import { STAGE_THEMES, type Node, type Model, type PanelType, type StageThemeId, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
-import { StateManager, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, resolveResourcePath, getSliceAxisLabel, getLSDynaDeckMeta } from './state-manager.js';
+import { StateManager, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, resolveResourcePath, getSliceAxisLabel, getLSDynaDeckMeta, resolveMPMCounts } from './state-manager.js';
 import {
     COLORMAP_OPTIONS,
     CONTOUR_BAND_PRESETS,
@@ -1099,6 +1099,22 @@ export class Telemetry3DViewport {
 
         this.stateListener = () => this.syncControls();
         this.stateManager.onStateChange(this.stateListener);
+        this.stateManager.onDerivedStatsChanged(() => {
+            const badge = this.container.querySelector('[data-viewport-mpm-badge="true"]');
+            const st = this.getTargetModel();
+            if (badge && st) {
+                const mpmDomain = st.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                if (mpmDomain) {
+                    const mc = resolveMPMCounts(mpmDomain, st as any);
+                    const live = mc.liveStats;
+                    const totalPts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                    const vramMB = (live && live.vramTotalMB > 0) ? live.vramTotalMB : (mc.estTotalVramMB ?? mc.totalVramMB ?? 0);
+                    const vramStr = vramMB >= 1024 ? `${(vramMB / 1024).toFixed(2)}GB` : `${vramMB.toFixed(1)}MB`;
+                    const tag = (live && live.activeParticles > 0) ? 'LIVE' : 'est';
+                    badge.textContent = `(${totalPts.toLocaleString()} pts ${tag} | ${vramStr} VRAM)`;
+                }
+            }
+        });
 
         this.modelStatusListener = (modelId: string, status: any) => {
             if (status === 'UNINITIALIZED' || status === 'INCOMPLETE') {
@@ -5459,30 +5475,17 @@ export class Telemetry3DViewport {
         const state = this.getTargetModel();
         let particleCountText = '';
         if (state) {
-            let totalEst = 0;
-            let objCount = 0;
-            const mpmMesh = state.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'DomainMesh');
-            const mpmDomain = state.nodes.find(n => n.type === 'MPMDomain3D');
-            const cellSize = Number(mpmMesh?.parameters['cell_size'] ?? mpmDomain?.parameters['cell_size'] ?? 0.01);
-            const domainPpc = Number(mpmDomain?.parameters['ppc'] ?? mpmMesh?.parameters['ppc'] ?? 8);
-            const mpmObjects = state.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
-            for (const objNode of mpmObjects) {
-                objCount++;
-                const st = String(objNode.parameters['shape_type'] || 'Box');
-                const rawObjPpc = Number(objNode.parameters['ppc']);
-                const ppc = (Number.isFinite(rawObjPpc) && rawObjPpc > 0) ? Math.round(rawObjPpc) : (domainPpc > 0 ? domainPpc : 8);
-                const pPerDim = Math.max(1, Math.round(Math.cbrt(ppc)));
-                const pVol = Math.pow(cellSize / pPerDim, 3);
-                let vol = 0.008;
-                if (st === 'Box') vol = Number(objNode.parameters['size_x'] ?? 0.2) * Number(objNode.parameters['size_y'] ?? 0.2) * Number(objNode.parameters['size_z'] ?? 0.2);
-                else if (st === 'Sphere') vol = (4/3) * Math.PI * Math.pow(Number(objNode.parameters['radius'] ?? 0.1), 3);
-                else if (st === 'Cylinder') vol = Math.PI * Math.pow(Number(objNode.parameters['radius'] ?? 0.1), 2) * Number(objNode.parameters['height'] ?? 0.2);
-                else if (st === 'STL') vol = 0.001 * Number(objNode.parameters['scale_x'] ?? 1) * Number(objNode.parameters['scale_y'] ?? 1) * Number(objNode.parameters['scale_z'] ?? 1);
-                totalEst += Math.max(1, Math.round(vol / pVol));
-            }
-            if (objCount > 0) {
-                const vramMB = (totalEst * 292) / (1024 * 1024);
-                particleCountText = `<span style="font-size: 8px; color: #4ec9b0; font-weight: normal; margin-left: 4px;">(${totalEst.toLocaleString()} pts | ${vramMB.toFixed(1)}MB VRAM)</span>`;
+            const mpmDomain = state.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+            if (mpmDomain) {
+                const mc = resolveMPMCounts(mpmDomain, state as any);
+                const live = mc.liveStats;
+                const totalPts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                const vramMB = (live && live.vramTotalMB > 0) ? live.vramTotalMB : (mc.estTotalVramMB ?? mc.totalVramMB ?? 0);
+                if ((mc.objCount ?? 0) > 0 || totalPts > 0) {
+                    const vramStr = vramMB >= 1024 ? `${(vramMB / 1024).toFixed(2)}GB` : `${vramMB.toFixed(1)}MB`;
+                    const tag = (live && live.activeParticles > 0) ? 'LIVE' : 'est';
+                    particleCountText = `<span data-viewport-mpm-badge="true" style="font-size: 8px; color: #4ec9b0; font-weight: normal; margin-left: 4px;">(${totalPts.toLocaleString()} pts ${tag} | ${vramStr} VRAM)</span>`;
+                }
             }
         }
         tdLayer.innerHTML = `🔮 <b>MPM Particles</b>${particleCountText}`;

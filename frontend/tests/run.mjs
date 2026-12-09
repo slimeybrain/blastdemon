@@ -312,5 +312,65 @@ for (const [file, max] of Object.entries(LEGACY_MAX)) {
     })());
 }
 
+// 11. MPM Particle Count Parity (PPC=0 inherit bug fix + STL metadata + VRAM breakdown)
+{
+    const meshNode = { id: 'mesh-1', type: 'SparseDomainMesh3D', parameters: { cell_size: 0.0015, xmin: -0.5, xmax: 0.75, ymin: -0.75, ymax: 0.75, zmin: -0.75, zmax: 0.75 } };
+    const domNode = { id: 'dom-1', type: 'MPMDomain3D', parameters: { ppc: 8, transfer_scheme: 'GIMP', velocity_scheme: 'APIC', enable_crack_splitting: false } };
+    const matDfgs = { id: 'mat-1', type: 'Material', parameters: { material_model: 'Johnson-Cook + Mie-Grüneisen', enable_crack_splitting: true, smooth_plastic_strain: true } };
+    const obj1 = { id: 'obj-1', type: 'MPMObject3D', parameters: { shape_type: 'Box', size_x: 0.03, size_y: 0.03, size_z: 0.03, ppc: 0 } }; // 0 = inherit domain PPC=8
+    const obj2 = { id: 'obj-2', type: 'MPMObject3D', parameters: { shape_type: 'Box', size_x: 0.015, size_y: 0.015, size_z: 0.015, ppc: '' } }; // '' = inherit domain PPC=8
+    const obj3 = { id: 'obj-3', type: 'MPMObject3D', parameters: { shape_type: 'Box', size_x: 0.015, size_y: 0.015, size_z: 0.015, ppc: 27 } }; // explicit override
+    const mockState = {
+        nodes: [meshNode, domNode, matDfgs, obj1, obj2, obj3],
+        connections: [
+            { fromNode: 'mesh-1', fromPort: 'out', toNode: 'dom-1', toPort: 'mesh' },
+            { fromNode: 'obj-1', fromPort: 'out', toNode: 'dom-1', toPort: 'objects' },
+            { fromNode: 'obj-2', fromPort: 'out', toNode: 'dom-1', toPort: 'objects' },
+            { fromNode: 'obj-3', fromPort: 'out', toNode: 'dom-1', toPort: 'objects' },
+            { fromNode: 'mat-1', fromPort: 'out', toNode: 'obj-2', toPort: 'material' },
+        ]
+    };
+    const c1 = S.resolveMPMCounts(obj1, mockState);
+    const c2 = S.resolveMPMCounts(obj2, mockState);
+    const c3 = S.resolveMPMCounts(obj3, mockState);
+    const cd = S.resolveMPMCounts(domNode, mockState);
+    check('MPMObject3D ppc=0 inherits domain ppc=8', c1.ppc === 8, `got ${c1.ppc}`);
+    check('MPMObject3D ppc="" inherits domain ppc=8', c2.ppc === 8, `got ${c2.ppc}`);
+    check('MPMObject3D explicit ppc=27 preserved', c3.ppc === 27, `got ${c3.ppc}`);
+    check('MPMDomain3D connectedParticles === exact sum of connected objects (no 8x undercount)',
+        cd.connectedParticles === (c1.estParticles + c2.estParticles + c3.estParticles),
+        `domain=${cd.connectedParticles}, sum=${c1.estParticles + c2.estParticles + c3.estParticles}`);
+    check('MPMDomain3D estimates Phase 2 SoA + Grid + DFGS VRAM accurately',
+        cd.bytesPerParticle > 80 && cd.bytesPerParticle <= 200 && cd.estDfgsVramMB > 0 && cd.estTotalVramMB > cd.totalVramMB,
+        `B/p=${cd.bytesPerParticle}, soa=${cd.totalVramMB}, dfgs=${cd.estDfgsVramMB}, total=${cd.estTotalVramMB}`);
+
+    // STL metadata registration immediately updates resolveMPMCounts from fallback
+    const stlObj = { id: 'obj-stl', type: 'MPMObject3D', parameters: { shape_type: 'STL', stl_file: '/test/unit_cube_audit.stl', scale_x: 0.1, scale_y: 0.1, scale_z: 0.1, ppc: 0 } };
+    const stlState = {
+        nodes: [meshNode, domNode, stlObj],
+        connections: [
+            { fromNode: 'mesh-1', fromPort: 'out', toNode: 'dom-1', toPort: 'mesh' },
+            { fromNode: 'obj-stl', fromPort: 'out', toNode: 'dom-1', toPort: 'objects' },
+        ]
+    };
+    const beforeStl = S.resolveMPMCounts(stlObj, stlState);
+    check('Unloaded STL flagged as estimated', beforeStl.isStlEstimated === true);
+    // Register a 1x1x1 unit cube STL (12 triangles, volume = 1.0 m^3 -> scaled 0.1^3 = 0.001 m^3)
+    const cubeTris = new Float32Array([
+        0,0,0, 0,1,0, 1,1,0,  0,0,0, 1,1,0, 1,0,0,
+        0,0,1, 1,0,1, 1,1,1,  0,0,1, 1,1,1, 0,1,1,
+        0,0,0, 1,0,0, 1,0,1,  0,0,0, 1,0,1, 0,0,1,
+        0,1,0, 0,1,1, 1,1,1,  0,1,0, 1,1,1, 1,1,0,
+        0,0,0, 0,0,1, 0,1,1,  0,0,0, 0,1,1, 0,1,0,
+        1,0,0, 1,1,0, 1,1,1,  1,0,0, 1,1,1, 1,0,1
+    ]);
+    S.registerSTLVertices('/test/unit_cube_audit.stl', cubeTris);
+    const afterStl = S.resolveMPMCounts(stlObj, stlState);
+    const afterDom = S.resolveMPMCounts(domNode, stlState);
+    check('Loaded STL clears isStlEstimated and matches domain count',
+        afterStl.isStlEstimated === false && afterDom.connectedParticles === afterStl.estParticles && afterStl.estParticles > 2000000,
+        `obj=${afterStl.estParticles}, dom=${afterDom.connectedParticles}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -118,6 +118,7 @@ export class NodeViewer {
 
         this.stateManager.onStateChange(this.stateListener);
         this.stateManager.onTelemetryUpdate(this.telemetryListener);
+        this.stateManager.onDerivedStatsChanged(() => this.render());
 
         this.render();
     }

@@ -670,6 +670,16 @@ struct MPMGridView3D {
     const uint64_t* tile_hash_keys{nullptr};
     const int* tile_hash_vals{nullptr};
     uint32_t tile_hash_mask{0};
+    const int* dfgs_tile_map{nullptr}; // Maps sparse tile_id -> compact DFGS tile_id (-1 = non-DFGS tile)
+
+    HD_MPM_FUNC inline long long dfgsSlotFromGridSlot(long long grid_slot) const {
+        if (grid_slot < 0) return -1;
+        if (!dfgs_tile_map) return grid_slot;
+        const int tile_id = static_cast<int>(grid_slot >> 9);
+        const int dfgs_tile = dfgs_tile_map[tile_id];
+        if (dfgs_tile < 0) return -1;
+        return (static_cast<long long>(dfgs_tile) << 9) | (grid_slot & 511LL);
+    }
 
     static constexpr int TILE_SHIFT = 3; // 2^3 = 8
     static constexpr int TILE_DIM   = 8; // 8x8x8 = 512 nodes per tile

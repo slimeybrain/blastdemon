@@ -207,7 +207,8 @@ export class PipelineBrowser {
                 'show_gauges', 'show_grid', 'show_grid_box', 'show_slices', 'slices', 'gauges',
                 'fem_part_visibility', 'fem_parts', 'fem_setup', 'show_water_sleeve', 'show_soil_mpm'
             ];
-            if (visKeys.some(k => params[k] !== undefined)) {
+            const refreshKeys = [...visKeys, 'cell_size', 'ppc', 'scale_x', 'scale_y', 'scale_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'stl_file', 'transfer_scheme', 'velocity_scheme', 'enable_crack_splitting'];
+            if (refreshKeys.some(k => params[k] !== undefined)) {
                 this.render({ scrollSelectedIntoView: false });
             }
         };
@@ -218,6 +219,7 @@ export class PipelineBrowser {
         this.stateManager.onSliceSelectionChange(this.sliceSelectionListener);
         this.stateManager.onGaugeSelectionChange(this.gaugeSelectionListener);
         this.stateManager.onFEMEntitySelectionChange(() => this.render({ scrollSelectedIntoView: false }));
+        this.stateManager.onDerivedStatsChanged(() => this.render({ scrollSelectedIntoView: false }));
         this.stateManager.onModelStatusChange(this.modelStatusListener);
         this.stateManager.onModelTelemetry((modelId, step, simTime) => {
             const models = this.stateManager.getWorkspaceModels();

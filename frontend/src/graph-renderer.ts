@@ -244,6 +244,9 @@ export class GraphRenderer {
         this.stateManager.onStateChange(this.stateListener);
         this.stateManager.onTelemetryUpdate(this.telemetryListener);
         this.stateManager.onSelectionChange(this.selectionListener);
+        this.stateManager.onDerivedStatsChanged(() => {
+            this.stateListener();
+        });
 
         this.resizeObserver = new ResizeObserver(() => {
             const rect = this.viewport.getBoundingClientRect();

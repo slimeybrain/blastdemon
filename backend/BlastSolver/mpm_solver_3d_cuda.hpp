@@ -340,7 +340,8 @@ public:
                              (m_sparse_grid_mode && m_tile_hash_mask == 0u) ? d_tile_table : nullptr,
                              (m_sparse_grid_mode && m_tile_hash_mask != 0u) ? d_tile_hash_keys : nullptr,
                              (m_sparse_grid_mode && m_tile_hash_mask != 0u) ? d_tile_hash_vals : nullptr,
-                             m_sparse_grid_mode ? m_tile_hash_mask : 0u};
+                             m_sparse_grid_mode ? m_tile_hash_mask : 0u,
+                             (m_sparse_grid_mode && d_dfgs_tile_map) ? d_dfgs_tile_map : nullptr};
     }
     MPMGridView3D getHostGridView() const {
         return MPMGridView3D{m_nx, m_ny, m_nz, m_ntx, m_nty, m_ntz,
@@ -393,6 +394,21 @@ public:
     }
     size_t getActiveParticleCount() const { return m_num_active_particles; }
     size_t getAllocatedVRAM() const;
+
+    struct MPMVRAMBreakdown {
+        size_t active_particles{0};
+        size_t soa_bytes{0};
+        size_t grid_bytes{0};
+        size_t dfgs_bytes{0};
+        size_t mat_grid_bytes{0};
+        size_t active_nodes_bytes{0};
+        size_t tl_bytes{0};
+        size_t other_bytes{0};
+        size_t total_bytes{0};
+        size_t active_tiles{0};
+        size_t dfgs_tiles{0};
+    };
+    MPMVRAMBreakdown getVRAMBreakdown() const;
 
     int compactTerminatedParticlesDevice();
 
@@ -560,7 +576,13 @@ private:
     DFGSNode3D* d_dfgs_grid{nullptr};
     size_t m_allocated_dfgs_nodes{0};
     int* d_dfgs_any_split{nullptr};
+    int* d_dfgs_tile_map{nullptr};
+    int* d_num_dfgs_tiles{nullptr};
+    size_t m_allocated_dfgs_tile_map{0};
+    size_t m_dfgs_tile_capacity{0};
+    int m_num_dfgs_tiles{0};
     void ensureDFGSAllocated(size_t num_nodes);
+    void activateDFGSTilesDevice(int num_particles);
     void freeDFGSBuffers();
     bool runDFGSSplitPass(int num_particles, float dt, float avg_p_mass, bool use_bardenhagen);
 

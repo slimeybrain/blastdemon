@@ -117,6 +117,14 @@ export class PropertyEditor {
             }
         };
         this.stateManager.onInPlaceParameterChange(this.inPlaceListener);
+        this.stateManager.onDerivedStatsChanged(() => {
+            const st = this.stateManager.getCurrentState();
+            const curNode = st?.nodes.find(n => n.id === this.currentNodeId);
+            if (curNode && (curNode.type === 'MPMDomain3D' || curNode.type === 'MPMDomain2D' || curNode.type === 'MPMObject3D' || curNode.type === 'MPMObject2D')) {
+                const mpmInfo = this.container.querySelector('.mpm-info-box');
+                if (mpmInfo) mpmInfo.innerHTML = getMPMDisplayHTML(curNode, st ?? undefined);
+            }
+        });
         
         const state = this.stateManager.getCurrentState();
         const node = state?.nodes.find(n => n.id === this.currentNodeId);
@@ -5297,15 +5305,18 @@ export class PropertyEditor {
                         break;
                     }
                 }
-                let scope = "1d";
-                if (node.type === 'CFDSolver3D' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = "3d";
-                else if (node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D' || node.type === 'FSICoupler2D') scope = "2d";
-                net.send({
-                    command: "UPDATE_ENDTIME",
-                    modelId: targetModelId,
-                    endtime: Number(value),
-                    scope: scope
-                });
+                const mStatus = this.stateManager.getModelStatus(targetModelId);
+                if (mStatus === 'INITIALIZED' || mStatus === 'RUNNING' || mStatus === 'PAUSED') {
+                    let scope = "1d";
+                    if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = "3d";
+                    else if (node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D' || node.type === 'FSICoupler2D') scope = "2d";
+                    net.send({
+                        command: "UPDATE_ENDTIME",
+                        modelId: targetModelId,
+                        endtime: Number(value),
+                        scope: scope
+                    });
+                }
             }
         }
 

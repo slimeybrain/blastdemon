@@ -1,5 +1,5 @@
 import { Node, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
-import { calculateCFDMemory, resolveFEMCounts, getMPMObjectVolume } from './state-manager.js';
+import { calculateCFDMemory, resolveFEMCounts, getMPMObjectVolume, resolveEffectiveMPMPpc, estimateMPM3DSoABytesPerParticle } from './state-manager.js';
 
 export interface MemoryEstimateResult {
     ramBytes: number;
@@ -89,8 +89,10 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
         const nz = Math.max(1, Math.round((zmax - zmin) / cellSize)) + 1;
         const gridNodes = nx * ny * nz;
 
-        const ppc = Number(params.ppc) || 8;
+        const ppc = resolveEffectiveMPMPpc(params.ppc, 8, true);
         let estParticles = 0;
+        let dfgsParticles = 0;
+        let hasAnyDfgs = Boolean(params.enable_crack_splitting);
         if (state) {
             const mpmObjects = state.nodes.filter(n => n.type === 'MPMObject3D');
             if (mpmObjects.length > 0) {
@@ -99,11 +101,23 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
                 let totalEst = 0;
                 for (const obj of mpmObjects) {
                     const op = obj.parameters || {};
-                    const objPpc = Math.max(1, Math.round(Number(op.ppc ?? ppc)));
-                    const pVol = cellVol / objPpc;
+                    const objPpc = resolveEffectiveMPMPpc(op.ppc, ppc, true);
+                    const pPerDim = Math.max(1, Math.round(Math.cbrt(objPpc)));
+                    const pVol = Math.pow(cellSize / pPerDim, 3);
                     const { volume: rawVol } = getMPMObjectVolume(obj, state);
                     const objVol = Math.min(rawVol, domainVol * 0.4);
-                    totalEst += Math.max(10, Math.ceil(objVol / pVol));
+                    const nObj = Math.max(1, Math.round(objVol / (pVol > 0 ? pVol : cellVol)));
+                    totalEst += nObj;
+                    let objDfgs = Boolean(params.enable_crack_splitting);
+                    const matConn = state.connections.find(c => c.toNode === obj.id && state.nodes.find(n => n.id === c.fromNode)?.type === 'Material');
+                    const matNode = matConn ? state.nodes.find(n => n.id === matConn.fromNode) : undefined;
+                    if (matNode && matNode.parameters?.enable_crack_splitting !== undefined && matNode.parameters?.enable_crack_splitting !== 'Default') {
+                        objDfgs = Boolean(matNode.parameters.enable_crack_splitting === true || matNode.parameters.enable_crack_splitting === 'Enabled');
+                    }
+                    if (objDfgs) {
+                        hasAnyDfgs = true;
+                        dfgsParticles += nObj;
+                    }
                 }
                 estParticles = Math.max(1000, totalEst);
             }
@@ -113,13 +127,14 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
         }
 
         let allocatedGridNodes = gridNodes;
+        let allocatedDfgsNodes = hasAnyDfgs ? gridNodes : 0;
         let tileDirBytes = 0;
         if (isSparse) {
             const ntx = Math.ceil(nx / 8);
             const nty = Math.ceil(ny / 8);
             const ntz = Math.ceil(nz / 8);
             const totalTiles = Math.max(1, ntx * nty * ntz);
-            const minTiles = Math.ceil((estParticles / (512 * Math.max(1, ppc))) * 4.0) + 64;
+            const minTiles = Math.ceil((estParticles / (512 * Math.max(1, ppc))) * 2.5) + 64;
             const activeTiles = Math.min(totalTiles, Math.max(64, minTiles));
             if (totalTiles <= 4194304) {
                 tileDirBytes = totalTiles * 4;
@@ -129,13 +144,19 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
                 tileDirBytes = hashCap * 12;
             }
             allocatedGridNodes = activeTiles * 512;
+            if (hasAnyDfgs) {
+                const dfgsTiles = Math.min(activeTiles, Math.max(32, Math.ceil((dfgsParticles / (512 * Math.max(1, ppc))) * 2.5) + 32));
+                allocatedDfgsNodes = dfgsTiles * 512;
+            }
         }
 
+        const soaBytesPerParticle = estimateMPM3DSoABytesPerParticle(node, state);
         if (isCuda) {
-            vramBytes = tileDirBytes + (allocatedGridNodes * 104) + (estParticles * 160) + (64 * 1024 * 1024);
-            ramBytes = tileDirBytes + (estParticles * 256) + (64 * 1024 * 1024);
+            vramBytes = tileDirBytes + (allocatedGridNodes * 104) + (allocatedDfgsNodes * 160) + (estParticles * soaBytesPerParticle) + (64 * 1024 * 1024);
+            // Host RAM: zero-copy seeding peak (~220 B/particle), released after GPU upload
+            ramBytes = tileDirBytes + (estParticles * 220) + (64 * 1024 * 1024);
         } else {
-            ramBytes = tileDirBytes + (allocatedGridNodes * 128) + (estParticles * 256 * 2);
+            ramBytes = tileDirBytes + (allocatedGridNodes * 128) + (allocatedDfgsNodes * 160) + (estParticles * 220);
             vramBytes = 0;
         }
     } else if (type === 'MPMDomain2D') {
@@ -152,7 +173,7 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
         const nr = Math.max(1, Math.round(maxR / cellSize)) + 1;
         const nz = Math.max(1, Math.round(maxZ / cellSize)) + 1;
         const gridNodes = nr * nz;
-        const ppc = Number(params.ppc) || 4;
+        const ppc = resolveEffectiveMPMPpc(params.ppc, 4, false);
         let estParticles = 0;
         if (state) {
             const mpmObjects2D = state.nodes.filter(n => n.type === 'MPMObject2D');
@@ -162,11 +183,12 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
                 let totalEst = 0;
                 for (const obj of mpmObjects2D) {
                     const op = obj.parameters || {};
-                    const objPpc = Math.max(1, Math.round(Number(op.ppc ?? ppc)));
-                    const pArea = cellArea / objPpc;
+                    const objPpc = resolveEffectiveMPMPpc(op.ppc, ppc, false);
+                    const pPerDim = Math.max(1, Math.round(Math.sqrt(objPpc)));
+                    const pArea = Math.pow(cellSize / pPerDim, 2);
                     const { volume: rawArea } = getMPMObjectVolume(obj, state);
                     const objArea = Math.min(rawArea, domainArea * 0.4);
-                    totalEst += Math.max(10, Math.ceil(objArea / pArea));
+                    totalEst += Math.max(1, Math.round(objArea / (pArea > 0 ? pArea : cellArea)));
                 }
                 estParticles = Math.max(100, totalEst);
             }

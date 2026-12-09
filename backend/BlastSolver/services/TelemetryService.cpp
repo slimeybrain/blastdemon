@@ -574,6 +574,17 @@ struct TelemetryPayload {
     std::vector<double> gauge_times;
     std::vector<GaugeHistory> gauges_history;
     bool is_ideal_gas = false;
+
+    // Live MPM particle & VRAM breakdown (Directive 13: POD, zero heap allocation)
+    bool has_mpm_stats = false;
+    size_t mpm_active_particles = 0;
+    double mpm_vram_soa_mb = 0.0;
+    double mpm_vram_grid_mb = 0.0;
+    double mpm_vram_dfgs_mb = 0.0;
+    double mpm_vram_mat_grid_mb = 0.0;
+    double mpm_vram_total_mb = 0.0;
+    size_t mpm_active_tiles = 0;
+    size_t mpm_dfgs_tiles = 0;
 };
 
 inline void populate_timing_payload(TelemetryPayload* payload, double ram_mb, double vram_mb) {
@@ -587,6 +598,23 @@ inline void populate_timing_payload(TelemetryPayload* payload, double ram_mb, do
     payload->cum_comms_s = global_cum_comms_s.load();
     payload->ram_mb = ram_mb;
     payload->vram_mb = vram_mb;
+    if (global_solver_mpm_3d_cuda != nullptr) {
+        const auto br = global_solver_mpm_3d_cuda->getVRAMBreakdown();
+        constexpr double kMiB = 1024.0 * 1024.0;
+        payload->has_mpm_stats = true;
+        payload->mpm_active_particles = global_solver_mpm_3d_cuda->getParticleCount();
+        payload->mpm_vram_soa_mb = static_cast<double>(br.soa_bytes) / kMiB;
+        payload->mpm_vram_grid_mb = static_cast<double>(br.grid_bytes) / kMiB;
+        payload->mpm_vram_dfgs_mb = static_cast<double>(br.dfgs_bytes) / kMiB;
+        payload->mpm_vram_mat_grid_mb = static_cast<double>(br.mat_grid_bytes) / kMiB;
+        payload->mpm_vram_total_mb = static_cast<double>(br.total_bytes) / kMiB;
+        payload->mpm_active_tiles = br.active_tiles;
+        payload->mpm_dfgs_tiles = br.dfgs_tiles;
+    } else if (global_solver_mpm_3d != nullptr) {
+        payload->has_mpm_stats = true;
+        payload->mpm_active_particles = global_solver_mpm_3d->getParticles().size();
+        payload->mpm_active_tiles = static_cast<size_t>(std::max(0, global_solver_mpm_3d->getSparseActiveTileCount()));
+    }
 }
 
 struct AsyncTelemetry {
@@ -649,6 +677,18 @@ void async_telemetry_thread_func() {
         envelope["cum_comms_s"] = payload->cum_comms_s;
         envelope["ram_mb"] = payload->ram_mb;
         envelope["vram_mb"] = payload->vram_mb;
+        if (payload->has_mpm_stats) {
+            envelope["mpm_stats"] = {
+                {"active_particles", payload->mpm_active_particles},
+                {"vram_soa_mb", payload->mpm_vram_soa_mb},
+                {"vram_grid_mb", payload->mpm_vram_grid_mb},
+                {"vram_dfgs_mb", payload->mpm_vram_dfgs_mb},
+                {"vram_mat_grid_mb", payload->mpm_vram_mat_grid_mb},
+                {"vram_total_mb", payload->mpm_vram_total_mb},
+                {"active_tiles", payload->mpm_active_tiles},
+                {"dfgs_tiles", payload->mpm_dfgs_tiles}
+            };
+        }
 
         nlohmann::json gh;
         if (payload->has_gauges) {

@@ -247,6 +247,100 @@ int main() {
         if (!ok) failures++;
     }
 
+    // -------------------------------------------------------------------------
+    // Test 4: Compact Sparse DFGS Tile Allocation (Mixed Non-DFGS + DFGS Solid)
+    // -------------------------------------------------------------------------
+    {
+        std::printf("[Test 4] Compact Sparse DFGS Allocation (Mixed Non-DFGS Cloud + DFGS Solid)\n");
+        MPMSolver3DCUDA solver;
+        const int nx = 256, ny = 256, nz = 256;
+        const float dx = 0.01f;
+        solver.initializeGrid(nx, ny, nz, dx, dx, dx, 0.0f, 0.0f, 0.0f);
+        solver.setSparseGridMode(true);
+        solver.setTransferScheme(MPMTransferScheme::BSpline);
+        solver.setVelocityScheme(MPMVelocityScheme::APIC);
+        solver.setTimeScheme(MPMTimeIntegrationScheme::Leapfrog);
+        solver.setContactMethod(MPMContactMethod::SingleVelocity);
+        solver.setCrackSplitting(true);
+        solver.setRetainHostMirror(false);
+
+        // Object 1: Localized DFGS-enabled steel solid (0.16 x 0.16 x 0.16 m at center)
+        solver.addBoxObject(
+            1, 1.28f, 1.28f, 1.28f, 0.16f, 0.16f, 0.16f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            7850.0f, 200.0e9f, 0.30f, 400.0e6f, 0.0f, 1.0f, 1.0e9f, 8);
+
+        // Object 2: Wide non-DFGS fluid/gas cloud (TaitWater) spanning 1.60 x 1.60 x 1.60 m
+        // Spread particles across many 8x8x8 tiles (every 4th cell = 40^3 = 64,000 particles across ~8,000 tiles)
+        MaterialTable3D gas_mat{};
+        gas_mat.material_model = MPMMaterialModel::TaitWater;
+        gas_mat.enable_crack_splitting = 0;
+        solver.setMaterialTable(2, gas_mat);
+
+        std::vector<MPMParticle3D> cloud;
+        cloud.reserve(64000);
+        for (int ix = 0; ix < 40; ++ix) {
+            for (int iy = 0; iy < 40; ++iy) {
+                for (int iz = 0; iz < 40; ++iz) {
+                    MPMParticle3D p{};
+                    p.x[0] = 0.48f + ix * 0.04f;
+                    p.x[1] = 0.48f + iy * 0.04f;
+                    p.x[2] = 0.48f + iz * 0.04f;
+                    p.v[0] = 5.0f;
+                    p.m = 1000.0f * (0.04f * 0.04f * 0.04f);
+                    p.V0 = 0.04f * 0.04f * 0.04f;
+                    p.V = p.V0;
+                    p.rho = 1000.0f;
+                    p.object_id = 2;
+                    p.material_id = 1;
+                    cloud.push_back(p);
+                }
+            }
+        }
+        solver.addParticlesDirect(cloud);
+        solver.uploadMaterialTableToDevice();
+        solver.syncToDevice();
+
+        const float dt = 1.0e-6f;
+        for (int s = 0; s < 5; ++s) {
+            solver.stepWithDt(dt);
+        }
+        cudaDeviceSynchronize();
+
+        const auto br = solver.getVRAMBreakdown();
+        const size_t full_sparse_dfgs_bytes = br.active_tiles * 512ULL * sizeof(DFGSNode3D);
+        const double dfgs_mib = static_cast<double>(br.dfgs_bytes) / (1024.0 * 1024.0);
+        const double full_dfgs_mib = static_cast<double>(full_sparse_dfgs_bytes) / (1024.0 * 1024.0);
+        const double savings_pct = (full_sparse_dfgs_bytes > 0)
+            ? 100.0 * (1.0 - static_cast<double>(br.dfgs_bytes) / static_cast<double>(full_sparse_dfgs_bytes))
+            : 0.0;
+
+        solver.syncParticlesToHost();
+        int nan_count = 0;
+        for (const auto& p : solver.getParticles()) {
+            if (!std::isfinite(p.x[0]) || !std::isfinite(p.v[0])) nan_count++;
+        }
+
+        std::printf("  Discretisation  : grid %dx%dx%d (sparse), Np=%zu, 5 Leapfrog steps, dt=%.1e s\n",
+                    nx, ny, nz, solver.getParticleCount(), dt);
+        std::printf("  Sparse Tiles    : active_tiles=%zu | dfgs_tiles=%zu (%.1f%% of active)\n",
+                    br.active_tiles, br.dfgs_tiles,
+                    br.active_tiles > 0 ? 100.0 * static_cast<double>(br.dfgs_tiles) / static_cast<double>(br.active_tiles) : 0.0);
+        std::printf("  DFGS VRAM       : compact=%.2f MiB vs full-sparse=%.2f MiB (saved %.1f%%)\n",
+                    dfgs_mib, full_dfgs_mib, savings_pct);
+        std::printf("  Physics Check   : NaNs=%d | total_vram=%.2f MiB\n",
+                    nan_count, static_cast<double>(br.total_bytes) / (1024.0 * 1024.0));
+
+        bool ok = (br.active_tiles > 1000) &&
+                  (br.dfgs_tiles > 0) &&
+                  (br.dfgs_tiles < br.active_tiles / 10) &&
+                  (savings_pct >= 80.0) &&
+                  (nan_count == 0);
+
+        std::printf("  --> %s\n\n", ok ? "PASS" : "FAIL");
+        if (!ok) failures++;
+    }
+
     std::printf("=====================================================================\n");
     std::printf("  SUMMARY: %s (%d failure(s))\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     std::printf("=====================================================================\n");

@@ -140,6 +140,8 @@ export class PropertyGrid {
             const vpNode = this.getActiveViewportNode(selectedNode || undefined);
             if (this.currentNodeId === nodeId || vpNode?.id === nodeId || this.activeTab === 'display') {
                 this.render(false);
+            } else {
+                this.updateLiveStats();
             }
         };
         this.selectionListener = (nodeId) => {
@@ -163,6 +165,7 @@ export class PropertyGrid {
         this.stateManager.onSliceSelectionChange(this.sliceSelectionListener);
         this.stateManager.onGaugeSelectionChange(this.gaugeSelectionListener);
         this.stateManager.onFEMEntitySelectionChange(() => this.render(true));
+        this.stateManager.onDerivedStatsChanged(() => this.updateLiveStats());
 
         this.buildBaseUI();
         this.render();
@@ -3943,15 +3946,26 @@ export class PropertyGrid {
                 }
             } else if (groupId === 'mpm_numerics') {
                 const mpmCounts = resolveMPMCounts(node, state ?? undefined);
+                const live = mpmCounts.liveStats;
+                const fmtMB = (mb: number) => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+                const dispPts = (live && live.activeParticles > 0) ? live.activeParticles : (mpmCounts.connectedParticles ?? 0);
+                const ptsSuffix = (live && live.activeParticles > 0) ? ' particles (LIVE)' : ' particles (est.)';
                 const bRow = this.createStatRow('Connected MPM Bodies', `${mpmCounts.objCount} objects`, '#c084fc');
                 bRow.dataset.mpmDomainStat = 'bodies';
                 table.appendChild(bRow);
-                const pRow = this.createStatRow('Total Active Particles', `${(mpmCounts.connectedParticles ?? 0).toLocaleString()} particles`, '#c084fc');
+                const pRow = this.createStatRow('Total Active Particles', `${dispPts.toLocaleString()}${ptsSuffix}`, '#c084fc');
                 pRow.dataset.mpmDomainStat = 'particles';
                 table.appendChild(pRow);
-                const vRow = this.createStatRow('Est. Particle VRAM', `${(mpmCounts.totalVramMB ?? 0).toFixed(2)} MB`, '#38bdf8');
+                const soaMb = (live && live.vramSoAMB > 0) ? live.vramSoAMB : (mpmCounts.totalVramMB ?? 0);
+                const vRow = this.createStatRow('Particle SoA VRAM', `${fmtMB(soaMb)} (${mpmCounts.bytesPerParticle ?? 116} B/p)`, '#38bdf8');
                 vRow.dataset.mpmDomainStat = 'vram';
                 table.appendChild(vRow);
+                const gridText = (live && live.vramTotalMB > 0)
+                    ? `${fmtMB(live.vramTotalMB)} total (Grid ${fmtMB(live.vramGridMB)}${live.vramDfgsMB > 0 ? ` · DFGS ${fmtMB(live.vramDfgsMB)}` : ''})`
+                    : `${fmtMB(mpmCounts.estTotalVramMB ?? soaMb)} total (Grid ${fmtMB(mpmCounts.estGridVramMB ?? 0)}${(mpmCounts.estDfgsVramMB ?? 0) > 0 ? ` · DFGS ${fmtMB(mpmCounts.estDfgsVramMB ?? 0)}` : ''})`;
+                const gRow = this.createStatRow('Est. Total Solver VRAM', gridText, '#38bdf8');
+                gRow.dataset.mpmDomainStat = 'grid_vram';
+                table.appendChild(gRow);
             } else if (groupId === 'fem_geom') {
                 const femCounts = resolveFEMCounts(node, state ?? undefined);
                 const topoLbl = (femCounts.elementTopology === 'Tet4_ANP' || femCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
@@ -6673,6 +6687,36 @@ export class PropertyGrid {
             if (owningModel && (key === 'water_discretization_mode' || key === 'seabed_mesh_type')) {
                 this.stateManager.setModelStatus(owningModel.id, 'UNINITIALIZED');
             }
+            const isDynamicSolverNode = (
+                node.type === 'CFDSolver' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver3D' ||
+                node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' ||
+                node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' ||
+                node.type === 'FEMFSICoupler3D'
+            );
+            if (owningModel && isDynamicSolverNode && (key === 'endtime' || key === 'cfl')) {
+                const mStatus = this.stateManager.getModelStatus(owningModel.id);
+                const net = (window as any).networkManager;
+                if (net && net.isConnected() && (mStatus === 'INITIALIZED' || mStatus === 'RUNNING' || mStatus === 'PAUSED')) {
+                    let scope = '1d';
+                    if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = '3d';
+                    else if (node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D' || node.type === 'FSICoupler2D') scope = '2d';
+                    if (key === 'endtime') {
+                        net.send({
+                            command: 'UPDATE_ENDTIME',
+                            modelId: owningModel.id,
+                            endtime: Number(value),
+                            scope
+                        });
+                    } else {
+                        net.send({
+                            command: 'UPDATE_CFL',
+                            modelId: owningModel.id,
+                            cfl: Number(value),
+                            scope
+                        });
+                    }
+                }
+            }
         }
 
         // Live update stats card & discretization rows immediately
@@ -6915,7 +6959,8 @@ export class PropertyGrid {
                 this.syncSliceControlsInPlace(slice);
             }
         }
-        if (node) {
+        if (targetNode) {
+            const node = targetNode;
             const state = this.stateManager.getCurrentState();
             if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
                 const pRow = this.rootElement.querySelector('[data-mpm-stat="particles"] td:last-child');
@@ -6925,17 +6970,28 @@ export class PropertyGrid {
                     const mpmCounts = resolveMPMCounts(node, state ?? undefined);
                     if (pRow) pRow.textContent = `${mpmCounts.estParticles?.toLocaleString()} particles (PPC = ${mpmCounts.ppc})`;
                     if (sRow) sRow.textContent = `${((mpmCounts.p_dx ?? 0.01) * 1000).toFixed(2)} mm`;
-                    if (mRow) mRow.textContent = `RAM ${(mpmCounts.ramMB ?? 0).toFixed(2)} MB · VRAM ${(mpmCounts.vramMB ?? 0).toFixed(2)} MB`;
+                    if (mRow) mRow.textContent = `RAM ${(mpmCounts.ramMB ?? 0).toFixed(1)} MB · VRAM ${(mpmCounts.vramMB ?? 0).toFixed(1)} MB`;
                 }
             } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
                 const bRow = this.rootElement.querySelector('[data-mpm-domain-stat="bodies"] td:last-child');
                 const pRow = this.rootElement.querySelector('[data-mpm-domain-stat="particles"] td:last-child');
                 const vRow = this.rootElement.querySelector('[data-mpm-domain-stat="vram"] td:last-child');
-                if (bRow || pRow || vRow) {
+                const gRow = this.rootElement.querySelector('[data-mpm-domain-stat="grid_vram"] td:last-child');
+                if (bRow || pRow || vRow || gRow) {
                     const mpmCounts = resolveMPMCounts(node, state ?? undefined);
+                    const live = mpmCounts.liveStats;
+                    const fmtMB = (mb: number) => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+                    const dispPts = (live && live.activeParticles > 0) ? live.activeParticles : (mpmCounts.connectedParticles ?? 0);
+                    const ptsSuffix = (live && live.activeParticles > 0) ? ' particles (LIVE)' : ' particles (est.)';
+                    const soaMb = (live && live.vramSoAMB > 0) ? live.vramSoAMB : (mpmCounts.totalVramMB ?? 0);
                     if (bRow) bRow.textContent = `${mpmCounts.objCount} objects`;
-                    if (pRow) pRow.textContent = `${(mpmCounts.connectedParticles ?? 0).toLocaleString()} particles`;
-                    if (vRow) vRow.textContent = `${(mpmCounts.totalVramMB ?? 0).toFixed(2)} MB`;
+                    if (pRow) pRow.textContent = `${dispPts.toLocaleString()}${ptsSuffix}`;
+                    if (vRow) vRow.textContent = `${fmtMB(soaMb)} (${mpmCounts.bytesPerParticle ?? 116} B/p)`;
+                    if (gRow) {
+                        gRow.textContent = (live && live.vramTotalMB > 0)
+                            ? `${fmtMB(live.vramTotalMB)} total (Grid ${fmtMB(live.vramGridMB)}${live.vramDfgsMB > 0 ? ` · DFGS ${fmtMB(live.vramDfgsMB)}` : ''})`
+                            : `${fmtMB(mpmCounts.estTotalVramMB ?? soaMb)} total (Grid ${fmtMB(mpmCounts.estGridVramMB ?? 0)}${(mpmCounts.estDfgsVramMB ?? 0) > 0 ? ` · DFGS ${fmtMB(mpmCounts.estDfgsVramMB ?? 0)}` : ''})`;
+                    }
                 }
             } else if (node.type === 'FEMObject3D') {
                 const eRow = this.rootElement.querySelector('[data-fem-stat="elements"] td:last-child');
