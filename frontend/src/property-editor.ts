@@ -120,10 +120,21 @@ export class PropertyEditor {
         this.stateManager.onDerivedStatsChanged(() => {
             const st = this.stateManager.getCurrentState();
             const curNode = st?.nodes.find(n => n.id === this.currentNodeId);
-            if (curNode && (curNode.type === 'MPMDomain3D' || curNode.type === 'MPMDomain2D' || curNode.type === 'MPMObject3D' || curNode.type === 'MPMObject2D')) {
-                const mpmInfo = this.container.querySelector('.mpm-info-box');
-                if (mpmInfo) mpmInfo.innerHTML = getMPMDisplayHTML(curNode, st ?? undefined);
-            }
+            if (!curNode) return;
+            const gridInfo = this.container.querySelector('#grid-info-display') as HTMLDivElement | null;
+            if (gridInfo) gridInfo.innerHTML = getMeshDisplayHTML(curNode, st ?? undefined);
+            const mpmInfo = this.container.querySelector('#mpm-info-display') as HTMLDivElement | null;
+            if (mpmInfo) mpmInfo.innerHTML = getMPMDisplayHTML(curNode, st ?? undefined);
+            const femInfo = this.container.querySelector('#fem-info-display') as HTMLDivElement | null;
+            if (femInfo) femInfo.innerHTML = getFEMDisplayHTML(curNode, st ?? undefined);
+            const geomInfo = this.container.querySelector('#geom-info-display') as HTMLDivElement | null;
+            if (geomInfo) geomInfo.innerHTML = getGeometryDisplayHTML(curNode, st ?? undefined);
+            const couplerInfo = this.container.querySelector('#coupler-info-display') as HTMLDivElement | null;
+            if (couplerInfo) couplerInfo.innerHTML = getCouplerDisplayHTML(curNode, st ?? undefined);
+            const telemetryInfo = this.container.querySelector('#telemetry-info-display') as HTMLDivElement | null;
+            if (telemetryInfo) telemetryInfo.innerHTML = getTelemetryDisplayHTML(curNode, st ?? undefined);
+            const memInfo = this.container.querySelector('#memory-info-display') as HTMLDivElement | null;
+            if (memInfo) memInfo.innerHTML = getMemoryDisplayHTML(curNode, st ?? undefined);
         });
         
         const state = this.stateManager.getCurrentState();

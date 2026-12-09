@@ -3910,7 +3910,10 @@ export class PropertyGrid {
                         table.appendChild(fRow);
                     } else if (mpmDomain) {
                         const mCounts = resolveMPMCounts(mpmDomain, state ?? undefined);
-                        const pRow = this.createStatRow('Discretized MPM Particles', `${(mCounts.connectedParticles ?? 0).toLocaleString()} particles (${mCounts.objCount} bodies)`, '#c084fc');
+                        const live = mCounts.liveStats;
+                        const pts = (live && live.activeParticles > 0) ? live.activeParticles : (mCounts.connectedParticles ?? 0);
+                        const liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
+                        const pRow = this.createStatRow('Discretized MPM Particles', `${pts.toLocaleString()} particles${liveTag} (${mCounts.objCount} bodies)`, '#c084fc');
                         pRow.dataset.meshStat = 'mpm_particles';
                         table.appendChild(pRow);
                     }
@@ -4045,12 +4048,21 @@ export class PropertyGrid {
                 const tCounts = resolveTelemetryCounts(node, state ?? undefined);
                 table.appendChild(this.createStatRow('Active Export Domains', `${(tCounts.exportDomains ?? []).join(', ') || 'None'}`, '#fb923c'));
             } else if (groupId === 'vp_mpm') {
+                const mpmDom = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
                 let totalMpm = 0;
-                state?.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D').forEach(n => {
-                    const m = resolveMPMCounts(n, state);
-                    totalMpm += m.estParticles ?? 0;
-                });
-                const pRow = this.createStatRow('Discretized MPM Particles', `${totalMpm.toLocaleString()} particles`, '#c084fc');
+                let liveTag = '';
+                if (mpmDom) {
+                    const mc = resolveMPMCounts(mpmDom, state ?? undefined);
+                    const live = mc.liveStats;
+                    totalMpm = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                    liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
+                } else {
+                    state?.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D').forEach(n => {
+                        const m = resolveMPMCounts(n, state);
+                        totalMpm += m.estParticles ?? 0;
+                    });
+                }
+                const pRow = this.createStatRow('Discretized MPM Particles', `${totalMpm.toLocaleString()} particles${liveTag}`, '#c084fc');
                 pRow.dataset.vpStat = 'mpm_particles';
                 table.appendChild(pRow);
             } else if (groupId === 'vp_fem') {
@@ -7037,11 +7049,25 @@ export class PropertyGrid {
                     }
                 }
                 if (pRow) {
-                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D');
+                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
                     if (mpmDomain) {
                         const mCounts = resolveMPMCounts(mpmDomain, state ?? undefined);
-                        pRow.textContent = `${(mCounts.connectedParticles ?? 0).toLocaleString()} particles (${mCounts.objCount} bodies)`;
+                        const live = mCounts.liveStats;
+                        const pts = (live && live.activeParticles > 0) ? live.activeParticles : (mCounts.connectedParticles ?? 0);
+                        const liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
+                        pRow.textContent = `${pts.toLocaleString()} particles${liveTag} (${mCounts.objCount} bodies)`;
                     }
+                }
+            }
+            const vpMpmRow = this.rootElement.querySelector('[data-vp-stat="mpm_particles"] td:last-child');
+            if (vpMpmRow) {
+                const mpmDom = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                if (mpmDom) {
+                    const mc = resolveMPMCounts(mpmDom, state ?? undefined);
+                    const live = mc.liveStats;
+                    const pts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                    const liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
+                    vpMpmRow.textContent = `${pts.toLocaleString()} particles${liveTag}`;
                 }
             }
         }

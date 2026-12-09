@@ -4399,6 +4399,7 @@ export class StateManager {
                 this.reformatTelemetryTextNode(nodeId);
             }
             this.pushAppState(appStateCopy);
+            this.notifyDerivedStatsChanged(targetModelId || undefined);
         } else {
             console.error("[DEBUG] Node NOT found for parameter update:", nodeId);
         }
@@ -4571,6 +4572,7 @@ export class StateManager {
             }
             this.saveWorkspaceDebounced();
             this.notifyInPlaceParameterListeners(nodeId, parameters);
+            this.notifyDerivedStatsChanged(targetModelId || undefined);
         }
     }
 
@@ -8572,7 +8574,16 @@ export function getMeshDisplayHTML(node: Node, state?: SimulationState): string 
             const topoLbl = (fCounts.elementTopology === 'Tet4_ANP' || fCounts.elementTopology === 'Tet4') ? 'Tet4' : 'Hex8';
             memLine = `<div>Discretized Solid Mesh: <b style="color: #4ade80;">${fCounts.totalElements.toLocaleString()} ${topoLbl} elements</b> · ~${fCounts.totalNodes.toLocaleString()} nodes (${fCounts.objCount} bodies)</div>`;
         } else if (isSparse) {
-            const pLine = mpmDomain ? ` · <b style="color: #fff;">${(resolveMPMCounts(mpmDomain, state).connectedParticles ?? 0).toLocaleString()} particles</b>` : '';
+            let pLine = '';
+            if (mpmDomain) {
+                const mc = resolveMPMCounts(mpmDomain, state);
+                const live = mc.liveStats;
+                const displayPts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                const liveBadge = (live && live.activeParticles > 0)
+                    ? ` <span style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981; border-radius: 3px; padding: 0 3px; font-size: 9px; font-weight: bold;">LIVE</span>`
+                    : '';
+                pLine = ` · <b style="color: #fff;">${displayPts.toLocaleString()} particles</b>${liveBadge}`;
+            }
             const dirLabel = totalTiles > 4194304 ? 'Hash Dir' : 'Dir';
             memLine = `<div>Sparse 8×8×8 Tile Directory: <b style="color: #c084fc;">${ntx}×${nty}×${ntz} tiles</b> (${dirLabel}: <b>${dirMB.toFixed(2)} MB</b> vs Dense MPM: <b>${((total * 104) / (1024 * 1024)).toFixed(1)} MB</b>)${pLine}</div>`;
         } else if (!isMPM) {
@@ -9884,11 +9895,18 @@ export function resolveCouplerCounts(node: Node, state?: SimulationState) {
             solidElements += (femCounts.totalElements || femCounts.numElements);
         });
 
-        const mpmNodes = state.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
-        mpmNodes.forEach(n => {
-            const mpmCounts = resolveMPMCounts(n, state);
-            solidParticles += mpmCounts.estParticles ?? 0;
-        });
+        const mpmDomain = state.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+        if (mpmDomain) {
+            const mpmCounts = resolveMPMCounts(mpmDomain, state);
+            const live = mpmCounts.liveStats;
+            solidParticles = (live && live.activeParticles > 0) ? live.activeParticles : (mpmCounts.connectedParticles ?? 0);
+        } else {
+            const mpmNodes = state.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+            mpmNodes.forEach(n => {
+                const mpmCounts = resolveMPMCounts(n, state);
+                solidParticles += mpmCounts.estParticles ?? 0;
+            });
+        }
     }
 
     return { fluidCells, solidElements, solidParticles };
