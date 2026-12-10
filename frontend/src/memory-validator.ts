@@ -1,5 +1,5 @@
 import { Node, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
-import { calculateCFDMemory, resolveFEMCounts, getMPMObjectVolume, resolveEffectiveMPMPpc, estimateMPM3DSoABytesPerParticle } from './state-manager.js';
+import { calculateCFDMemory, resolveFEMCounts, getMPMObjectVolume, resolveEffectiveMPMPpc, resolveMPMCounts } from './state-manager.js';
 
 export interface MemoryEstimateResult {
     ramBytes: number;
@@ -19,12 +19,25 @@ export function formatBytes(bytes: number): string {
     return `${mb.toFixed(1)} MB`;
 }
 
+// Real hardware capacity (bytes), fed from the live resource_pulse telemetry.
+// 0 = unknown -> conservative fixed fallbacks below.
+let hwVramTotalBytes = 0;
+let hwRamTotalBytes = 0;
+export function setHardwareCapacity(vramTotal: number, ramTotal: number): void {
+    if (vramTotal > 0) hwVramTotalBytes = vramTotal;
+    if (ramTotal > 0) hwRamTotalBytes = ramTotal;
+}
+
 export function categorizeRisk(ramBytes: number, vramBytes: number): 'OK' | 'WARNING' | 'CRITICAL' {
     const GIGABYTE = 1024 * 1024 * 1024;
-    if (ramBytes > 24 * GIGABYTE || vramBytes > 14 * GIGABYTE) {
+    const vramCrit = hwVramTotalBytes > 0 ? hwVramTotalBytes * 0.95 : 14 * GIGABYTE;
+    const vramWarn = hwVramTotalBytes > 0 ? hwVramTotalBytes * 0.75 : 6 * GIGABYTE;
+    const ramCrit = hwRamTotalBytes > 0 ? hwRamTotalBytes * 0.9 : 24 * GIGABYTE;
+    const ramWarn = hwRamTotalBytes > 0 ? hwRamTotalBytes * 0.6 : 12 * GIGABYTE;
+    if (ramBytes > ramCrit || vramBytes > vramCrit) {
         return 'CRITICAL';
     }
-    if (ramBytes > 12 * GIGABYTE || vramBytes > 6 * GIGABYTE) {
+    if (ramBytes > ramWarn || vramBytes > vramWarn) {
         return 'WARNING';
     }
     return 'OK';
@@ -68,95 +81,19 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
             vramBytes = 0;
         }
     } else if (type === 'MPMDomain3D') {
-        const meshNode = state ? (
-            state.nodes.find(n => isDomainMesh3DNode(n.type) && state.connections.some(c =>
-                (c.fromNode === n.id && c.toNode === node.id) || (c.toNode === n.id && c.fromNode === node.id)
-            )) || state.nodes.find(n => isDomainMesh3DNode(n.type))
-        ) : undefined;
-        const mp = meshNode?.parameters || params;
-        const isSparse = meshNode?.type === 'SparseDomainMesh3D' || Boolean(params.mpm_sparse_grid) || Boolean(params.sparse_grid);
-
-        const cellSize = Number(mp.cell_size ?? params.cell_size) || 0.01;
-        const xmin = Number(mp.xmin ?? params.xmin) || 0;
-        const xmax = Number(mp.xmax ?? params.xmax) || (xmin + 1.0);
-        const ymin = Number(mp.ymin ?? params.ymin) || 0;
-        const ymax = Number(mp.ymax ?? params.ymax) || (ymin + 1.0);
-        const zmin = Number(mp.zmin ?? params.zmin) || 0;
-        const zmax = Number(mp.zmax ?? params.zmax) || (zmin + 1.0);
-
-        const nx = Math.max(1, Math.round((xmax - xmin) / cellSize)) + 1;
-        const ny = Math.max(1, Math.round((ymax - ymin) / cellSize)) + 1;
-        const nz = Math.max(1, Math.round((zmax - zmin) / cellSize)) + 1;
-        const gridNodes = nx * ny * nz;
-
-        const ppc = resolveEffectiveMPMPpc(params.ppc, 8, true);
-        let estParticles = 0;
-        let dfgsParticles = 0;
-        let hasAnyDfgs = Boolean(params.enable_crack_splitting);
-        if (state) {
-            const mpmObjects = state.nodes.filter(n => n.type === 'MPMObject3D');
-            if (mpmObjects.length > 0) {
-                const cellVol = cellSize * cellSize * cellSize;
-                const domainVol = Math.max(0.0001, (xmax - xmin) * (ymax - ymin) * (zmax - zmin));
-                let totalEst = 0;
-                for (const obj of mpmObjects) {
-                    const op = obj.parameters || {};
-                    const objPpc = resolveEffectiveMPMPpc(op.ppc, ppc, true);
-                    const pPerDim = Math.max(1, Math.round(Math.cbrt(objPpc)));
-                    const pVol = Math.pow(cellSize / pPerDim, 3);
-                    const { volume: rawVol } = getMPMObjectVolume(obj, state);
-                    const objVol = Math.min(rawVol, domainVol * 0.4);
-                    const nObj = Math.max(1, Math.round(objVol / (pVol > 0 ? pVol : cellVol)));
-                    totalEst += nObj;
-                    let objDfgs = Boolean(params.enable_crack_splitting);
-                    const matConn = state.connections.find(c => c.toNode === obj.id && state.nodes.find(n => n.id === c.fromNode)?.type === 'Material');
-                    const matNode = matConn ? state.nodes.find(n => n.id === matConn.fromNode) : undefined;
-                    if (matNode && matNode.parameters?.enable_crack_splitting !== undefined && matNode.parameters?.enable_crack_splitting !== 'Default') {
-                        objDfgs = Boolean(matNode.parameters.enable_crack_splitting === true || matNode.parameters.enable_crack_splitting === 'Enabled');
-                    }
-                    if (objDfgs) {
-                        hasAnyDfgs = true;
-                        dfgsParticles += nObj;
-                    }
-                }
-                estParticles = Math.max(1000, totalEst);
-            }
-        }
-        if (estParticles === 0) {
-            estParticles = Math.min(gridNodes * Math.min(ppc, 4), 20000000);
-        }
-
-        let allocatedGridNodes = gridNodes;
-        let allocatedDfgsNodes = hasAnyDfgs ? gridNodes : 0;
-        let tileDirBytes = 0;
-        if (isSparse) {
-            const ntx = Math.ceil(nx / 8);
-            const nty = Math.ceil(ny / 8);
-            const ntz = Math.ceil(nz / 8);
-            const totalTiles = Math.max(1, ntx * nty * ntz);
-            const minTiles = Math.ceil((estParticles / (512 * Math.max(1, ppc))) * 2.5) + 64;
-            const activeTiles = Math.min(totalTiles, Math.max(64, minTiles));
-            if (totalTiles <= 4194304) {
-                tileDirBytes = totalTiles * 4;
-            } else {
-                let hashCap = 1024;
-                while (hashCap < activeTiles * 4) hashCap *= 2;
-                tileDirBytes = hashCap * 12;
-            }
-            allocatedGridNodes = activeTiles * 512;
-            if (hasAnyDfgs) {
-                const dfgsTiles = Math.min(activeTiles, Math.max(32, Math.ceil((dfgsParticles / (512 * Math.max(1, ppc))) * 2.5) + 32));
-                allocatedDfgsNodes = dfgsTiles * 512;
-            }
-        }
-
-        const soaBytesPerParticle = estimateMPM3DSoABytesPerParticle(node, state);
+        // Single source of truth: identical to every display widget (resolveMPMCounts).
+        const MiB = 1024 * 1024;
+        const counts = resolveMPMCounts(node, state);
+        const particles = counts.connectedParticles ?? 0;
+        const gridMB = counts.estGridVramMB ?? 0;
+        const dfgsMB = counts.estDfgsVramMB ?? 0;
+        const soaMB = counts.totalVramMB ?? 0;
         if (isCuda) {
-            vramBytes = tileDirBytes + (allocatedGridNodes * 104) + (allocatedDfgsNodes * 160) + (estParticles * soaBytesPerParticle) + (64 * 1024 * 1024);
+            vramBytes = (soaMB + gridMB + dfgsMB) * MiB + 64 * MiB; // + CUDA context/scratch
             // Host RAM: zero-copy seeding peak (~220 B/particle), released after GPU upload
-            ramBytes = tileDirBytes + (estParticles * 220) + (64 * 1024 * 1024);
+            ramBytes = particles * 220 + 64 * MiB;
         } else {
-            ramBytes = tileDirBytes + (allocatedGridNodes * 128) + (allocatedDfgsNodes * 160) + (estParticles * 220);
+            ramBytes = particles * 220 + (gridMB + dfgsMB) * MiB * (128 / 104);
             vramBytes = 0;
         }
     } else if (type === 'MPMDomain2D') {

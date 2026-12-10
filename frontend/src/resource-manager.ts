@@ -1,4 +1,5 @@
 import { StateManager } from './state-manager.js';
+import { setHardwareCapacity } from './memory-validator.js';
 
 function hexToRgba(hex: string, alpha: number): string {
     if (!hex || !hex.startsWith('#') || hex.length < 7) {
@@ -182,6 +183,7 @@ export class ResourceManager {
     }) {
         const rawCpuCores = data.cpu_cores !== undefined ? data.cpu_cores : (data.cpu * (data.num_cores || 1));
         const rawVramBd = data.vram_blastdaemon !== undefined ? data.vram_blastdaemon : 0;
+        setHardwareCapacity(data.vram_total, data.ram_total);
 
         // Aggregate per-worker metrics across active BlastSolver processes so multi-model
         // heartbeats do not alternate/flicker between different workers' values.

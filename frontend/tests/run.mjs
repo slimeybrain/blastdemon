@@ -370,6 +370,19 @@ for (const [file, max] of Object.entries(LEGACY_MAX)) {
     check('Loaded STL clears isStlEstimated and matches domain count',
         afterStl.isStlEstimated === false && afterDom.connectedParticles === afterStl.estParticles && afterStl.estParticles > 2000000,
         `obj=${afterStl.estParticles}, dom=${afterDom.connectedParticles}`);
+
+    // Memory gate must equal display widgets exactly (no stale estimator, no 40%-of-domain cap)
+    const MV = await import(pathToFileURL(join(build, 'memory-validator.js')).href);
+    const gateDom = { ...domNode, parameters: { ...domNode.parameters, device: 'gpu' } };
+    const gateState = { ...stlState, nodes: [meshNode, gateDom, stlObj] };
+    const dc = S.resolveMPMCounts(gateDom, gateState);
+    const est = MV.estimateNodeMemory(gateDom, gateState);
+    const expVram = (dc.totalVramMB + dc.estGridVramMB + dc.estDfgsVramMB + 64) * 1024 * 1024;
+    check('Memory gate VRAM === display-widget VRAM (+64 MiB CUDA ctx)', Math.abs(est.vramBytes - expVram) < 1024, `gate=${est.vramBytes}, widget=${expVram}`);
+    check('Memory gate host RAM === 220 B/particle on exact particle count', Math.abs(est.ramBytes - (dc.connectedParticles * 220 + 64 * 1024 * 1024)) < 1024, `ram=${est.ramBytes}`);
+    MV.setHardwareCapacity(16 * 1024 ** 3, 64 * 1024 ** 3);
+    check('Risk scales with real hardware: 9 GiB VRAM on 16 GiB GPU is not CRITICAL', MV.categorizeRisk(1e9, 9 * 1024 ** 3) !== 'CRITICAL');
+    check('Risk: 15.5 GiB VRAM on 16 GiB GPU is CRITICAL', MV.categorizeRisk(1e9, 15.5 * 1024 ** 3) === 'CRITICAL');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
