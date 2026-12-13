@@ -2090,7 +2090,7 @@ bool CFDSolver2DAMRImpl<RealType>::checkTerminationCondition() const {
         if (node.tile_id != -1 && node.is_active) {
             const auto& S = states_pool[node.tile_id];
 
-            if (bc_r_min == OUTFLOW_RIEMANN && node.r_min <= 1e-5) {
+            if (bc_r_min == TERMINATE && node.r_min <= 1e-5) {
                 int ti = 2; // Innermost boundary interior cell
                 for (int j = 0; j < 16; ++j) {
                     int tj = j + 2;
@@ -2098,7 +2098,7 @@ bool CFDSolver2DAMRImpl<RealType>::checkTerminationCondition() const {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (bc_r_max == OUTFLOW_RIEMANN && node.r_max >= max_r_coord - 1e-5) {
+            if (bc_r_max == TERMINATE && node.r_max >= max_r_coord - 1e-5) {
                 int ti = 17; // Outermost boundary interior cell
                 for (int j = 0; j < 16; ++j) {
                     int tj = j + 2;
@@ -2106,7 +2106,7 @@ bool CFDSolver2DAMRImpl<RealType>::checkTerminationCondition() const {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (bc_z_min == OUTFLOW_RIEMANN && node.z_min <= 1e-5) {
+            if (bc_z_min == TERMINATE && node.z_min <= 1e-5) {
                 int tj = 2; // Innermost boundary interior cell
                 for (int i = 0; i < 16; ++i) {
                     int ti = i + 2;
@@ -2114,7 +2114,7 @@ bool CFDSolver2DAMRImpl<RealType>::checkTerminationCondition() const {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (bc_z_max == OUTFLOW_RIEMANN && node.z_max >= max_z_coord - 1e-5) {
+            if (bc_z_max == TERMINATE && node.z_max >= max_z_coord - 1e-5) {
                 int tj = 17; // Outermost boundary interior cell
                 for (int i = 0; i < 16; ++i) {
                     int ti = i + 2;

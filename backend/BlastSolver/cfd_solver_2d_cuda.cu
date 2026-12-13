@@ -42,7 +42,7 @@ __device__ inline CellStateT<RealType> applyBC_device(CellStateT<RealType> s, in
         }
     } else if (bc == 1) { // TRANSMISSIVE is 1
         // Zero-gradient: copy directly, do nothing
-    } else if (bc == 2) { // OUTFLOW_RIEMANN is 2
+    } else if (bc == 2 || bc == 3) { // OUTFLOW_RIEMANN is 2, TERMINATE is 3
         RealType c;
         if (is_ideal_gas) {
             c = sqrt(gamma * s.p / s.rho);
@@ -900,7 +900,7 @@ __global__ void checkTerminationCudaKernel(
     // Check bcRmin or bcRmax along z axis
     if (idx < nz_cells) {
         int j = idx;
-        if (bcRmin == 2) { // OUTFLOW_RIEMANN is 2
+        if (bcRmin == 3) { // TERMINATE is 3
             int tr = 0; // i = 0 is tile_tr = 0
             int tz = j / TILE_SIZE;
             int pool_idx = tile_map[tr * num_tiles_z + tz];
@@ -912,7 +912,7 @@ __global__ void checkTerminationCudaKernel(
                 }
             }
         }
-        if (bcRmax == 2) {
+        if (bcRmax == 3) {
             int tr = (nr_cells - 1) / TILE_SIZE;
             int tz = j / TILE_SIZE;
             int pool_idx = tile_map[tr * num_tiles_z + tz];
@@ -929,7 +929,7 @@ __global__ void checkTerminationCudaKernel(
     // Check bcZmin or bcZmax along r axis
     if (idx < nr_cells) {
         int i = idx;
-        if (bcZmin == 2) {
+        if (bcZmin == 3) {
             int tr = i / TILE_SIZE;
             int tz = 0;
             int pool_idx = tile_map[tr * num_tiles_z + tz];
@@ -941,7 +941,7 @@ __global__ void checkTerminationCudaKernel(
                 }
             }
         }
-        if (bcZmax == 2) {
+        if (bcZmax == 3) {
             int tr = i / TILE_SIZE;
             int tz = (nz_cells - 1) / TILE_SIZE;
             int pool_idx = tile_map[tr * num_tiles_z + tz];

@@ -1043,6 +1043,7 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
                 std::vector<uint8_t> buffer(8192);
                 std::vector<uint8_t> accumulator;
                 bool solver_emitted_error = false;
+                std::string last_error_message;
                 std::string last_non_json_line;
                 while (true) {
                     if (expected_term && expected_term->load()) break;
@@ -1143,7 +1144,8 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
                                         const bool is_error = (jlevel == "ERROR" || jtype == "error");
                                         if (is_error) {
                                             solver_emitted_error = true;
-                                            broker_log("ERROR", modelId, log_json.value("message", log_json.value("summary", line)));
+                                            last_error_message = log_json.value("message", log_json.value("summary", line));
+                                            broker_log("ERROR", modelId, last_error_message);
                                         } else if (jtype == "log") {
                                             std::string msg = log_json.value("message", "");
                                             if (!msg.empty()) {
@@ -1176,7 +1178,10 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
                     }
                 }
                 // Ensure child exit status / signal is reaped if not already collected
-                proc->isRunning();
+                for (int reap_try = 0; reap_try < 10; ++reap_try) {
+                    if (!proc->isRunning() && (proc->getLastExitCode() >= 0 || proc->getLastSignal() > 0)) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
                 const int exit_code = proc->getLastExitCode();
                 const int exit_signal = proc->getLastSignal();
                 broker_log("EXIT", modelId, "BlastSolver relay finished (exit_code=" + std::to_string(exit_code) + ", signal=" + std::to_string(exit_signal) + ")");
@@ -1193,9 +1198,12 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
                         info_envelope["modelId"] = modelId;
                         if (exit_code >= 0) info_envelope["exit_code"] = exit_code;
                         if (exit_signal > 0) info_envelope["signal"] = exit_signal;
-                        info_envelope["message"] = (exit_signal > 0)
+                        std::string base_msg = (exit_signal > 0)
                             ? ("Worker process terminated by signal " + std::to_string(exit_signal) + " after reporting error.")
                             : ("Worker process exited with code " + std::to_string(exit_code) + " after reporting error.");
+                        info_envelope["message"] = last_error_message.empty()
+                            ? base_msg
+                            : (base_msg + " (" + last_error_message + ")");
                         send_websocket_text(cur_client, info_envelope.dump());
                     } else {
                         nlohmann::json status_envelope;

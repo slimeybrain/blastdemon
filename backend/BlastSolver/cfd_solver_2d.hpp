@@ -8,7 +8,7 @@
 #include "cfd_states.hpp"
 #include "cfd_tile.hpp"
 
-enum class BCType2D { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN };
+enum class BCType2D { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN, TERMINATE };
 
 struct Gauge2D {
     std::string name;
@@ -18,7 +18,7 @@ struct Gauge2D {
 class CFDSolver2D {
 public:
     enum FluxScheme { RUSANOV, AUSM_PLUS };
-    enum BCType { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN };
+    enum BCType { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN, TERMINATE };
 
     virtual ~CFDSolver2D() = default;
 

@@ -12,7 +12,7 @@
 class CFDSolver2DCuda {
 public:
     enum FluxScheme { RUSANOV, AUSM_PLUS };
-    enum BCType { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN };
+    enum BCType { REFLECTIVE, TRANSMISSIVE, OUTFLOW_RIEMANN, TERMINATE };
 
     virtual ~CFDSolver2DCuda() = default;
 

@@ -2568,7 +2568,7 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
             }
         }
         seedMottGradyFragments(obj_id);
-        std::cout << "[INFO] Generated " << (m_particles.size() - particle_count_before) << " MPM particles for STL object " << obj_id << std::endl;
+        std::cout << "[INFO] Generated " << (m_particles.size() - particle_count_before) << " MPM particles for STL object " << obj_id << " [seeding=BlueNoise-or-Jittered path]" << std::endl;
         return;
     }
 
@@ -2770,7 +2770,7 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
         m_particles.insert(m_particles.end(), new_particles.begin(), new_particles.end());
     }
     seedMottGradyFragments(obj_id);
-    std::cout << "[INFO] Generated " << (m_particles.size() - particle_count_before) << " MPM particles for STL object " << obj_id << std::endl;
+    std::cout << "[INFO] Generated " << (m_particles.size() - particle_count_before) << " MPM particles for STL object " << obj_id << " [seeding=lattice path (Cartesian/Hexagonal)]" << std::endl;
 }
 
 void MPMSolver3D::particleToGrid() {

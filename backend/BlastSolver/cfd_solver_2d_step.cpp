@@ -207,7 +207,7 @@ inline CellStateT<RealType> applyBC(CellStateT<RealType> s, CFDSolver2D::BCType 
         }
     } else if (bc == CFDSolver2D::TRANSMISSIVE) {
         // Zero-gradient
-    } else if (bc == CFDSolver2D::OUTFLOW_RIEMANN) {
+    } else if (bc == CFDSolver2D::OUTFLOW_RIEMANN || bc == CFDSolver2D::TERMINATE) {
         RealType c;
         if (is_ideal_gas) {
             c = std::sqrt(gamma * s.p / s.rho);
@@ -1016,22 +1016,22 @@ bool CFDSolver2DImpl<RealType>::checkTerminationCondition() const {
         return (double)states_pool[pool_idx].p[local_i * TILE_SIZE + local_j];
     };
 
-    if (bcRmin == OUTFLOW_RIEMANN) {
+    if (bcRmin == TERMINATE) {
         for (int j = 0; j < nz_cells; ++j) {
             if (get_cell_p(0, j) > threshold) return true;
         }
     }
-    if (bcRmax == OUTFLOW_RIEMANN) {
+    if (bcRmax == TERMINATE) {
         for (int j = 0; j < nz_cells; ++j) {
             if (get_cell_p(nr_cells - 1, j) > threshold) return true;
         }
     }
-    if (bcZmin == OUTFLOW_RIEMANN) {
+    if (bcZmin == TERMINATE) {
         for (int i = 0; i < nr_cells; ++i) {
             if (get_cell_p(i, 0) > threshold) return true;
         }
     }
-    if (bcZmax == OUTFLOW_RIEMANN) {
+    if (bcZmax == TERMINATE) {
         for (int i = 0; i < nr_cells; ++i) {
             if (get_cell_p(i, nz_cells - 1) > threshold) return true;
         }

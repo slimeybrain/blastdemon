@@ -2444,6 +2444,7 @@ export const MPM_MATERIAL_CATEGORIES: MPMCategoryGroup[] = [
             'Depleted Uranium (DU-0.75Ti)',
             'Lead (Chemical Pure)',
             'Lead-Antimony (PbSb10 / Ball Core)',
+            'Lead Alloy (.22 LR Match / ~1-2% Sb)',
             'Nickel 200',
             'Inconel 718',
             'Beryllium (S-200F)'
@@ -3379,6 +3380,20 @@ export const MPM_MATERIAL_PRESETS: Record<string, MPMMaterialParams> = {
         provenance: 'experimental',
         test_method: 'Vickers Hardness (HV 13), Tensile & Rate-Dependent Compression (Borvik et al. 2009 / Prengaman 1995)',
         category: 'Light Alloys & Refractory Metals', reference: 'Borvik, Dey & Clausen, Int. J. Impact Eng. 36 (2009) 948-964 (Table 8 & 10)'
+    },
+    'Lead Alloy (.22 LR Match / ~1-2% Sb)': {
+        // Generic low-antimony rimfire bullet lead. Constants are ENGINEERING ESTIMATES (provenance 'hybrid'),
+        // not fitted to a specific alloy: pure-lead hardening (A=12, B=45, n=0.5) raised modestly for ~1-2% Sb
+        // (Tabor flow stress ~ HV*9.81/3 ~ 26 MPa at 8% strain for HV ~ 8 -> A + B*0.08^0.5 ~ 28 MPa).
+        // Rate term C=0.05 (lead is rate-sensitive at T/Tm ~ 0.5) gives x1.6 at 1e5 1/s vs reference 1 1/s.
+        // T_melt = alloy liquidus (~595 K for ~1-2% Sb; Pb-Sb eutectic solidus is 525 K). Density from rule of mixtures.
+        // Damage (jc_d1..d3) is NOT calibrated for this alloy: kept at the existing lead-antimony preset values.
+        density: 11290.0, youngs_modulus: 16.0e9, poissons_ratio: 0.42, yield_stress: 15.0e6, hardening_modulus: 45.0e6, failure_strain: 1.00, tensile_failure_stress: 28.0e6,
+        jc_A: 15.0e6, jc_B: 45.0e6, jc_n: 0.50, jc_C: 0.050, jc_m: 1.00, jc_d1: 0.25, jc_d2: 1.50, jc_d3: -1.50, jc_d4: 0.0, jc_d5: 0.0,
+        T_melt: 595.0, T_room: 293.0, Cp: 130.0, mg_gamma0: 2.74, mg_c0: 2050.0, mg_s: 1.46,
+        provenance: 'hybrid',
+        test_method: 'Engineering estimate: Tabor hardness-to-flow-stress scaling (HV ~ 8) on the pure-lead preset; no alloy-specific test data',
+        category: 'Light Alloys & Refractory Metals', reference: 'Rule-of-mixtures density; Pb-Sb phase diagram (liquidus/solidus); pure-lead constants from Steinberg UCRL-MA-106439 (1996)'
     },
     'Nickel 200': {
         density: 8890.0, youngs_modulus: 207.0e9, poissons_ratio: 0.31, yield_stress: 163.0e6, hardening_modulus: 600.0e6, failure_strain: 1.40, tensile_failure_stress: 462.0e6,

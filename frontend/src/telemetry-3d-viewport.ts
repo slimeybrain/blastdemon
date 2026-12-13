@@ -52,6 +52,10 @@ export class Telemetry3DViewport {
     private currentGeometryHash: string | null = null;
     private cachedSTLs: Map<string, { vertices: Float32Array | null, flags?: Float32Array | null }> = new Map();
     private stlGeometryHashes: Map<string, string> = new Map();
+    /** Signature of the last STL transform set pushed to the worker (forces re-push when live state differs). */
+    private lastSTLTransformsSig: string = '';
+    /** Last seen model status; used to drop cached STL meshes whenever the model is (re)initialized so edited files on disk are re-read. */
+    private lastSTLStatusSeen: string = '';
     private lastTelemetryGridKey: string = '';
     private debugOverlay: HTMLElement | null = null;
     private hasTelemetryGrid = false;
@@ -1003,6 +1007,7 @@ export class Telemetry3DViewport {
                 this.currentGeometryHash = null;
                 this.currentSTLPath = null;
                 this.stlGeometryHashes.clear();
+                this.lastSTLTransformsSig = '';
                 this.syncControls();
             };
             net.onOpen(this.openListener);
@@ -1043,7 +1048,7 @@ export class Telemetry3DViewport {
                                             }
                                         });
                                     }
-                                } else {
+                                } else if (stlNodes.length === 0) {
                                     const geomNode = this.getGeometryNode();
                                     const stlTransform = geomNode ? {
                                         node_id: geomNode.id,
@@ -1071,6 +1076,8 @@ export class Telemetry3DViewport {
                                     this.debugOverlay.innerHTML = `Load: ERROR (${msg.error})`;
                                 }
                                 console.error("[Viewport] Failed to load geometry:", msg.error);
+                                // Allow the next sync to retry instead of staying stuck with no mesh.
+                                this.stlGeometryHashes.clear();
                             }
                         } else if (msg.type === 'obstacles_mesh') {
                             const myModelId = this.getCurrentModelId();
@@ -7348,6 +7355,17 @@ export class Telemetry3DViewport {
             }
         }
 
+        {
+            const mid = this.getCurrentModelId();
+            const st = mid ? String(this.stateManager.getModelStatus(mid) || '') : '';
+            if (st !== this.lastSTLStatusSeen) {
+                if (st === 'INITIALIZED' && this.lastSTLStatusSeen !== 'INITIALIZED') {
+                    this.cachedSTLs.clear();
+                    this.stlGeometryHashes.clear();
+                }
+                this.lastSTLStatusSeen = st;
+            }
+        }
         if (allStlEntries.length > 0) {
             for (const entry of allStlEntries) {
                 const resolvedPath = resolveResourcePath(entry.filePath, curModel?.filename);
@@ -7372,6 +7390,14 @@ export class Telemetry3DViewport {
                         net.send({ command: "LOAD_STL_GEOMETRY", filePath: resolvedPath, modelId: this.getCurrentModelId() });
                     }
                 }
+            }
+            // Always reconcile worker transforms with the live state (position/scale/rotation),
+            // independent of which edit path changed them.
+            const liveTransforms = allStlEntries.map(e => e.transform);
+            const tSig = JSON.stringify(liveTransforms);
+            if (tSig !== this.lastSTLTransformsSig) {
+                this.lastSTLTransformsSig = tSig;
+                this.queueWorkerConfig({ stlTransforms: liveTransforms });
             }
         } else if (!geomNode || geomNode.type !== 'PrimitiveGeometry3D') {
             if (this.currentGeometryHash !== '') {

@@ -2982,7 +2982,7 @@ bool CFDSolver2DAMRCudaImpl<RealType>::checkTerminationCondition() {
         if (node.tile_id != -1 && node.is_active) {
             const auto& S = this->states_pool[node.tile_id];
 
-            if (this->bc_r_min == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::OUTFLOW_RIEMANN) && node.r_min <= 1e-5) {
+            if (this->bc_r_min == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::TERMINATE) && node.r_min <= 1e-5) {
                 int ti = 2; // Innermost boundary interior cell
                 for (int j = 0; j < 16; ++j) {
                     int tj = j + 2;
@@ -2990,7 +2990,7 @@ bool CFDSolver2DAMRCudaImpl<RealType>::checkTerminationCondition() {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (this->bc_r_max == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::OUTFLOW_RIEMANN) && node.r_max >= this->max_r_coord - 1e-5) {
+            if (this->bc_r_max == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::TERMINATE) && node.r_max >= this->max_r_coord - 1e-5) {
                 int ti = 17; // Outermost boundary interior cell
                 for (int j = 0; j < 16; ++j) {
                     int tj = j + 2;
@@ -2998,7 +2998,7 @@ bool CFDSolver2DAMRCudaImpl<RealType>::checkTerminationCondition() {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (this->bc_z_min == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::OUTFLOW_RIEMANN) && node.z_min <= 1e-5) {
+            if (this->bc_z_min == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::TERMINATE) && node.z_min <= 1e-5) {
                 int tj = 2; // Innermost boundary interior cell
                 for (int i = 0; i < 16; ++i) {
                     int ti = i + 2;
@@ -3006,7 +3006,7 @@ bool CFDSolver2DAMRCudaImpl<RealType>::checkTerminationCondition() {
                     if (S.p[k] > threshold) return true;
                 }
             }
-            if (this->bc_z_max == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::OUTFLOW_RIEMANN) && node.z_max >= this->max_z_coord - 1e-5) {
+            if (this->bc_z_max == static_cast<CFDSolver2DCuda::BCType>(CFDSolver2D::TERMINATE) && node.z_max >= this->max_z_coord - 1e-5) {
                 int tj = 17; // Outermost boundary interior cell
                 for (int i = 0; i < 16; ++i) {
                     int ti = i + 2;

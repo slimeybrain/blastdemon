@@ -11,6 +11,7 @@ import {
     isFluidOrGasModel,
 } from './mpm-presets.js';
 import { isAirMaterialNode } from './serialization.js';
+import { resolveParticleDistribution, resolveBoundaryFilling } from './particle-seeding.js';
 import { classifyError, ModelErrorEntry } from './error-diagnostics.js';
 import { canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, getQuantityStyle, syncLegacyParamsToQuantityStyles } from './contour-style.js';
 import { syncFEMPartAndNodeParams, sectionTypeToTopology, topologyToSectionType } from './fem-setup-types.js';
@@ -2915,6 +2916,13 @@ export class StateManager {
                 this.modelErrors.delete(modelId);
             }
 
+            if (effectiveStatus === 'TERMINATED' || effectiveStatus === 'ERROR') {
+                // Solver process is gone: previous live stats are stale.
+                if (this.modelLiveMPMStats.delete(modelId)) {
+                    this.notifyDerivedStatsChanged(modelId);
+                }
+            }
+
             if (effectiveStatus === 'UNINITIALIZED' || effectiveStatus === 'INCOMPLETE') {
                 this.modelLiveMPMStats.delete(modelId);
                 this.telemetryStore.delete(modelId + "-fem-mesh");
@@ -5374,17 +5382,22 @@ export class StateManager {
         if (data && !(data instanceof ArrayBuffer) && typeof data === 'object') {
             const ms = data.mpm_stats || data;
             const livePts = Number(ms.active_particles ?? ms.mpm_active_particles ?? ms.num_particles ?? 0);
-            const liveVramTotal = Number(ms.vram_total_mb ?? data.vram_mb ?? 0);
-            if (livePts > 0 || Number(ms.vram_soa_mb ?? 0) > 0) {
-                const targetModelId = modelId || this.getActiveWorkspace()?.activeModelId || Object.keys(this.appState.models)[0];
+            const compSoA = Number(ms.vram_soa_mb ?? 0);
+            const compGrid = Number(ms.vram_grid_mb ?? 0);
+            const compDfgs = Number(ms.vram_dfgs_mb ?? 0);
+            const compMat = Number(ms.vram_mat_grid_mb ?? 0);
+            const reportedTotal = Number(ms.vram_total_mb ?? 0);
+            const liveVramTotal = reportedTotal > 0 ? reportedTotal : (compSoA + compGrid + compDfgs + compMat);
+            if (livePts > 0 || compSoA > 0) {
+                const targetModelId = modelId || (typeof data.modelId === 'string' ? data.modelId : undefined) || this.getActiveWorkspace()?.activeModelId || Object.keys(this.appState.models)[0];
                 if (targetModelId) {
                     this.setLiveMPMStats(targetModelId, {
                         activeParticles: livePts > 0 ? Math.round(livePts) : (this.modelLiveMPMStats.get(targetModelId)?.activeParticles ?? 0),
                         vramTotalMB: liveVramTotal,
-                        vramSoAMB: Number(ms.vram_soa_mb ?? 0),
-                        vramGridMB: Number(ms.vram_grid_mb ?? 0),
-                        vramDfgsMB: Number(ms.vram_dfgs_mb ?? 0),
-                        vramMatGridMB: Number(ms.vram_mat_grid_mb ?? 0),
+                        vramSoAMB: compSoA,
+                        vramGridMB: compGrid,
+                        vramDfgsMB: compDfgs,
+                        vramMatGridMB: compMat,
                         activeTiles: Number(ms.active_tiles ?? 0),
                         dfgsTiles: Number(ms.dfgs_tiles ?? 0),
                         updatedAt: Date.now()
@@ -8820,6 +8833,7 @@ export interface STLGeometryMeta {
     volume: number; // Volume in m^3 (unscaled)
     bounds: [number, number, number, number, number, number]; // [minX, maxX, minY, maxY, minZ, maxZ]
     triangleCount: number;
+    vertices?: Float32Array; // Raw (untransformed) triangle soup, 9 floats per triangle
 }
 
 const stlGeometryCache = new Map<string, STLGeometryMeta>();
@@ -8861,7 +8875,8 @@ export function registerSTLVertices(filePath: string, vertices: Float32Array): S
     const meta: STLGeometryMeta = {
         volume,
         bounds: [minX, maxX, minY, maxY, minZ, maxZ],
-        triangleCount: numTriangles
+        triangleCount: numTriangles,
+        vertices
     };
 
     stlGeometryCache.set(filePath, meta);
@@ -8921,6 +8936,393 @@ export function getSTLGeometryMeta(filePath: string, modelFilename?: string | nu
     return undefined;
 }
 
+export interface MPMDomainBox {
+    xmin: number; xmax: number;
+    ymin: number; ymax: number;
+    zmin: number; zmax: number;
+}
+
+/** Mirrors backend rotate_point_euler(): X, then Y, then Z (degrees). */
+function mpmRotateEuler(u: number, v: number, w: number, axDeg: number, ayDeg: number, azDeg: number): [number, number, number] {
+    if (axDeg === 0 && ayDeg === 0 && azDeg === 0) return [u, v, w];
+    const d = Math.PI / 180;
+    const cx = Math.cos(axDeg * d), sx = Math.sin(axDeg * d);
+    const cy = Math.cos(ayDeg * d), sy = Math.sin(ayDeg * d);
+    const cz = Math.cos(azDeg * d), sz = Math.sin(azDeg * d);
+    const v1 = cx * v - sx * w, w1 = sx * v + cx * w;
+    const u2 = cy * u + sy * w1, w2 = -sy * u + cy * w1;
+    return [cz * u2 - sz * v1, sz * u2 + cz * v1, w2];
+}
+
+/** Mirrors backend inv_rotate_point_euler(). */
+function mpmInvRotateEuler(u: number, v: number, w: number, axDeg: number, ayDeg: number, azDeg: number): [number, number, number] {
+    if (axDeg === 0 && ayDeg === 0 && azDeg === 0) return [u, v, w];
+    const d = Math.PI / 180;
+    const cx = Math.cos(axDeg * d), sx = Math.sin(axDeg * d);
+    const cy = Math.cos(ayDeg * d), sy = Math.sin(ayDeg * d);
+    const cz = Math.cos(azDeg * d), sz = Math.sin(azDeg * d);
+    const u1 = cz * u + sz * v, v1 = -sz * u + cz * v;
+    const u2 = cy * u1 - sy * w, w1 = sy * u1 + cy * w;
+    return [u2, cx * v1 + sx * w1, -sx * v1 + cx * w1];
+}
+
+const mpmInDomainVolumeCache = new Map<string, number>();
+
+function overlap1D(a0: number, a1: number, b0: number, b1: number): number {
+    return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+}
+
+/**
+ * Volume of a closed triangle mesh (after the solver's scale/rotate/translate) that lies inside the
+ * domain box and z-clip band. Column ray-casting along +x with parity pairing, clipped to the domain x-range.
+ */
+function stlVolumeInsideBox(
+    verts: Float32Array,
+    t: { sx: number; sy: number; sz: number; px: number; py: number; pz: number; rx: number; ry: number; rz: number; center: boolean },
+    box: MPMDomainBox, zlo: number, zhi: number
+): number {
+    const n = Math.floor(verts.length / 9);
+    if (n === 0) return 0;
+    let ax = 0, ay = 0, az = 0;
+    if (t.center) {
+        let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+        for (let i = 0; i < verts.length; i += 3) {
+            const x = verts[i], y = verts[i + 1], z = verts[i + 2];
+            if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+            if (y < mny) mny = y; if (y > mxy) mxy = y;
+            if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+        }
+        ax = 0.5 * (mnx + mxx); ay = 0.5 * (mny + mxy); az = 0.5 * (mnz + mxz);
+    }
+    const w = new Float64Array(verts.length);
+    let wminY = Infinity, wmaxY = -Infinity, wminZ = Infinity, wmaxZ = -Infinity, wminX = Infinity, wmaxX = -Infinity;
+    for (let i = 0; i < verts.length; i += 3) {
+        const r = mpmRotateEuler((verts[i] - ax) * t.sx, (verts[i + 1] - ay) * t.sy, (verts[i + 2] - az) * t.sz, t.rx, t.ry, t.rz);
+        const x = r[0] + t.px, y = r[1] + t.py, z = r[2] + t.pz;
+        w[i] = x; w[i + 1] = y; w[i + 2] = z;
+        if (x < wminX) wminX = x; if (x > wmaxX) wmaxX = x;
+        if (y < wminY) wminY = y; if (y > wmaxY) wmaxY = y;
+        if (z < wminZ) wminZ = z; if (z > wmaxZ) wmaxZ = z;
+    }
+    const y0 = Math.max(box.ymin, wminY), y1 = Math.min(box.ymax, wmaxY);
+    const z0 = Math.max(box.zmin, wminZ, zlo), z1 = Math.min(box.zmax, wmaxZ, zhi);
+    if (!(y1 > y0) || !(z1 > z0) || overlap1D(wminX, wmaxX, box.xmin, box.xmax) <= 0) return 0;
+
+    const spanY = y1 - y0, spanZ = z1 - z0;
+    const target = Math.max(spanY, spanZ) / 320;
+    const ny = Math.max(1, Math.ceil(spanY / target));
+    const nz = Math.max(1, Math.ceil(spanZ / target));
+    const cy = spanY / ny, cz = spanZ / nz;
+    // Tiny irrational offset keeps column centres off exact vertex/edge coordinates.
+    const oy = y0 + cy * 0.5 + cy * 1.37e-4, oz = z0 + cz * 0.5 + cz * 2.11e-4;
+    const nCols = ny * nz;
+
+    const forEachHit = (cb: (col: number, x: number) => void) => {
+        for (let i = 0; i < n; i++) {
+            const b = i * 9;
+            const ta = w[b + 1], tb = w[b + 2], tc = w[b + 4], td = w[b + 5], te = w[b + 7], tf = w[b + 8];
+            const tminY = Math.min(ta, tc, te), tmaxY = Math.max(ta, tc, te);
+            const tminZ = Math.min(tb, td, tf), tmaxZ = Math.max(tb, td, tf);
+            if (tmaxY < y0 || tminY > y1 || tmaxZ < z0 || tminZ > z1) continue;
+            const area = (tc - ta) * (tf - tb) - (te - ta) * (td - tb);
+            if (Math.abs(area) < 1e-30) continue;
+            const jlo = Math.max(0, Math.floor((tminY - oy) / cy)), jhi = Math.min(ny - 1, Math.ceil((tmaxY - oy) / cy));
+            const klo = Math.max(0, Math.floor((tminZ - oz) / cz)), khi = Math.min(nz - 1, Math.ceil((tmaxZ - oz) / cz));
+            for (let j = jlo; j <= jhi; j++) {
+                const yc = oy + j * cy;
+                for (let k = klo; k <= khi; k++) {
+                    const zc = oz + k * cz;
+                    const u = ((yc - ta) * (tf - tb) - (te - ta) * (zc - tb)) / area;
+                    const v = ((tc - ta) * (zc - tb) - (yc - ta) * (td - tb)) / area;
+                    if (u < 0 || v < 0 || u + v >= 1) continue;
+                    cb(j * nz + k, w[b] + u * (w[b + 3] - w[b]) + v * (w[b + 6] - w[b]));
+                }
+            }
+        }
+    };
+
+    const offsets = new Int32Array(nCols + 1);
+    forEachHit((col) => { offsets[col + 1]++; });
+    for (let c = 0; c < nCols; c++) offsets[c + 1] += offsets[c];
+    const xs = new Float64Array(offsets[nCols]);
+    const fill = new Int32Array(nCols);
+    forEachHit((col, x) => { xs[offsets[col] + fill[col]++] = x; });
+
+    let total = 0;
+    for (let c = 0; c < nCols; c++) {
+        const cnt = offsets[c + 1] - offsets[c];
+        if (cnt < 2 || (cnt & 1)) continue; // non-watertight column: cannot pair entry/exit
+        const seg = xs.subarray(offsets[c], offsets[c + 1]);
+        seg.sort();
+        for (let s = 0; s + 1 < cnt; s += 2) total += overlap1D(seg[s], seg[s + 1], box.xmin, box.xmax);
+    }
+    return total * cy * cz;
+}
+
+/** Volume of a Box/Sphere/Cylinder body (centred on pos, solver rotation order) inside the domain box and z-clip band. */
+function primitiveVolumeInsideBox(
+    shape: 'Box' | 'Sphere' | 'Cylinder',
+    p: { px: number; py: number; pz: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; r: number; ri: number; h: number },
+    box: MPMDomainBox, zlo: number, zhi: number
+): number {
+    let hx: number, hy: number, hz: number;
+    if (shape === 'Box') { hx = 0.5 * p.sx; hy = 0.5 * p.sy; hz = 0.5 * p.sz; }
+    else if (shape === 'Sphere') { hx = hy = hz = p.r; }
+    else { hx = hy = p.r; hz = 0.5 * p.h; }
+    const rotated = p.rx !== 0 || p.ry !== 0 || p.rz !== 0;
+    if (rotated) { const R = Math.sqrt(hx * hx + hy * hy + hz * hz); hx = hy = hz = R; }
+
+    const x0 = Math.max(box.xmin, p.px - hx), x1 = Math.min(box.xmax, p.px + hx);
+    const y0 = Math.max(box.ymin, p.py - hy), y1 = Math.min(box.ymax, p.py + hy);
+    const z0 = Math.max(box.zmin, zlo, p.pz - hz), z1 = Math.min(box.zmax, zhi, p.pz + hz);
+    if (!(x1 > x0) || !(y1 > y0) || !(z1 > z0)) return 0;
+    if (shape === 'Box' && !rotated) return (x1 - x0) * (y1 - y0) * (z1 - z0);
+
+    const regionVol = (x1 - x0) * (y1 - y0) * (z1 - z0);
+    const h = Math.cbrt(regionVol / 1.5e6);
+    const nx = Math.max(1, Math.ceil((x1 - x0) / h)), ny = Math.max(1, Math.ceil((y1 - y0) / h)), nz = Math.max(1, Math.ceil((z1 - z0) / h));
+    const dx = (x1 - x0) / nx, dy = (y1 - y0) / ny, dz = (z1 - z0) / nz;
+    const r2 = p.r * p.r, ri2 = Math.max(0, p.ri) * Math.max(0, p.ri);
+    let inside = 0;
+    for (let i = 0; i < nx; i++) {
+        const x = x0 + (i + 0.5) * dx - p.px;
+        for (let j = 0; j < ny; j++) {
+            const y = y0 + (j + 0.5) * dy - p.py;
+            for (let k = 0; k < nz; k++) {
+                const z = z0 + (k + 0.5) * dz - p.pz;
+                const l = rotated ? mpmInvRotateEuler(x, y, z, p.rx, p.ry, p.rz) : [x, y, z];
+                let ok: boolean;
+                if (shape === 'Box') ok = Math.abs(l[0]) <= 0.5 * p.sx && Math.abs(l[1]) <= 0.5 * p.sy && Math.abs(l[2]) <= 0.5 * p.sz;
+                else if (shape === 'Sphere') { const q = l[0] * l[0] + l[1] * l[1] + l[2] * l[2]; ok = q <= r2 && q >= ri2; }
+                else { const q = l[0] * l[0] + l[1] * l[1]; ok = q <= r2 && q >= ri2 && Math.abs(l[2]) <= 0.5 * p.h; }
+                if (ok) inside++;
+            }
+        }
+    }
+    return inside * dx * dy * dz;
+}
+
+/**
+ * Particle count for an STL body using the SAME lattice rules as MPMSolver3D::addSTLObject()
+ * (Cartesian/Hexagonal ray-cast path): lattice anchored at the domain-clipped bbox min, spacing p = dx / ppd,
+ * Hexagonal half-spacing stagger per layer/row, Stairstepped = lattice point inside, Partial = cell overlap >= 10%.
+ * Returns null if the lattice is too large to count in the UI thread.
+ */
+function stlLatticeParticleCount(
+    verts: Float32Array,
+    t: { sx: number; sy: number; sz: number; px: number; py: number; pz: number; rx: number; ry: number; rz: number; center: boolean },
+    box: MPMDomainBox, pdx: number, pdy: number, pdz: number, hex: boolean, partial: boolean
+): number | null {
+    const n = Math.floor(verts.length / 9);
+    if (n === 0) return 0;
+    let ax = 0, ay = 0, az = 0;
+    if (t.center) {
+        let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity, mnz = Infinity, mxz = -Infinity;
+        for (let i = 0; i < verts.length; i += 3) {
+            const x = verts[i], y = verts[i + 1], z = verts[i + 2];
+            if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+            if (y < mny) mny = y; if (y > mxy) mxy = y;
+            if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+        }
+        ax = 0.5 * (mnx + mxx); ay = 0.5 * (mny + mxy); az = 0.5 * (mnz + mxz);
+    }
+    const w = new Float64Array(verts.length);
+    let wminX = Infinity, wmaxX = -Infinity, wminY = Infinity, wmaxY = -Infinity, wminZ = Infinity, wmaxZ = -Infinity;
+    for (let i = 0; i < verts.length; i += 3) {
+        const r = mpmRotateEuler((verts[i] - ax) * t.sx, (verts[i + 1] - ay) * t.sy, (verts[i + 2] - az) * t.sz, t.rx, t.ry, t.rz);
+        const x = r[0] + t.px, y = r[1] + t.py, z = r[2] + t.pz;
+        w[i] = x; w[i + 1] = y; w[i + 2] = z;
+        if (x < wminX) wminX = x; if (x > wmaxX) wmaxX = x;
+        if (y < wminY) wminY = y; if (y > wmaxY) wmaxY = y;
+        if (z < wminZ) wminZ = z; if (z > wmaxZ) wmaxZ = z;
+    }
+    const minX = Math.max(wminX, box.xmin), maxX = Math.min(wmaxX, box.xmax);
+    const minY = Math.max(wminY, box.ymin), maxY = Math.min(wmaxY, box.ymax);
+    const minZ = Math.max(wminZ, box.zmin), maxZ = Math.min(wmaxZ, box.zmax);
+    if (minX >= maxX || minY >= maxY || minZ >= maxZ) return 0;
+
+    const nzs = Math.max(1, Math.ceil((maxZ - minZ) / pdz));
+    const nys = Math.max(1, Math.ceil((maxY - minY) / pdy));
+    const nCols = nys * nzs;
+    if (nCols > 4_000_000) return null;
+
+    const epsY = 1.234e-4 * pdy, epsZ = 5.678e-4 * pdz;
+    const yOff = (k: number) => (hex && (k & 1)) ? 0.5 * pdy : 0;
+
+    const forEachHit = (cb: (col: number, x: number) => void) => {
+        for (let i = 0; i < n; i++) {
+            const b = i * 9;
+            const ya = w[b + 1], za = w[b + 2], yb = w[b + 4], zb = w[b + 5], yc = w[b + 7], zc = w[b + 8];
+            const tminY = Math.min(ya, yb, yc), tmaxY = Math.max(ya, yb, yc);
+            const tminZ = Math.min(za, zb, zc), tmaxZ = Math.max(za, zb, zc);
+            if (tmaxY < minY || tminY > maxY + pdy || tmaxZ < minZ || tminZ > maxZ) continue;
+            const area = (yb - ya) * (zc - za) - (yc - ya) * (zb - za);
+            if (Math.abs(area) < 1e-30) continue;
+            const klo = Math.max(0, Math.floor((tminZ - minZ - epsZ) / pdz - 0.5)), khi = Math.min(nzs - 1, Math.ceil((tmaxZ - minZ - epsZ) / pdz - 0.5));
+            for (let k = klo; k <= khi; k++) {
+                const z = minZ + (k + 0.5) * pdz + epsZ;
+                const off = yOff(k);
+                const jlo = Math.max(0, Math.floor((tminY - minY - off - epsY) / pdy - 0.5)), jhi = Math.min(nys - 1, Math.ceil((tmaxY - minY - off - epsY) / pdy - 0.5));
+                for (let j = jlo; j <= jhi; j++) {
+                    const y = minY + (j + 0.5) * pdy + off + epsY;
+                    const u = ((y - ya) * (zc - za) - (yc - ya) * (z - za)) / area;
+                    const v = ((yb - ya) * (z - za) - (y - ya) * (zb - za)) / area;
+                    if (u < 0 || v < 0 || u + v >= 1) continue;
+                    cb(k * nys + j, w[b] + u * (w[b + 3] - w[b]) + v * (w[b + 6] - w[b]));
+                }
+            }
+        }
+    };
+
+    const offsets = new Int32Array(nCols + 1);
+    let totalHits = 0;
+    forEachHit((col) => { offsets[col + 1]++; totalHits++; });
+    if (totalHits > 40_000_000) return null;
+    for (let c = 0; c < nCols; c++) offsets[c + 1] += offsets[c];
+    const xs = new Float32Array(offsets[nCols]);
+    const fill = new Int32Array(nCols);
+    forEachHit((col, x) => { xs[offsets[col] + fill[col]++] = x; });
+
+    const h = 0.5 * pdx;
+    const epsMerge = Math.max(1e-3 * pdx, 1e-5);
+    let total = 0;
+    for (let k = 0; k < nzs; k++) {
+        const zRow = minZ + (k + 0.5) * pdz;
+        if (zRow >= maxZ) continue;
+        const layerB = hex && (k & 1) === 1;
+        for (let j = 0; j < nys; j++) {
+            const yRow = minY + (j + 0.5) * pdy + yOff(k);
+            if (yRow >= maxY) continue;
+            const col = k * nys + j;
+            const s0 = offsets[col], s1 = offsets[col + 1];
+            if (s1 - s0 < 2) continue;
+            const seg = xs.subarray(s0, s1);
+            seg.sort();
+            // merge coincident hits (shared triangle edges), exactly like the solver's clustering
+            const mm: number[] = [];
+            for (let q = 0; q < seg.length; q++) {
+                if (mm.length === 0 || seg[q] - mm[mm.length - 1] > epsMerge) mm.push(seg[q]);
+            }
+            if (mm.length & 1) continue;
+            const xoff = hex ? ((((j + (layerB ? 1 : 0)) % 2) === 1) ? 0.5 * pdx : 0) : 0;
+            const x0 = minX + 0.5 * pdx + xoff;
+            const imax = Math.ceil((maxX - x0) / pdx) - 1;
+            if (imax < 0) continue;
+            for (let q = 0; q + 1 < mm.length; q += 2) {
+                const a = mm[q], bnd = mm[q + 1];
+                if (!partial) {
+                    const iLo = Math.max(0, Math.ceil((a - x0) / pdx)), iHi = Math.min(imax, Math.floor((bnd - x0) / pdx));
+                    if (iHi >= iLo) total += iHi - iLo + 1;
+                } else {
+                    const cLo = Math.floor((a - x0) / pdx + 0.5), cHi = Math.floor((bnd - x0) / pdx + 0.5);
+                    const ok = (i: number) => {
+                        if (i < 0 || i > imax) return false;
+                        const xc = x0 + i * pdx;
+                        return Math.min(xc + h, bnd) - Math.max(xc - h, a) >= 0.10 * pdx;
+                    };
+                    if (cLo === cHi) { if (ok(cLo)) total++; }
+                    else {
+                        if (ok(cLo)) total++;
+                        if (ok(cHi)) total++;
+                        const iLo = Math.max(0, cLo + 1), iHi = Math.min(imax, cHi - 1);
+                        if (iHi >= iLo) total += iHi - iLo + 1;
+                    }
+                }
+            }
+        }
+    }
+    return total;
+}
+
+/** Resolves STL source + transform exactly like serialization.ts (STLGeometry node values win over object values). */
+function resolveMPMSTLSource(node: Node, state?: SimulationState) {
+    const op = node.parameters || {};
+    let stlNode: Node | undefined;
+    if (state) {
+        const conn = state.connections.find(c => c.toNode === node.id && c.toPort === 'stl');
+        stlNode = conn ? state.nodes.find(n => n.id === conn.fromNode) : undefined;
+        if (!stlNode && String(op['shape_type'] || '') === 'STL') {
+            stlNode = state.nodes.find(n => n.type === 'STLGeometry');
+        }
+        if (stlNode && stlNode.type !== 'STLGeometry') stlNode = undefined;
+    }
+    const sp = stlNode?.parameters || {};
+    const pick = (k: string, def: number): number => {
+        const v = sp[k] !== undefined ? sp[k] : op[k];
+        const n = Number(v);
+        return v !== undefined && Number.isFinite(n) ? n : def;
+    };
+    const file = String((stlNode ? sp['stl_file'] : undefined) || op['stl_file'] || '');
+    const originMode = String(sp['origin_mode'] || op['origin_mode'] || 'CAD Origin');
+    const voxelization = String(sp['voxelization_method'] || op['voxelization_method'] || 'watertight_raycast');
+    return {
+        file,
+        originMode,
+        voxelization,
+        sx: pick('scale_x', 1), sy: pick('scale_y', 1), sz: pick('scale_z', 1),
+        px: pick('pos_x', 0), py: pick('pos_y', 0), pz: pick('pos_z', 0),
+        rx: pick('rot_x', 0), ry: pick('rot_y', 0), rz: pick('rot_z', 0),
+    };
+}
+
+/**
+ * Domain-clipped body volume. The solver never seeds particles outside the computational domain
+ * (nor outside clip_z_min/max), so particle estimates must use this, not the raw body volume.
+ */
+export function getMPMObjectVolumeInDomain(node: Node, state: SimulationState | undefined, box: MPMDomainBox | undefined):
+    { volume: number; fullVolume: number; isStlEstimated: boolean; clippedFraction: number } {
+    const full = getMPMObjectVolume(node, state);
+    const base = { volume: full.volume, fullVolume: full.volume, isStlEstimated: full.isStlEstimated, clippedFraction: 0 };
+    if (!box || node.type !== 'MPMObject3D') return base;
+
+    const op = node.parameters || {};
+    const num = (k: string, def: number) => { const v = Number(op[k]); return op[k] !== undefined && Number.isFinite(v) ? v : def; };
+    const zlo = num('clip_z_min', -1.0e30), zhi = num('clip_z_max', 1.0e30);
+    const shape = String(op['shape_type'] || 'Box');
+    const boxKey = `${box.xmin},${box.xmax},${box.ymin},${box.ymax},${box.zmin},${box.zmax},${zlo},${zhi}`;
+    let inside: number | undefined;
+
+    if (shape === 'Box' || shape === 'Sphere' || shape === 'Cylinder') {
+        const p = {
+            px: num('pos_x', 0), py: num('pos_y', 0), pz: num('pos_z', 0),
+            rx: num('rot_x', 0), ry: num('rot_y', 0), rz: num('rot_z', 0),
+            sx: num('size_x', 0.2), sy: num('size_y', 0.2), sz: num('size_z', 0.2),
+            r: num('radius', 0.1), ri: num('inner_radius', 0), h: num('height', 0.2),
+        };
+        const key = `P|${shape}|${JSON.stringify(p)}|${boxKey}`;
+        inside = mpmInDomainVolumeCache.get(key);
+        if (inside === undefined) {
+            inside = primitiveVolumeInsideBox(shape, p, box, zlo, zhi);
+            if (mpmInDomainVolumeCache.size > 256) mpmInDomainVolumeCache.clear();
+            mpmInDomainVolumeCache.set(key, inside);
+        }
+    } else if (shape === 'STL') {
+        const s = resolveMPMSTLSource(node, state);
+        const meta = s.file ? getSTLGeometryMeta(s.file) : undefined;
+        if (!meta || !meta.vertices || meta.vertices.length < 9) return base; // unloaded: cannot clip
+        const key = `S|${s.file}|${meta.triangleCount}|${s.originMode}|${s.sx},${s.sy},${s.sz},${s.px},${s.py},${s.pz},${s.rx},${s.ry},${s.rz}|${boxKey}`;
+        inside = mpmInDomainVolumeCache.get(key);
+        if (inside === undefined) {
+            inside = stlVolumeInsideBox(meta.vertices, {
+                sx: s.sx, sy: s.sy, sz: s.sz, px: s.px, py: s.py, pz: s.pz, rx: s.rx, ry: s.ry, rz: s.rz,
+                center: s.originMode === 'Center'
+            }, box, -1.0e30, 1.0e30); // addSTLObject() does not apply clip_z_min/max
+            if (mpmInDomainVolumeCache.size > 256) mpmInDomainVolumeCache.clear();
+            mpmInDomainVolumeCache.set(key, inside);
+        }
+    } else {
+        return base;
+    }
+
+    const clipped = Math.min(Math.max(inside, 0), full.volume);
+    return {
+        volume: Math.max(1e-12, clipped),
+        fullVolume: full.volume,
+        isStlEstimated: full.isStlEstimated,
+        clippedFraction: full.volume > 0 ? 1 - clipped / full.volume : 0
+    };
+}
+
 export function getMPMObjectVolume(node: Node, state?: SimulationState): { volume: number, isStlEstimated: boolean } {
     const is3D = node.type === 'MPMObject3D';
     const shapeType = String(node.parameters['shape_type'] || (is3D ? 'Box' : 'Rectangle'));
@@ -8934,26 +9336,19 @@ export function getMPMObjectVolume(node: Node, state?: SimulationState): { volum
         volume = sx * sy * sz;
     } else if (shapeType === 'Sphere') {
         const r = Number(node.parameters['radius'] ?? 0.1);
-        volume = (4.0 / 3.0) * Math.PI * Math.pow(r, 3);
+        const ir = Math.max(0.0, Number(node.parameters['inner_radius'] ?? 0.0));
+        volume = Math.max(0.0, (4.0 / 3.0) * Math.PI * (Math.pow(r, 3) - Math.pow(Math.min(ir, r), 3)));
     } else if (shapeType === 'Cylinder') {
         const r = Number(node.parameters['radius'] ?? 0.1);
         const ir = Number(node.parameters['inner_radius'] ?? 0.0);
         const h = Number(node.parameters['height'] ?? 0.2);
         volume = Math.max(0.0, Math.PI * (r * r - ir * ir) * h);
     } else if (shapeType === 'STL') {
-        const scx = Number(node.parameters['scale_x'] ?? 1.0);
-        const scy = Number(node.parameters['scale_y'] ?? 1.0);
-        const scz = Number(node.parameters['scale_z'] ?? 1.0);
-        let stlFile = String(node.parameters['stl_file'] || '');
-        if (!stlFile && state) {
-            const stlConn = state.connections.find(c => c.toNode === node.id && c.toPort === 'stl');
-            if (stlConn) {
-                const stlNode = state.nodes.find(n => n.id === stlConn.fromNode);
-                if (stlNode && stlNode.type === 'STLGeometry') {
-                    stlFile = String(stlNode.parameters['stl_file'] || '');
-                }
-            }
-        }
+        const stlSrc = resolveMPMSTLSource(node, state);
+        const scx = stlSrc.sx;
+        const scy = stlSrc.sy;
+        const scz = stlSrc.sz;
+        const stlFile = stlSrc.file;
         const meta = getSTLGeometryMeta(stlFile);
 
         if (meta && meta.volume > 0) {
@@ -9484,8 +9879,64 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
         const p_dx = cellSize / particlesPerDim;
         const p_vol = is3D ? Math.pow(p_dx, 3) : Math.pow(p_dx, 2);
 
-        const { volume, isStlEstimated } = getMPMObjectVolume(node, state);
-        const estParticles = Math.max(1, Math.round(volume / (p_vol > 0 ? p_vol : 1e-9)));
+        // The solver only seeds particles inside the computational domain, so clip the body to the domain box.
+        let domainBox: MPMDomainBox | undefined;
+        if (is3D && meshNode) {
+            const mp = meshNode.parameters || {};
+            const csz = Math.max(1e-9, cellSize);
+            const nxc = Math.max(1, Math.round((Number(mp.xmax ?? 0.5) - Number(mp.xmin ?? -0.5)) / csz));
+            const nyc = Math.max(1, Math.round((Number(mp.ymax ?? 0.5) - Number(mp.ymin ?? -0.5)) / csz));
+            const nzc = Math.max(1, Math.round((Number(mp.zmax ?? 0.5) - Number(mp.zmin ?? -0.5)) / csz));
+            const bx = Number(mp.xmin ?? -0.5), by = Number(mp.ymin ?? -0.5), bz = Number(mp.zmin ?? -0.5);
+            domainBox = { xmin: bx, xmax: bx + nxc * csz, ymin: by, ymax: by + nyc * csz, zmin: bz, zmax: bz + nzc * csz };
+        }
+        const { volume, isStlEstimated, fullVolume, clippedFraction } = getMPMObjectVolumeInDomain(node, state, domainBox);
+
+        // Resolve seeding exactly like the serializer (object overrides domain; 'Default' inherits).
+        let seedDist: string = 'Cartesian';
+        let seedFill: string = 'Stairstepped';
+        try {
+            const nm = { object: String(node.parameters?.['name'] ?? node.id), domain: String(domainNode?.parameters?.['name'] ?? domainNode?.id ?? '') };
+            seedDist = resolveParticleDistribution(node.parameters?.['particle_distribution'], domainNode?.parameters?.['particle_distribution'], nm).distribution;
+            seedFill = resolveBoundaryFilling(node.parameters?.['boundary_filling'], domainNode?.parameters?.['boundary_filling'], nm).filling;
+        } catch { /* invalid value: fall back to solver defaults for display */ }
+
+        // 'lattice' = solver lattice rules (Cartesian/Hexagonal); 'statistical' = Jittered/BlueNoise expected count;
+        // 'volume' = body-volume / particle-volume model.
+        let countModel: 'lattice' | 'statistical' | 'volume' = 'volume';
+        let latticeCount: number | null = null;
+        const isRandomSeeding = (seedDist === 'Jittered' || seedDist === 'BlueNoise');
+        if (shapeType === 'STL' && domainBox && isRandomSeeding) {
+            countModel = 'statistical';
+        } else if (shapeType === 'STL' && domainBox) {
+            const s = resolveMPMSTLSource(node, state);
+            const meta = s.file ? getSTLGeometryMeta(s.file) : undefined;
+            if (meta?.vertices && meta.vertices.length >= 9) {
+                const winding = s.voxelization === 'winding_number';
+                const hex = seedDist === 'Hexagonal';
+                const partial = seedFill === 'Partial' && !winding;
+                const key = `L|${s.file}|${meta.triangleCount}|${s.originMode}|${s.sx},${s.sy},${s.sz},${s.px},${s.py},${s.pz},${s.rx},${s.ry},${s.rz}|${domainBox.xmin},${domainBox.xmax},${domainBox.ymin},${domainBox.ymax},${domainBox.zmin},${domainBox.zmax}|${p_dx}|${hex}|${partial}`;
+                let cached = mpmInDomainVolumeCache.get(key);
+                if (cached === undefined) {
+                    const c = stlLatticeParticleCount(meta.vertices, {
+                        sx: s.sx, sy: s.sy, sz: s.sz, px: s.px, py: s.py, pz: s.pz, rx: s.rx, ry: s.ry, rz: s.rz,
+                        center: s.originMode === 'Center'
+                    }, domainBox, p_dx, p_dx, p_dx, hex, partial);
+                    cached = c === null ? -1 : c;
+                    if (mpmInDomainVolumeCache.size > 256) mpmInDomainVolumeCache.clear();
+                    mpmInDomainVolumeCache.set(key, cached);
+                }
+                if (cached >= 0) {
+                    latticeCount = cached;
+                    countModel = 'lattice';
+                }
+            }
+        }
+        const estParticles = latticeCount !== null
+            ? latticeCount
+            : (domainBox
+                ? Math.max(0, Math.round(volume / (p_vol > 0 ? p_vol : 1e-9)))
+                : Math.max(1, Math.round(volume / (p_vol > 0 ? p_vol : 1e-9))));
         const ramMB = (estParticles * hostBytesPerParticle) / (1024 * 1024);
         const vramMB = (estParticles * bytesPerParticle) / (1024 * 1024);
 
@@ -9501,7 +9952,7 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
         }
         const stlMeta = shapeType === 'STL' && stlFile ? getSTLGeometryMeta(stlFile) : undefined;
 
-        return { is3D, shapeType, ppc, p_dx, p_vol, volume, estParticles, ramMB, vramMB, bytesPerParticle, stlFile, stlMeta, isStlEstimated };
+        return { is3D, shapeType, ppc, p_dx, p_vol, volume, fullVolume, clippedFraction, seedDist, seedFill, countModel, estParticles, ramMB, vramMB, bytesPerParticle, stlFile, stlMeta, isStlEstimated };
     } else {
         // MPMDomain3D or MPMDomain2D — single source of truth: sum per-object resolveMPMCounts()
         const ppc = resolveEffectiveMPMPpc(node.parameters['ppc'], domainPpc, is3D);
@@ -9518,10 +9969,13 @@ export function resolveMPMCounts(node: Node, state?: SimulationState) {
 
         if (state) {
             const objConns = state.connections.filter(c => c.toNode === node.id && (c.toPort === 'objects' || c.toPort === 'mpm'));
-            objCount = objConns.length;
+            const countedObjIds = new Set<string>();
             for (const conn of objConns) {
+                if (countedObjIds.has(conn.fromNode)) continue;
                 const objNode = state.nodes.find(n => n.id === conn.fromNode);
                 if (objNode && (objNode.type === 'MPMObject3D' || objNode.type === 'MPMObject2D')) {
+                    countedObjIds.add(conn.fromNode);
+                    objCount++;
                     const objCounts = resolveMPMCounts(objNode, state);
                     const nObjPts = objCounts.estParticles ?? 0;
                     connectedParticles += nObjPts;
@@ -9703,17 +10157,27 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
         return `<div style="background: rgba(168, 85, 247, 0.08); border: 1px solid #a855f7; border-radius: 4px; padding: 6px 8px; font-size: 11px;">` +
                `<div style="color: #c084fc; font-weight: bold; margin-bottom: 3px;">🔮 MPM Particle Discretization (${(info.shapeType || 'BOX').toUpperCase()})</div>` +
                stlInfo +
-               `<div>Discretized Particles: <b style="color: #fff;">${info.estParticles?.toLocaleString()}</b> (PPC = ${info.ppc})</div>` +
+               `<div>Discretized Particles: <b style="color: #fff;">${info.estParticles?.toLocaleString()}</b> (PPC = ${info.ppc})${(info.clippedFraction ?? 0) > 0.005 ? ` <span style="color:#f59e0b;" title="The solver only seeds particles inside the computational domain; the part of the body outside it is not allocated.">· ${(((info.clippedFraction ?? 0)) * 100).toFixed(1)}% of body outside domain (excluded)</span>` : ''}</div>` +
                `<div>Particle Spacing: <b style="color: #4ec9b0;">${((info.p_dx ?? 0.01) * 1000).toFixed(2)} mm</b></div>` +
+               (info.is3D && info.seedDist
+                   ? `<div>Seeding: <b style="color: #4ec9b0;">${info.seedDist}</b> · <b style="color: #4ec9b0;">${info.seedFill}</b> <span style="color:#94a3b8;font-size:10px;" title="${info.countModel === 'lattice' ? 'Counted with the solver\'s own seeding lattice rules.' : info.countModel === 'statistical' ? 'Jittered/BlueNoise seeding is randomized by the solver, so this is the expected count (domain-clipped volume ÷ particle volume). The exact count appears as LIVE after Init.' : 'Volume ÷ particle volume. Does not model Hexagonal stagger or Partial boundary cells; the exact count appears as LIVE once the solver reports it.'}">(${info.countModel === 'lattice' ? 'lattice count' : info.countModel === 'statistical' ? 'expected, exact after Init' : 'volume model'})</span></div>`
+                   : '') +
                schemeLine +
                `<div>Est. SoA Footprint: <b>Seed RAM ${(info.ramMB ?? 0).toFixed(1)} MB</b> | <b>GPU SoA ${(info.vramMB ?? 0).toFixed(1)} MB</b> (${info.bytesPerParticle ?? 116} B/p)</div>` +
                `</div>`;
     } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
         const overrides: string[] = [];
         if (state && resolvedScheme) {
-            for (const n of state.nodes) {
-                if (n.type === 'Material' && !isInheritScheme(n.parameters?.['transfer_scheme']) && n.parameters?.['transfer_scheme'] !== resolvedScheme.scheme) {
-                    overrides.push(`${n.parameters?.['name'] || n.id}→${n.parameters?.['transfer_scheme']}`);
+            const objConns = state.connections.filter(c => c.toNode === node.id && (c.toPort === 'objects' || c.toPort === 'mpm'));
+            const seen = new Set<string>();
+            for (const conn of objConns) {
+                if (seen.has(conn.fromNode)) continue;
+                seen.add(conn.fromNode);
+                const objNode = state.nodes.find(n => n.id === conn.fromNode);
+                if (!objNode || (objNode.type !== 'MPMObject3D' && objNode.type !== 'MPMObject2D')) continue;
+                const eff = resolveNodeEffectiveTransferScheme(objNode, state);
+                if (eff && eff.scheme !== resolvedScheme.scheme) {
+                    overrides.push(`${objNode.parameters?.['name'] || objNode.id}→${eff.scheme}`);
                 }
             }
         }
@@ -9732,6 +10196,7 @@ export function getMPMDisplayHTML(node: Node, state?: SimulationState): string {
             if (live.vramSoAMB > 0) parts.push(`SoA ${fmtMB(live.vramSoAMB)}`);
             if (live.vramGridMB > 0) parts.push(`Grid ${fmtMB(live.vramGridMB)}`);
             if (live.vramDfgsMB > 0) parts.push(`DFGS ${fmtMB(live.vramDfgsMB)}`);
+            if (live.vramMatGridMB > 0) parts.push(`Mat Grid ${fmtMB(live.vramMatGridMB)}`);
             const detail = parts.length > 0 ? ` <span style="color:#94a3b8;">(${parts.join(' · ')})</span>` : '';
             vramLine = `<div>Live Solver VRAM: <b style="color: #38bdf8;">${fmtMB(live.vramTotalMB)}</b>${detail}</div>`;
         } else {
