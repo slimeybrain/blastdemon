@@ -73,7 +73,7 @@ export function isParameterRelevant(node: Node, key: string): boolean {
         } else if (meshSource === 'LS-DYNA Keyword File') {
             if (['size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'length', 'nx', 'ny', 'nz', 'stl_file', 'scale_x', 'scale_y', 'scale_z'].includes(key)) return false;
         }
-    } else if (node.type === 'MPMObject3D') {
+    } else if (node.type === 'MPMObject3D' || node.type === 'SPHObject3D') {
         const shape = node.parameters['shape_type'] || 'Box';
         if (shape === 'Box') {
             if (['radius', 'inner_radius', 'height', 'stl_file', 'scale_x', 'scale_y', 'scale_z', 'geometry_hash', 'voxelization_method'].includes(key)) return false;
@@ -944,6 +944,50 @@ export function validateSimulationState(state: SimulationState): ValidationResul
             }
         }
 
+        if (node.type === 'SPHDomain3D') {
+            // Optional DomainMesh3D / SparseDomainMesh3D seeding reference (zero volumetric grid allocation)
+            const meshConn = state.connections.find(c =>
+                (c.toNode === node.id && (c.toPort === 'mesh' || c.toPort === 'grid' || c.toPort === 'in')) ||
+                (c.fromNode === node.id && (c.fromPort === 'mesh' || c.fromPort === 'grid'))
+            );
+            if (meshConn) {
+                const otherId = meshConn.toNode === node.id ? meshConn.fromNode : meshConn.toNode;
+                const meshNode = state.nodes.find(n => n.id === otherId);
+                if (!meshNode || !isDomainMesh3DNode(meshNode.type)) {
+                    addMessage(node.id, 'error', "Connected optional seeding grid is not a valid DomainMesh3D or SparseDomainMesh3D node.");
+                }
+            }
+            const objConn = state.connections.find(c =>
+                (c.toNode === node.id && (c.toPort === 'objects' || c.toPort === 'sph_objects' || c.toPort === 'mpm_objects' || c.toPort === 'couplers' || c.toPort === 'in')) ||
+                (c.fromNode === node.id && (c.fromPort === 'objects' || c.fromPort === 'out'))
+            );
+            const hasAnyPart = state.nodes.some(n => n.type === 'SPHObject3D' || n.type === 'MPMObject3D');
+            if (!objConn && !hasAnyPart) {
+                addMessage(node.id, 'error', "Incomplete Model: No SPH Object 3D or MPM Object 3D connected to Gamma-SPH Domain 3D. At least one 3D particle object is required.");
+            }
+            const detConns = state.connections.filter(c => c.toNode === node.id && c.toPort === 'detonator');
+            for (const detConn of detConns) {
+                const detNode = state.nodes.find(n => n.id === detConn.fromNode);
+                if (!detNode || detNode.type !== 'DetonatorLocation3D') {
+                    const connKey = `${detConn.fromNode}:${detConn.fromPort}->${detConn.toNode}:${detConn.toPort}`;
+                    flawedConnections.set(connKey, "Only DetonatorLocation3D node can be connected to the Detonator input of Gamma-SPH Domain 3D.");
+                    addMessage(node.id, 'error', "Only DetonatorLocation3D node can be connected to the Detonator input of Gamma-SPH Domain 3D.");
+                }
+            }
+            const sphObjects = state.nodes.filter(n => n.type === 'SPHObject3D' || n.type === 'MPMObject3D');
+            const hasExplosiveObject = sphObjects.some(obj => {
+                const matConn = state.connections.find(c => (c.toNode === obj.id || c.fromNode === obj.id) && (c.toPort === 'material' || c.fromPort === 'material'));
+                const matNode = matConn ? state.nodes.find(n => n.id === (matConn.toNode === obj.id ? matConn.fromNode : matConn.toNode)) :
+                    (obj.parameters?.material ? state.nodes.find(n => n.id === obj.parameters.material) : null);
+                const isObjNamedExplosive = (obj.id + ' ' + (obj.parameters?.name || '')).toLowerCase().includes('explosive');
+                const isMatExplosive = matNode ? (isExplosiveMaterialNode(matNode) || matNode.parameters?.material_model === 'CREST Reactive Burn') : isObjNamedExplosive;
+                return isMatExplosive || isObjNamedExplosive;
+            });
+            if (hasExplosiveObject && detConns.length === 0 && !state.nodes.some(n => n.type === 'DetonatorLocation3D')) {
+                addMessage(node.id, 'warning', "Gamma-SPH Domain 3D has an explosive body, but no DetonatorLocation3D node exists in the model.");
+            }
+        }
+
         if (node.type === 'FEMDomain3D') {
             const hasStructuralConn = state.connections.some(c =>
                 c.toNode === node.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'in')
@@ -1039,7 +1083,7 @@ export function validateSimulationState(state: SimulationState): ValidationResul
             }
             const tag = String(node.parameters?.coupler_group_tag || 'Bonded Group A');
             const coupledParts = state.nodes.filter(n =>
-                n.type === 'MPMObject3D' && (
+                (n.type === 'MPMObject3D' || n.type === 'SPHObject3D') && (
                     state.connections.some(c => c.fromNode === n.id && c.toNode === node.id) ||
                     n.parameters?.velocity_group === tag
                 )
@@ -1115,24 +1159,25 @@ export function validateSimulationState(state: SimulationState): ValidationResul
             }
         }
 
-        if (node.type === 'MPMObject3D') {
+        if (node.type === 'MPMObject3D' || node.type === 'SPHObject3D') {
+            const label = node.type === 'SPHObject3D' ? 'SPH Object 3D' : 'MPM Object 3D';
             const matConn = state.connections.find(c => 
                 (c.toNode === node.id && (c.toPort === 'material' || c.toPort === 'mat' || c.toPort === 'in')) ||
                 (c.fromNode === node.id && (c.fromPort === 'material' || c.fromPort === 'mat' || c.fromPort === 'out'))
             );
             if (!matConn && !node.parameters?.['material']) {
-                addMessage(node.id, 'error', "No Material connected to MPM Object 3D. A Material or Solid Material node is required.");
+                addMessage(node.id, 'error', `No Material connected to ${label}. A Material or Solid Material node is required.`);
             }
             const outConn = state.connections.find(c => c.fromNode === node.id || c.toNode === node.id);
             if (!outConn) {
-                addMessage(node.id, 'warning', "MPM Object 3D is not connected to an MPM Domain 3D node.");
+                addMessage(node.id, 'warning', `${label} is not connected to a 3D MPM or Gamma-SPH Domain node.`);
             }
             const shape = node.parameters?.shape_type || 'Box';
             if (shape === 'STL') {
                 const stlConn = state.connections.find(c => c.toNode === node.id && c.toPort === 'stl');
                 const stlFile = node.parameters?.stl_file;
                 if (!stlConn && (!stlFile || String(stlFile).trim() === '')) {
-                    addMessage(node.id, 'error', "MPM Object 3D with STL shape requires an STL file specified or an STLGeometry node connected.");
+                    addMessage(node.id, 'error', `${label} with STL shape requires an STL file specified or an STLGeometry node connected.`);
                 }
             } else if (shape === 'Cylinder') {
                 const radius = Number(node.parameters?.radius ?? 0.1);
@@ -1480,7 +1525,7 @@ export function validateSimulationState(state: SimulationState): ValidationResul
 
             if (!connectedSolver) {
                 addMessage(node.id, 'warning', "DetonatorLocation3D is not connected to a solver domain or explosive charge. Click to assign target domain.");
-            } else if (connectedSolver.type === 'CFDSolver3D' || connectedSolver.type === 'MPMDomain3D' || connectedSolver.type === 'MarineHarbourDomain') {
+            } else if (connectedSolver.type === 'CFDSolver3D' || connectedSolver.type === 'MPMDomain3D' || connectedSolver.type === 'SPHDomain3D' || connectedSolver.type === 'MarineHarbourDomain') {
                 const meshConn3D = state.connections.find(c => 
                     (c.toNode === connectedSolver.id && (c.toPort === 'mesh' || c.toPort === 'in')) ||
                     (c.fromNode === connectedSolver.id && (c.fromPort === 'mesh' || c.fromPort === 'in'))
@@ -1710,7 +1755,7 @@ export function validateSimulationState(state: SimulationState): ValidationResul
                 : (node.parameters?.target_domain || '');
             if (targetSolverId) {
                 const connectedSolver = state.nodes.find(n => n.id === targetSolverId);
-                if (connectedSolver && (connectedSolver.type === 'CFDSolver3D' || connectedSolver.type === 'MarineHarbourDomain' || connectedSolver.type === 'MPMDomain3D')) {
+                if (connectedSolver && (connectedSolver.type === 'CFDSolver3D' || connectedSolver.type === 'MarineHarbourDomain' || connectedSolver.type === 'MPMDomain3D' || connectedSolver.type === 'SPHDomain3D')) {
                     const meshConn3D = state.connections.find(c => 
                         (c.toNode === connectedSolver.id && (c.toPort === 'mesh' || c.toPort === 'in')) ||
                         (c.fromNode === connectedSolver.id && (c.fromPort === 'mesh' || c.fromPort === 'in'))
@@ -1747,7 +1792,7 @@ export function validateSimulationState(state: SimulationState): ValidationResul
                 );
 
             if (fromNode) {
-                if (fromNode.type === 'CFDSolver3D' || fromNode.type === 'MarineHarbourDomain' || fromNode.type === 'FSICoupler3D' || fromNode.type === 'FEMFSICoupler3D' || fromNode.type === 'MPMDomain3D') {
+                if (fromNode.type === 'CFDSolver3D' || fromNode.type === 'MarineHarbourDomain' || fromNode.type === 'FSICoupler3D' || fromNode.type === 'FEMFSICoupler3D' || fromNode.type === 'MPMDomain3D' || fromNode.type === 'SPHDomain3D') {
                     const meshConn3D = state.connections.find(c => c.toNode === fromNode.id && c.toPort === 'mesh');
                     const meshNode = meshConn3D
                         ? state.nodes.find(n => n.id === meshConn3D.fromNode)
@@ -1839,7 +1884,7 @@ export function validateSimulationState(state: SimulationState): ValidationResul
             } else {
                 connList.forEach(conn => {
                     const fromNode = state.nodes.find(n => n.id === conn.fromNode);
-                    const solverTypes = ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'FSICoupler2D', 'FSICoupler3D', 'FEMDomain3D', 'FEMFSICoupler3D', 'MarineHarbourDomain'];
+                    const solverTypes = ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'SPHDomain3D', 'FSICoupler2D', 'FSICoupler3D', 'FEMDomain3D', 'FEMFSICoupler3D', 'MarineHarbourDomain'];
                     if (!fromNode || !solverTypes.includes(fromNode.type)) {
                         const connKey = `${conn.fromNode}:${conn.fromPort}->${conn.toNode}:${conn.toPort}`;
                         flawedConnections.set(connKey, "TelemetryText must be connected to a solver or coupler source.");
@@ -1854,19 +1899,19 @@ export function validateSimulationState(state: SimulationState): ValidationResul
             } else {
                 const fromNode = state.nodes.find(n => n.id === conn.fromNode);
                 if (node.type === 'Telemetry3DViewport') {
-                    if (!fromNode || (fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
+                    if (!fromNode || (fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'SPHDomain3D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
                         const connKey = `${conn.fromNode}:${conn.fromPort}->${conn.toNode}:${conn.toPort}`;
                         flawedConnections.set(connKey, `${node.type} requires a 3D Solver or Coupler source.`);
                         addMessage(node.id, 'error', `${node.type} requires a 3D Solver or Coupler source.`);
                     }
                 } else if (node.type === 'TelemetryGraph' || node.type === 'VirtualGauges') {
-                    if (!fromNode || (fromNode.type !== 'CFDSolver' && fromNode.type !== 'CFDSolver2D' && fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain2D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'FSICoupler2D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
+                    if (!fromNode || (fromNode.type !== 'CFDSolver' && fromNode.type !== 'CFDSolver2D' && fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain2D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'SPHDomain3D' && fromNode.type !== 'FSICoupler2D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
                         const connKey = `${conn.fromNode}:${conn.fromPort}->${conn.toNode}:${conn.toPort}`;
                         flawedConnections.set(connKey, `${node.type} must be connected to a solver.`);
                         addMessage(node.id, 'error', `${node.type} must be connected to a solver.`);
                     }
                 } else {
-                    if (!fromNode || (fromNode.type !== 'CFDSolver' && fromNode.type !== 'CFDSolver2D' && fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain2D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'FSICoupler2D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
+                    if (!fromNode || (fromNode.type !== 'CFDSolver' && fromNode.type !== 'CFDSolver2D' && fromNode.type !== 'CFDSolver3D' && fromNode.type !== 'MPMDomain2D' && fromNode.type !== 'MPMDomain3D' && fromNode.type !== 'SPHDomain3D' && fromNode.type !== 'FSICoupler2D' && fromNode.type !== 'FSICoupler3D' && fromNode.type !== 'FEMDomain3D' && fromNode.type !== 'FEMFSICoupler3D' && fromNode.type !== 'MarineHarbourDomain')) {
                         const connKey = `${conn.fromNode}:${conn.fromPort}->${conn.toNode}:${conn.toPort}`;
                         flawedConnections.set(connKey, "Telemetry/Output must be connected to a solver.");
                         addMessage(node.id, 'error', "Telemetry/Output must be connected to a solver.");

@@ -51,8 +51,8 @@ for (const fn of ['serialization.ts', 'property-editor.ts', 'node-viewer.ts', 'g
     check(`${fn} uses NUMERIC_KEYS SSOT`, !hasHardcoded);
 }
 
-// 3. Schema & Docs Gate: every MPMDomain3D / MPMObject3D / MPMContactCoupler3D default has docs (unless display-only)
-for (const nt of ['MPMDomain3D', 'MPMObject3D', 'MPMContactCoupler3D']) {
+// 3. Schema & Docs Gate: every MPMDomain3D / MPMObject3D / MPMContactCoupler3D / SPHDomain3D / SPHObject3D default has docs (unless display-only)
+for (const nt of ['MPMDomain3D', 'MPMObject3D', 'MPMContactCoupler3D', 'SPHDomain3D', 'SPHObject3D']) {
     const defs = S.NODE_DEFAULT_PARAMETERS[nt] || {};
     for (const k of Object.keys(defs)) {
         if (S.DISPLAY_ONLY_KEYS.has(k)) continue;
@@ -104,8 +104,40 @@ for (const opt of PS.MPM_DISCRETE_OPTIONS.enable_dem_contact) {
     check(`enable_dem_contact '${opt}' -> boolean`, out.enable_dem_contact === (opt === 'Enabled'));
 }
 
+// 4b. Gamma-SPH 3D ALE Serialization Gate (meshless auto-bounds + drop-in MPMObject3D + SPHObject3D)
+function makeSphState(domOverrides = {}, withMesh = false) {
+    const nodes = [
+        { id: 'sph1', type: 'SPHDomain3D', x: 0, y: 0, parameters: { ...S.NODE_DEFAULT_PARAMETERS.SPHDomain3D, device: 'cpu', particle_spacing: 0.005, ...domOverrides } },
+        { id: 'sobj1', type: 'SPHObject3D', x: 0, y: 0, parameters: { ...S.NODE_DEFAULT_PARAMETERS.SPHObject3D, shape_type: 'Box', pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, size_x: 0.04, size_y: 0.04, size_z: 0.04, ale_mode_override: 'Eulerian' } },
+        { id: 'mobj1', type: 'MPMObject3D', x: 0, y: 0, parameters: { ...S.NODE_DEFAULT_PARAMETERS.MPMObject3D, shape_type: 'Sphere', pos_x: 0.1, pos_y: 0.0, pos_z: 0.0, radius: 0.02 } }
+    ];
+    const connections = [
+        { id: 'sc1', fromNode: 'sobj1', fromPort: 'out', toNode: 'sph1', toPort: 'objects' },
+        { id: 'sc2', fromNode: 'mobj1', fromPort: 'out', toNode: 'sph1', toPort: 'objects' }
+    ];
+    if (withMesh) {
+        nodes.unshift({ id: 'smesh1', type: 'DomainMesh3D', x: 0, y: 0, parameters: { xmin: -0.2, xmax: 0.3, ymin: -0.2, ymax: 0.2, zmin: -0.2, zmax: 0.2, cell_size: 0.01 } });
+        connections.unshift({ id: 'sc0', fromNode: 'smesh1', fromPort: 'out', toNode: 'sph1', toPort: 'mesh' });
+    }
+    return { nodes, connections };
+}
+
+for (const aleOpt of PS.SPH_DISCRETE_OPTIONS.ale_mode) {
+    const out = JSON.parse(SER.serializeForSolver(makeSphState({ ale_mode: aleOpt }, false), 'INIT_SPH_3D'));
+    check(`INIT_SPH_3D ale_mode '${aleOpt}' preserved`, out.ale_mode === aleOpt);
+    check(`INIT_SPH_3D meshless collects SPHObject3D + MPMObject3D`, Array.isArray(out.sph_objects) && out.sph_objects.length === 2);
+    check(`INIT_SPH_3D meshless auto-fits bounds`, typeof out.xmin === 'number' && out.xmax > out.xmin && out.cell_size > 0);
+}
+for (const precOpt of PS.SPH_DISCRETE_OPTIONS.precision) {
+    const out = JSON.parse(SER.serializeForSolver(makeSphState({ precision: precOpt, device: 'gpu', enable_gas_splitting: true }, true), 'INIT_SPH_3D'));
+    check(`INIT_SPH_3D precision '${precOpt}' precedence`, out.precision === precOpt && out.device === 'gpu');
+    check(`INIT_SPH_3D enable_gas_splitting boolean`, out.enable_gas_splitting === true);
+}
+
 // 5. End-to-End FE -> C++ BlastSolver Effective-Config Echo Gate (if BlastSolver binary exists)
-const solverBin = join(repoRoot, 'build', 'BlastSolver');
+const solverBin = existsSync(join(repoRoot, 'build', 'BlastSolver'))
+    ? join(repoRoot, 'build', 'BlastSolver')
+    : join(repoRoot, 'backend', 'build', 'BlastSolver');
 if (existsSync(solverBin)) {
     const cases = [
         {

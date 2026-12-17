@@ -138,9 +138,11 @@ add_library(BlastSolverCore STATIC
     backend/BlastSolver/cfd_solver_2d_amr.cpp
     # 2D MPM solver
     backend/BlastSolver/mpm_solver_2d.cpp
-    # 3D MPM & FSI solvers
+    # 3D MPM, Gamma-SPH ALE & FSI solvers
     backend/BlastSolver/mpm_solver_3d.cpp
     backend/BlastSolver/mpm_solver_3d_cuda.cu
+    backend/BlastSolver/sph_solver_3d.cpp
+    backend/BlastSolver/sph_solver_3d_cuda.cu
     backend/BlastSolver/fsi_coupler_3d.cpp
     backend/BlastSolver/coupling/DynamicHybridCoupler3D.cpp
     # 3D Hexahedral FEM solver
@@ -183,6 +185,7 @@ add_library(BlastSolverCore STATIC
 
 set_source_files_properties(
     backend/BlastSolver/mpm_solver_3d_cuda.cu
+    backend/BlastSolver/sph_solver_3d_cuda.cu
     backend/BlastSolver/fem_fsi_coupler_3d_cuda.cu
     backend/BlastSolver/fem_solver_3d_cuda.cu
     backend/BlastSolver/cfd_solver_2d_cuda.cu
@@ -279,6 +282,7 @@ add_executable(blast_verify
     backend/BlastSolver/verification/vv_fem_coupling_fixes.cpp
     backend/BlastSolver/verification/vv_nested_submesh.cpp
     backend/BlastSolver/verification/vv_mpm_gimp.cpp
+    backend/BlastSolver/verification/vv_sph_3d.cpp
 )
 target_include_directories(blast_verify PRIVATE
     backend/BlastSolver

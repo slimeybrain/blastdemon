@@ -12,6 +12,7 @@
 #include "blastpost/core/types.hpp"
 #include "blastpost/io/mesh_writer.hpp"
 #include "blastpost/pipeline/fem_mesh_pipeline.hpp"
+#include "blastpost/pipeline/fragment_pipeline.hpp"
 #include "blastpost/pipeline/surface_pipeline.hpp"
 
 namespace fs = std::filesystem;
@@ -23,16 +24,18 @@ void print_usage() {
   std::cout << R"(blastpost - Standalone Blast Demon VTU Post-Processing Utility (CUDA / OpenMP)
 
 Usage:
-  blastpost info     <input.vtu>
-  blastpost surface  <input.vtu | dir | glob...> [options]
-  blastpost points   <input.vtu | dir | glob...> [options]
-  blastpost fem-mesh <input.vtu | dir | glob...> [options]
+  blastpost info      <input.vtu>
+  blastpost surface   <input.vtu | dir | glob...> [options]
+  blastpost points    <input.vtu | dir | glob...> [options]
+  blastpost fem-mesh  <input.vtu | dir | glob...> [options]
+  blastpost fragments <input.vtu | dir | .pvd> [options]
 
 Subcommands:
   info      Inspect VTU point count, bounds, estimated particle spacing, arrays, and Material_IDs.
   surface   Reconstruct compact, Blender-ready surface meshes from MPM point clouds.
   points    Export filtered/strided MPM point clouds as compact binary PLY for Geometry Nodes.
   fem-mesh  Extract crisp exterior/fracture boundary meshes from FEM Hex8/Tet4 VTUs (+ free pinballs PLY).
+  fragments Isolate casing fragments from final-frame VTUs, compute mass/size distributions, and lay out flat-sheet histograms.
 
 Key Options (surface):
   --voxel-size <float>         Fixed voxel size in simulation units (meters). Recommended for animations.
@@ -42,6 +45,22 @@ Key Options (surface):
   --voxel-scale <float>        Voxel size multiplier on estimated dp when --voxel-size is omitted
   --radius-scale <float>       Kernel support radius multiplier on dp (default: 2.0)
   --iso <float>                SPH volume-fraction isosurface threshold (default: 0.5)
+
+Fragment Analysis Options (fragments):
+  --object-id <id,id,...>      Filter particles to specific ObjectID(s)
+  --material-id <id,id,...>    Filter particles to specific Material_ID(s)
+  --max-damage <float>         Exclude particles with Damage > threshold (default: 0.99)
+  --damage-field <name>        Field name for damage filtering (default: Damage)
+  --link-scale <float>         Spatial clustering linking radius = link_scale * dp (default: 1.6)
+  --link-radius <float>        Explicit clustering linking radius in meters (overrides --link-scale)
+  --min-particles <int>        Minimum particle count per valid fragment (default: 8)
+  --min-mass-g <float>         Minimum fragment mass in grams (default: 0, disabled)
+  --density <float>            Material density in kg/m^3 when Mass array absent (default: 7850)
+  --particle-mass <float>      Explicit per-particle mass override in kg
+  --bins <int>                 Number of mass histogram bins for flat-sheet layout (default: 6)
+  --bin-scale <mode>           linear (default) | log | quantile
+  --sheet-gap-scale <float>    Gap between fragments on flat sheet in units of dp (default: 6.0)
+  --final                      Explicitly select final frame when given a directory or .pvd
 
 Filtering & Clipping (surface & points):
   --min-density <float>        Exclude particles with Particle_Density < threshold
@@ -171,14 +190,15 @@ int main(int argc, char** argv) {
       return 0;
     }
 
-    if (subcmd != "surface" && subcmd != "points" && subcmd != "fem-mesh") {
+    if (subcmd != "surface" && subcmd != "points" && subcmd != "fem-mesh" && subcmd != "fragments") {
       throw std::runtime_error("Unknown subcommand '" + subcmd +
-                               "'. Expected 'info', 'surface', 'points', or 'fem-mesh'.");
+                               "'. Expected 'info', 'surface', 'points', 'fem-mesh', or 'fragments'.");
     }
 
     SurfaceOptions sopts;
     PointsOptions popts;
     FemMeshOptions fopts;
+    FragmentOptions frag_opts;
     QualityPreset preset = QualityPreset::Medium;
     bool method_set = false;
     bool vscale_set = false;
@@ -350,7 +370,52 @@ int main(int argc, char** argv) {
       } else if (arg == "--no-pinballs") {
         fopts.export_pinballs = false;
       } else if (arg == "--threads") {
-        sopts.threads = popts.threads = std::stoi(require_next(i, arg));
+        sopts.threads = popts.threads = frag_opts.threads = std::stoi(require_next(i, arg));
+      } else if (arg == "--object-id") {
+        for (const auto& s : split_csv(require_next(i, arg))) {
+          frag_opts.object_ids.push_back(std::stoi(s));
+        }
+      } else if (arg == "--material-id") {
+        for (const auto& s : split_csv(require_next(i, arg))) {
+          frag_opts.material_ids.push_back(std::stoi(s));
+        }
+      } else if (arg == "--max-damage") {
+        frag_opts.max_damage = std::stof(require_next(i, arg));
+      } else if (arg == "--damage-field") {
+        frag_opts.damage_field = require_next(i, arg);
+      } else if (arg == "--link-scale") {
+        frag_opts.link_scale = std::stof(require_next(i, arg));
+        if (frag_opts.link_scale <= 0.0f) throw std::runtime_error("--link-scale must be > 0");
+      } else if (arg == "--link-radius") {
+        float lr = std::stof(require_next(i, arg));
+        if (lr <= 0.0f) throw std::runtime_error("--link-radius must be > 0");
+        frag_opts.link_radius = lr;
+      } else if (arg == "--min-particles") {
+        frag_opts.min_particles = std::stoi(require_next(i, arg));
+        if (frag_opts.min_particles < 1) throw std::runtime_error("--min-particles must be >= 1");
+      } else if (arg == "--min-mass-g") {
+        frag_opts.min_mass_g = std::stof(require_next(i, arg));
+        if (frag_opts.min_mass_g < 0.0f) throw std::runtime_error("--min-mass-g must be >= 0");
+      } else if (arg == "--density") {
+        frag_opts.density = std::stof(require_next(i, arg));
+        if (frag_opts.density <= 0.0f) throw std::runtime_error("--density must be > 0");
+      } else if (arg == "--particle-mass") {
+        float pm = std::stof(require_next(i, arg));
+        if (pm <= 0.0f) throw std::runtime_error("--particle-mass must be > 0");
+        frag_opts.particle_mass = pm;
+      } else if (arg == "--bins") {
+        frag_opts.bins = std::stoi(require_next(i, arg));
+        if (frag_opts.bins < 1) throw std::runtime_error("--bins must be >= 1");
+      } else if (arg == "--bin-scale") {
+        std::string bs = require_next(i, arg);
+        if (bs == "linear") frag_opts.bin_scale = FragmentBinScale::Linear;
+        else if (bs == "log") frag_opts.bin_scale = FragmentBinScale::Log;
+        else if (bs == "quantile") frag_opts.bin_scale = FragmentBinScale::Quantile;
+        else throw std::runtime_error("Unknown --bin-scale '" + bs + "' (linear|log|quantile)");
+      } else if (arg == "--sheet-gap-scale") {
+        frag_opts.sheet_gap_scale = std::stof(require_next(i, arg));
+      } else if (arg == "--final") {
+        // Explicit final-frame flag (default behavior for fragments)
       } else if (!arg.empty() && arg[0] == '-') {
         throw std::runtime_error("Unknown option: " + arg);
       } else {
@@ -376,6 +441,18 @@ int main(int argc, char** argv) {
 
     if (subcmd == "surface") {
       run_surface_pipeline(inputs, output_arg, out_dir, sopts);
+    } else if (subcmd == "fragments") {
+      frag_opts.verbose = sopts.verbose;
+      frag_opts.min_density = sopts.min_density;
+      frag_opts.density_field = sopts.density_field;
+      frag_opts.particle_spacing = sopts.particle_spacing;
+      if (!sopts.color_by.empty()) frag_opts.color_by = sopts.color_by;
+      frag_opts.colormap = sopts.colormap;
+      frag_opts.scale = sopts.scale;
+      frag_opts.up_axis = sopts.up_axis;
+      frag_opts.formats = sopts.formats.empty() ? std::vector<MeshFormat>{sopts.format} : sopts.formats;
+      frag_opts.ascii = sopts.ascii;
+      run_fragments_pipeline(inputs, output_arg, out_dir, frag_opts);
     } else if (subcmd == "fem-mesh") {
       fopts.group_by = (sopts.group_by == "Material_ID" && !sopts.merge_groups) ? "Part_ID" : sopts.group_by;
       fopts.merge_groups = sopts.merge_groups;

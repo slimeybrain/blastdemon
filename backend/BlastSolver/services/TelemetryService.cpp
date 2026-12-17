@@ -1513,6 +1513,117 @@ void emit_telemetry_mpm_3d(double elapsed, bool is_terminated, int step, bool in
     global_async_telemetry.push(std::move(payload));
 }
 
+void emit_telemetry_sph_3d(double elapsed, bool is_terminated, int step, bool include_particles) {
+    if (!global_solver_sph_3d) return;
+
+    bool has_enabled_slices = false;
+    for (const auto& s : global_slices_3d) {
+        if (s.enabled) { has_enabled_slices = true; break; }
+    }
+    if (has_enabled_slices || include_particles) {
+        global_solver_sph_3d->syncToHost();
+    }
+    const double sim_time = global_solver_sph_3d->getSimTime();
+    const int sph_step = global_solver_sph_3d->getStepCount();
+    const int current_step = (step >= 0) ? step : sph_step;
+    const float dt = global_solver_sph_3d->getLastDt();
+    const float cfl = global_solver_sph_3d->getLastCFL();
+    const float v_max = global_solver_sph_3d->getMaxVelocity();
+    const size_t active_p = global_solver_sph_3d->getActiveParticleCount();
+    const size_t eroded_p = global_solver_sph_3d->getErodedParticleCount();
+    const size_t split_p  = global_solver_sph_3d->getSplitParticleCount();
+    const float avg_nbr   = global_solver_sph_3d->getAvgNeighbors();
+    const float max_hr    = global_solver_sph_3d->getMaxHRatio();
+
+    char log_buf[360];
+    snprintf(log_buf, sizeof(log_buf),
+             "Step %d | Time = %.4e s | dt = %.2e s | CFL = %.2f | v_max = %.1f m/s | Active = %zu (Eroded=%zu, Split=%zu) | AvgNbr = %.1f | Max(h/h0) = %.2f",
+             current_step, sim_time, dt, cfl, v_max, active_p, eroded_p, split_p, avg_nbr, max_hr);
+    emit_kernel_log("SYSTEM", log_buf, sim_time, "sph_3d", current_step);
+
+    auto payload = std::make_unique<TelemetryPayload>();
+    payload->type = TelemetryPayload::TYPE_3D;
+    payload->elapsed = (elapsed > 0.0) ? elapsed : sim_time;
+    payload->step = current_step;
+    payload->dt = dt;
+    payload->is_terminated = is_terminated;
+    payload->wallclock = 0.0;
+    payload->is_ideal_gas = false;
+
+    double ram_mb = 0.0, vram_mb = 0.0;
+    get_memory_breakdown(ram_mb, vram_mb);
+    populate_timing_payload(payload.get(), ram_mb, vram_mb);
+    payload->has_mpm_stats = true;
+    payload->mpm_active_particles = active_p;
+    payload->mpm_vram_total_mb = vram_mb;
+
+    const float xmin_val = global_solver_sph_3d->getXMin();
+    const float ymin_val = global_solver_sph_3d->getYMin();
+    const float zmin_val = global_solver_sph_3d->getZMin();
+    const float dx = global_solver_sph_3d->getDx();
+    const float dy = global_solver_sph_3d->getDy();
+    const float dz = global_solver_sph_3d->getDz();
+    const int nx = global_solver_sph_3d->getNx();
+    const int ny = global_solver_sph_3d->getNy();
+    const int nz = global_solver_sph_3d->getNz();
+    payload->xmin = xmin_val;
+    payload->ymin = ymin_val;
+    payload->zmin = zmin_val;
+    payload->dx = dx;
+    payload->nx = nx;
+    payload->ny = ny;
+    payload->nz = nz;
+
+    for (const auto& s : global_slices_3d) {
+        if (!s.enabled) continue;
+        TelemetryPayload::SlicePayload sp;
+        sp.axis = s.axis;
+        sp.offset = s.offset;
+        sp.stride = s.stride;
+        sp.xmin = xmin_val; sp.xmax = xmin_val + nx * dx;
+        sp.ymin = ymin_val; sp.ymax = ymin_val + ny * dy;
+        sp.zmin = zmin_val; sp.zmax = zmin_val + nz * dz;
+        sp.level = 0;
+        sp.is_submesh = false;
+
+        int res_u = nx, res_v = ny;
+        if (s.axis == "xz") { res_u = nx; res_v = nz; }
+        else if (s.axis == "yz") { res_u = ny; res_v = nz; }
+        sp.w = res_u;
+        sp.h = res_v;
+
+        std::vector<float> out_p, out_rho, out_vel, out_vm, out_dmg;
+        global_solver_sph_3d->extractSlice3D(s.axis, s.offset, res_u, res_v, out_p, out_rho, out_vel, out_vm, out_dmg);
+        const std::string req_qty = (!s.quantities.empty()) ? s.quantities[0] : "von_mises";
+        if (req_qty == "pressure" || req_qty == "p") sp.data = std::move(out_p);
+        else if (req_qty == "density" || req_qty == "rho") sp.data = std::move(out_rho);
+        else if (req_qty == "velocity" || req_qty == "vel") sp.data = std::move(out_vel);
+        else if (req_qty == "damage" || req_qty == "dmg") sp.data = std::move(out_dmg);
+        else sp.data = std::move(out_vm);
+        payload->slices.push_back(std::move(sp));
+    }
+
+    if (include_particles) {
+        auto sn = global_solver_sph_3d->extractVTKSnapshot();
+        const size_t total = static_cast<size_t>(sn.num_particles);
+        constexpr size_t kMaxDefaultVisualParticles = 500000;
+        size_t stride = 1;
+        const int user_stride = global_mpm_particle_stride.load();
+        if (user_stride > 1) stride = static_cast<size_t>(user_stride);
+        else if (total > kMaxDefaultVisualParticles) stride = (total + kMaxDefaultVisualParticles - 1) / kMaxDefaultVisualParticles;
+        payload->mpm_particles.reserve(((total + stride - 1) / stride) * 8);
+        for (size_t i = 0; i < total; i += stride) {
+            appendCompactMPMParticle(payload->mpm_particles,
+                sn.points[3*i], sn.points[3*i+1], sn.points[3*i+2],
+                sn.vel[3*i], sn.vel[3*i+1], sn.vel[3*i+2],
+                sn.von_mises[i], sn.pressure[i], sn.ep_bar[i], 7850.0f,
+                sn.damage[i], sn.damage[i] >= 0.99f, sn.obj_id[i], 0);
+        }
+    }
+
+    global_async_telemetry.push(std::move(payload));
+}
+
 void emit_telemetry_fem_3d(double elapsed, bool is_terminated, int step, bool include_mpm_particles) {
     std::string m_id = global_model_id.empty() ? "default_fem" : global_model_id;
 

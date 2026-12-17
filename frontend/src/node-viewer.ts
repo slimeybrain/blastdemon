@@ -1,6 +1,6 @@
 import { NUMERIC_KEYS } from './param-schema.js';
 import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getTelemetryHeader, syncMPMMaterialParameters, formatMaterialSummary, getCompatibleMaterialsForNode, resolveResourcePath, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS } from './state-manager.js';
-import { Node, NodeType, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Node, NodeType, isDomainMesh3DNode, isDomainMesh2DNode, isModelSphContext } from './types.js';
 import { PropertyEditor } from './property-editor.js';
 import { HostFileBrowserModal, FileFilterPreset, showRecentFoldersQuickMenu, recordRecentFolder } from './host-file-browser.js';
 import { Telemetry3DViewport } from './telemetry-3d-viewport.js';
@@ -1696,8 +1696,8 @@ export class NodeViewer {
         const conn = state?.connections.find(c => c.toNode === node.id);
         const sourceNode = conn ? state?.nodes.find(n => n.id === conn.fromNode) : null;
         const is3D = sourceNode 
-            ? (sourceNode.type === 'CFDSolver3D' || sourceNode.type === 'MarineHarbourDomain' || sourceNode.type === 'FEMDomain3D' || sourceNode.type === 'MPMDomain3D' || sourceNode.type === 'FSICoupler3D' || sourceNode.type === 'FEMFSICoupler3D') 
-            : (state?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || isDomainMesh3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'MPMDomain3D') ?? false);
+            ? (sourceNode.type === 'CFDSolver3D' || sourceNode.type === 'MarineHarbourDomain' || sourceNode.type === 'FEMDomain3D' || sourceNode.type === 'MPMDomain3D' || sourceNode.type === 'SPHDomain3D' || sourceNode.type === 'FSICoupler3D' || sourceNode.type === 'FEMFSICoupler3D') 
+            : (state?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || isDomainMesh3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D') ?? false);
 
         let isCoupledModel = false;
         const allModels = this.stateManager.getAllModels();
@@ -1782,7 +1782,8 @@ export class NodeViewer {
             }
             // DetonatorLocation and DetonatorLocation3D are separate nodes now, showing correct properties
 
-            const paramInfo = getParameterInfo(key, node.type);
+            const isSphCtx = isModelSphContext(this.stateManager.getActiveModel()?.nodes);
+            const paramInfo = getParameterInfo(key, node.type, isSphCtx);
             const label = document.createElement('label');
             label.style.fontSize = 'var(--font-sm)';
             label.style.color = '#888';
@@ -1812,11 +1813,11 @@ export class NodeViewer {
             const infoBtn = label.querySelector('.param-info-btn') as HTMLElement;
             if (infoBtn) {
                 infoBtn.addEventListener('mouseenter', (e) => {
-                    showParameterPopover(infoBtn, key, node.type, e);
+                    showParameterPopover(infoBtn, key, node.type, e, isSphCtx);
                 });
                 infoBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    showParameterPopover(infoBtn, key, node.type, e);
+                    showParameterPopover(infoBtn, key, node.type, e, isSphCtx);
                 });
             }
             grid.appendChild(label);
@@ -1838,7 +1839,7 @@ export class NodeViewer {
             meshInfoDiv.innerHTML = getMeshDisplayHTML(node, simState ?? undefined);
             this.container.appendChild(meshInfoDiv);
         }
-        if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D' || node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
+        if (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D' || node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'MPMDomain2D') {
             const mpmInfoDiv = document.createElement('div');
             mpmInfoDiv.style.marginTop = '15px';
             mpmInfoDiv.innerHTML = getMPMDisplayHTML(node, simState ?? undefined);
@@ -3244,8 +3245,13 @@ export class NodeViewer {
             'bc_z_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'bc_z_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Sticky', 'FreeSlip', 'Lysmer'],
             'coordinate_system': ['Axisymmetric', 'Cartesian'],
-            'device': ['cpu', 'cuda'],
-            'precision': ['double', 'single'],
+            'device': node.type === 'SPHDomain3D' || node.type === 'MPMDomain3D' ? ['gpu', 'cpu'] : ['cpu', 'cuda'],
+            'precision': node.type === 'SPHDomain3D' ? ['FP32', 'FP64'] : ['double', 'single'],
+            'kernel_type': ['Wendland C2', 'Cubic Spline', 'Wendland C4'],
+            'gradient_correction': ['Randles-Libersky', 'None'],
+            'time_integrator': ['Symplectic Leapfrog', 'SSP-RK2', 'SSP-RK3'],
+            'ale_mode': ['ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'],
+            'ale_mode_override': ['Inherit', 'ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'],
             'integration_scheme': ['OnePointFB', 'OnePointKF', 'FullGauss8', 'SelectiveReduced'],
             'hourglass_model': ['FlanaganBelytschkoStiffness', 'FlanaganBelytschkoViscous', 'KosloffFrazier'],
             'contact_search_method': ['Hierarchical Octave Hash Grid', 'Linear BVH (Morton Code)', 'Element Pinball (Eroding Self-Contact)'],
@@ -3263,17 +3269,18 @@ export class NodeViewer {
             'seabed_mesh_type': ['Pure_FV', 'Hybrid_MPM_Crater_FEM_FarField', 'Full_Domain_MPM', 'Local_Crater_MPM', 'Pure_Hex8_FEM', 'Pure_MPM'],
             'water_discretization_mode': ['Pure_FV', 'LPTP_Phase_Tracking_Sleeve', 'Full_Column_LPTP_Cylinder'],
             'init_mode': (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain') ? ['From1D', 'From2D', 'From3D', 'Multi-Material JWL', 'Ideal Gas', 'Hydrostatic_Stratified_3D'] : (node.type === 'CFDSolver' ? ['Multi-Material JWL', 'Ideal Gas'] : ['From1D', 'Multi-Material JWL', 'Ideal Gas']),
-            'flux_scheme': ['AUSM+', 'Rusanov'],
+            'flux_scheme': node.type === 'SPHDomain3D' ? ['Gamma-Riemann HLLC', 'Acoustic Riemann', 'Monaghan AV'] : ['AUSM+', 'Rusanov'],
             'spatial_order': ['1', '2', '3'],
             'temporal_order': ['1', '2', '3'],
             'plot_stride': ['1', '2', '5', '10', '20', '50', '100'],
             'charge_shape': chargeShapeOptions,
             'material_type': ['Air', 'JWL Charge', 'Ideal Gas Charge'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
-            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
-            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
+            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
+            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
             'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
             'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
+            ...(node.type === 'Material' ? { 'enable_gas_splitting': ['Default', 'Enabled', 'Disabled'] } : {}),
             'mpm_formulation': (node.type === 'Material')
                 ? ['Default', 'Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)']
                 : ['Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)'],
@@ -3285,8 +3292,8 @@ export class NodeViewer {
             'coupler_mode': ['Bonded (Single-Velocity)', 'Independent (Bardenhagen)'],
             'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
             'dem_contact_mode': ['Gas-Solid Only', 'Ballistic Impacts & Gas', 'All Dynamic Contacts'],
-            'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
-            'shape_type': node.type === 'FEMObject3D' ? ['Box', 'Cylinder', 'Plate', 'STL', 'LS-DYNA File'] : (node.type === 'MPMObject3D' ? ['Box', 'Sphere', 'Cylinder', 'STL'] : ['Rectangle', 'Circle']),
+            'voxelization_method': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D') ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
+            'shape_type': node.type === 'FEMObject3D' ? ['Box', 'Cylinder', 'Plate', 'STL', 'LS-DYNA File'] : ((node.type === 'MPMObject3D' || node.type === 'SPHObject3D') ? ['Box', 'Sphere', 'Cylinder', 'STL'] : ['Rectangle', 'Circle']),
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'erosion_source': ['Inherit Material', 'Override Object'],
             'coupling_mode': ['TwoWay_Full', 'OneWay_CFD_to_MPM', 'Disabled'],
@@ -3547,7 +3554,7 @@ export class NodeViewer {
             return select;
         }
 
-        if (key === 'target_domain' && (node.type === 'MPMObject2D' || node.type === 'MPMObject3D' || node.type === 'FEMObject3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D' || node.type === 'LSDynaImporter3D')) {
+        if (key === 'target_domain' && (node.type === 'MPMObject2D' || node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'FEMObject3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D' || node.type === 'LSDynaImporter3D')) {
             const select = document.createElement('select');
             select.style.width = '100%';
             select.style.background = '#252526';
@@ -3569,7 +3576,7 @@ export class NodeViewer {
             const targetDomains = candidateNodes.filter(n => isFEMChild
                 ? ['FEMDomain3D', 'MarineHarbourDomain'].includes(n.type)
                 : (is3D
-                    ? ['MPMDomain3D', 'MPMContactCoupler3D', 'MarineHarbourDomain', 'CFDSolver3D'].includes(n.type)
+                    ? ['MPMDomain3D', 'SPHDomain3D', 'MPMContactCoupler3D', 'MarineHarbourDomain', 'CFDSolver3D'].includes(n.type)
                     : ['MPMDomain2D', 'CFDSolver2D'].includes(n.type)));
 
             let currentDomainId = node.parameters['target_domain'] || '';
@@ -3651,7 +3658,7 @@ export class NodeViewer {
                 if (node.type === 'Charge2D') return n.type === 'CFDSolver2D';
                 if (node.type === 'Charge3D') return n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain';
                 const is3D = node.type === 'DetonatorLocation3D' || node.type === 'TriggerLocation3D';
-                return is3D ? ['MPMDomain3D', 'CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(n.type) : ['MPMDomain2D', 'CFDSolver2D', 'CFDSolver'].includes(n.type);
+                return is3D ? ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(n.type) : ['MPMDomain2D', 'CFDSolver2D', 'CFDSolver'].includes(n.type);
             });
 
             const targetPort = isCharge ? 'charge' : 'detonator';
@@ -4695,8 +4702,8 @@ export class NodeViewer {
             else if (updates[key] === 'Pure MPM') updates[key] = 'Pure_MPM';
         }
 
-        const isDynamicCfl = (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') && key === 'cfl';
-        const isDynamicEndtime = (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') && key === 'endtime';
+        const isDynamicCfl = (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') && key === 'cfl';
+        const isDynamicEndtime = (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') && key === 'endtime';
 
         if (NON_PHYSICAL_NODE_TYPES.has(node.type) || DISPLAY_ONLY_KEYS.has(key) || isDynamicCfl || isDynamicEndtime) {
             this.stateManager.updateNodeParametersInPlace(node.id, updates);
@@ -4720,7 +4727,8 @@ export class NodeViewer {
                     }
                 }
                 let scope = "1d";
-                if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = "3d";
+                if (node.type === 'SPHDomain3D') scope = "sph_3d";
+                else if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = "3d";
                 else if (node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D' || node.type === 'FSICoupler2D') scope = "2d";
                 if (isDynamicCfl) {
                     net.send({

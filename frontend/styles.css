@@ -2779,7 +2779,7 @@ canvas {
 /* Viewport Colorbar Glassmorphism Styling */
 .viewport-colorbars-container {
     position: absolute !important;
-    z-index: 1000 !important;
+    z-index: 12;
     pointer-events: none !important;
 }
 

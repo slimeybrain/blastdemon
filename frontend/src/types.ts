@@ -1,4 +1,4 @@
-export type NodeType = 'DomainMesh' | 'Material' | 'Charge1D' | 'Charge2D' | 'ThePainter' | 'CFDSolver' | 'TelemetryText' | 'TelemetryGraph' | 'DomainMesh2D' | 'SparseDomainMesh2D' | 'DetonatorLocation' | 'TriggerLocation' | 'RemapNode' | 'Remap1DTo2DNode' | 'Remap1DTo3DNode' | 'Remap2DTo3DNode' | 'Remap3DTo3DNode' | 'CFDSolver2D' | 'TelemetryContour' | 'VTKOutput' | 'HardwareConfig' | 'VirtualGauges' | 'VirtualGauges3D' | 'DomainMesh3D' | 'SparseDomainMesh3D' | 'Charge3D' | 'CFDSolver3D' | 'Telemetry3DViewport' | 'DetonatorLocation3D' | 'TriggerLocation3D' | 'STLGeometry' | 'PrimitiveGeometry3D' | 'Obstacle3D' | 'Obstacle' | 'MPMDomain2D' | 'MPMObject2D' | 'FSICoupler2D' | 'MPMDomain3D' | 'MPMObject3D' | 'MPMContactCoupler3D' | 'FSICoupler3D' | 'FEMDomain3D' | 'FEMObject3D' | 'FEMBeam3D' | 'FEMRebar3D' | 'LSDynaImporter3D' | 'FEMFSICoupler3D' | 'MarineHarbourDomain';
+export type NodeType = 'DomainMesh' | 'Material' | 'Charge1D' | 'Charge2D' | 'ThePainter' | 'CFDSolver' | 'TelemetryText' | 'TelemetryGraph' | 'DomainMesh2D' | 'SparseDomainMesh2D' | 'DetonatorLocation' | 'TriggerLocation' | 'RemapNode' | 'Remap1DTo2DNode' | 'Remap1DTo3DNode' | 'Remap2DTo3DNode' | 'Remap3DTo3DNode' | 'CFDSolver2D' | 'TelemetryContour' | 'VTKOutput' | 'HardwareConfig' | 'VirtualGauges' | 'VirtualGauges3D' | 'DomainMesh3D' | 'SparseDomainMesh3D' | 'Charge3D' | 'CFDSolver3D' | 'Telemetry3DViewport' | 'DetonatorLocation3D' | 'TriggerLocation3D' | 'STLGeometry' | 'PrimitiveGeometry3D' | 'Obstacle3D' | 'Obstacle' | 'MPMDomain2D' | 'MPMObject2D' | 'FSICoupler2D' | 'MPMDomain3D' | 'MPMObject3D' | 'MPMContactCoupler3D' | 'FSICoupler3D' | 'FEMDomain3D' | 'FEMObject3D' | 'FEMBeam3D' | 'FEMRebar3D' | 'LSDynaImporter3D' | 'FEMFSICoupler3D' | 'MarineHarbourDomain' | 'SPHDomain3D' | 'SPHObject3D';
 
 export function isDomainMesh3DNode(type?: string | null): boolean {
     return type === 'DomainMesh3D' || type === 'SparseDomainMesh3D';
@@ -10,6 +10,58 @@ export function isDomainMesh2DNode(type?: string | null): boolean {
 
 export function isRemapNodeType(type?: string | null): boolean {
     return type === 'RemapNode' || type === 'Remap1DTo2DNode' || type === 'Remap1DTo3DNode' || type === 'Remap2DTo3DNode' || type === 'Remap3DTo3DNode';
+}
+
+export function isParticleDomain3DNode(type?: string | null): boolean {
+    return type === 'MPMDomain3D' || type === 'SPHDomain3D';
+}
+
+export function isParticleObject3DNode(type?: string | null): boolean {
+    return type === 'MPMObject3D' || type === 'SPHObject3D';
+}
+
+export type ParticleSolverMode = 'mpm' | 'sph';
+
+/**
+ * Returns true when the given model node list is operating in 3D γ-SPH mode
+ * (an `SPHDomain3D` is present, or an `SPHObject3D` is present without an `MPMDomain3D`).
+ */
+export function isModelSphContext(
+    nodes?: ReadonlyArray<{ type?: string | null }> | null
+): boolean {
+    if (!nodes || nodes.length === 0) return false;
+    if (nodes.some(n => n.type === 'SPHDomain3D')) return true;
+    return nodes.some(n => n.type === 'SPHObject3D') && !nodes.some(n => n.type === 'MPMDomain3D');
+}
+
+/**
+ * Resolves the active particle solver mode (`'sph'` vs `'mpm'`) for a specific node
+ * or model-wide UI widget, taking explicit node types, direct domain connections,
+ * and model-level domain presence into account.
+ */
+export function resolveParticleSolverMode(
+    nodes?: ReadonlyArray<{ id?: string; type?: string | null }> | null,
+    node?: { id?: string; type?: string | null } | null,
+    connections?: ReadonlyArray<{ fromNode: string; toNode: string }> | null
+): ParticleSolverMode {
+    if (node) {
+        if (node.type === 'SPHDomain3D' || node.type === 'SPHObject3D') return 'sph';
+        if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D' || node.type === 'MPMObject2D') return 'mpm';
+        if (node.type === 'MPMObject3D' && node.id && nodes && connections) {
+            for (const c of connections) {
+                if (c.fromNode === node.id) {
+                    const target = nodes.find(n => n.id === c.toNode);
+                    if (target?.type === 'SPHDomain3D') return 'sph';
+                    if (target?.type === 'MPMDomain3D' || target?.type === 'MPMContactCoupler3D') return 'mpm';
+                }
+            }
+        }
+    }
+    return isModelSphContext(nodes) ? 'sph' : 'mpm';
+}
+
+export function getParticleSolverLabel(mode: ParticleSolverMode): 'γ-SPH' | 'MPM' {
+    return mode === 'sph' ? 'γ-SPH' : 'MPM';
 }
 
 

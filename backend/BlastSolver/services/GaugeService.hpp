@@ -56,6 +56,7 @@ void record_gauges_1d(double t);
 void record_gauges_2d(double t);
 void record_gauges_3d(double t);
 void record_gauges_fem_3d(double t);
+void record_gauges_sph_3d(double t);
 void flush_solver_gauges_locked();
 void flush_solver_gauges();
 void write_gauge_files();

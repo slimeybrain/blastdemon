@@ -132,6 +132,10 @@ std::atomic<bool> sim_mpm_3d_running{false};
 std::atomic<bool> sim_mpm_3d_paused{false};
 std::atomic<bool> sim_mpm_3d_terminate{false};
 
+std::atomic<bool> sim_sph_3d_running{false};
+std::atomic<bool> sim_sph_3d_paused{false};
+std::atomic<bool> sim_sph_3d_terminate{false};
+
 std::atomic<bool> sim_fem_3d_running{false};
 std::atomic<bool> sim_fem_3d_paused{false};
 std::atomic<bool> sim_fem_3d_terminate{false};
@@ -202,6 +206,14 @@ std::atomic<float> global_cfl_mpm_3d{0.6f};
 std::atomic<double> global_endtime_mpm_3d{1.0};
 std::atomic<double> global_refresh_rate_mpm_3d{0.5};
 
+// 3D Gamma-SPH ALE State
+std::unique_ptr<Blast::ISPHSolver3DBase> global_solver_sph_3d = nullptr;
+std::atomic<bool> global_exec_until_end_sph_3d{false};
+std::atomic<int> global_target_steps_sph_3d{0};
+std::atomic<float> global_cfl_sph_3d{0.40f};
+std::atomic<double> global_endtime_sph_3d{1.0};
+std::atomic<double> global_refresh_rate_sph_3d{0.5};
+
 // 3D FEM State
 std::unordered_map<std::string, std::unique_ptr<Blast::FEMSolver3D<float>>> global_fem_solvers_float;
 std::unordered_map<std::string, std::unique_ptr<Blast::FEMSolver3D<double>>> global_fem_solvers_double;
@@ -253,6 +265,7 @@ std::atomic<double> global_last_vtk_time_fsi_2d{0.0};
 std::atomic<double> global_last_vtk_time_fsi_3d{0.0};
 std::atomic<double> global_last_vtk_time_fem_fsi_3d{0.0};
 std::atomic<double> global_last_vtk_time_mpm_3d{0.0};
+std::atomic<double> global_last_vtk_time_sph_3d{0.0};
 std::atomic<double> global_last_vtk_time_fem_3d{0.0};
 
 void reset_timing_metrics() {

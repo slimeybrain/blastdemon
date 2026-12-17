@@ -9,7 +9,12 @@ export interface MPMParticleData3D {
     plasticStrain: number;
     density: number;
     pressure: number;
+    damage?: number;
+    temperature?: number;
+    velocity?: number;
 }
+
+export type SPHParticleData3D = MPMParticleData3D;
 
 export interface MPMGridContour3D {
     nx: number;
@@ -83,22 +88,40 @@ export class MPMRenderer3D {
     }
 
     /**
-     * Convert an array of 3D MPM particles into packed Float32 vertex position + color buffer.
+     * Convert an array of 3D MPM / γ-SPH particles into packed Float32 vertex position + color buffer.
      * Output layout: [x, y, z, r, g, b] per particle (6 floats per vertex).
      */
     public generateParticlePointCloudBuffer(
         particles: MPMParticleData3D[],
-        scalarKey: keyof MPMParticleData3D = 'vonMises',
+        scalarKey: keyof MPMParticleData3D | string = 'vonMises',
         minVal: number = 0.0,
         maxVal: number = 500.0e6
     ): Float32Array {
         const numParticles = particles.length;
         const out = new Float32Array(numParticles * 6);
         const range = Math.max(1.0e-9, maxVal - minVal);
+        const keyLower = String(scalarKey).toLowerCase();
 
         for (let i = 0; i < numParticles; i++) {
             const p = particles[i];
-            const val = Number(p[scalarKey] ?? 0);
+            let val = 0;
+            if (keyLower === 'velocity' || keyLower === 'speed') {
+                val = p.velocity !== undefined ? Number(p.velocity) : Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+            } else if (keyLower === 'vonmises' || keyLower === 'vonmisesstress' || keyLower === 'von_mises') {
+                val = Number(p.vonMises ?? 0);
+            } else if (keyLower === 'plasticstrain' || keyLower === 'plastic_strain') {
+                val = Number(p.plasticStrain ?? 0);
+            } else if (keyLower === 'pressure') {
+                val = Number(p.pressure ?? 0);
+            } else if (keyLower === 'density') {
+                val = Number(p.density ?? 0);
+            } else if (keyLower === 'damage') {
+                val = Number(p.damage ?? 0);
+            } else if (keyLower === 'temperature' || keyLower === 'temp') {
+                val = Number(p.temperature ?? 293.0);
+            } else {
+                val = Number((p as any)[scalarKey] ?? 0);
+            }
             const normVal = (val - minVal) / range;
             const [r, g, b] = this.sampleColormap(normVal);
 
@@ -114,3 +137,5 @@ export class MPMRenderer3D {
         return out;
     }
 }
+
+export const SPHRenderer3D = MPMRenderer3D;

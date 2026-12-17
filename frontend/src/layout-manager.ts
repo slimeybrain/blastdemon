@@ -1,5 +1,5 @@
 import { StateManager } from './state-manager.js';
-import { LayoutNode, SplitNode, PanelNode, SimulationState, PanelType, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { LayoutNode, SplitNode, PanelNode, SimulationState, PanelType, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode } from './types.js';
 import { GraphRenderer } from './graph-renderer.js';
 import { PropertyEditor } from './property-editor.js';
 import { NodeViewer } from './node-viewer.js';
@@ -838,7 +838,7 @@ export class LayoutManager {
                 if (node.panelType === 'TELEMETRY_3D') {
                     // Offer models as choices so panels work without a canvas Telemetry3DViewport node
                     const allModels = this.stateManager.getWorkspaceModels();
-                    const has3DModels = allModels.some(m => m.nodes.some(n => n.type === 'CFDSolver3D'));
+                    const is3DModel = (m: any) => m.nodes.some((n: any) => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D');
 
                     if (targetNodes.length > 0) {
                         // Prefer canvas Telemetry3DViewport nodes if they exist
@@ -852,7 +852,7 @@ export class LayoutManager {
                     }
 
                     // Always also list 3D models by name for direct binding
-                    allModels.filter(m => m.nodes.some(n => n.type === 'CFDSolver3D')).forEach(m => {
+                    allModels.filter(m => is3DModel(m)).forEach(m => {
                         const opt = document.createElement('option');
                         opt.value = m.id;  // store model ID
                         opt.textContent = `📦 ${m.name || m.id.slice(-6)}`;
@@ -1266,10 +1266,11 @@ export class LayoutManager {
                 };
                 if (activeWs) collectClaimedModels(activeWs.layout);
 
-                let unclaimedModel = (activeModel && activeModel.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'FSICoupler3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D') && !claimedModelIds.has(activeModel.id)) ? activeModel : null;
+                const is3DSolverOrDomain = (n: any) => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'FSICoupler3D' || isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D';
+                let unclaimedModel = (activeModel && activeModel.nodes.some(is3DSolverOrDomain) && !claimedModelIds.has(activeModel.id)) ? activeModel : null;
                 if (!unclaimedModel) {
                     unclaimedModel = allModels.find(m =>
-                        m.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'FSICoupler3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D') && !claimedModelIds.has(m.id)
+                        m.nodes.some(is3DSolverOrDomain) && !claimedModelIds.has(m.id)
                     ) || null;
                 }
                 if (unclaimedModel) {
@@ -1686,6 +1687,10 @@ const NODE_ICONS: Record<string, string> = {
     'VirtualGauges': '⏱️',
     'MPMDomain2D': '🧱',
     'MPMObject2D': '🟥',
+    'MPMDomain3D': '🧱',
+    'MPMObject3D': '🟥',
+    'SPHDomain3D': '🟣',
+    'SPHObject3D': '🔮',
     'FSICoupler2D': '🔗'
 };
 
@@ -3581,17 +3586,21 @@ class CompareModelsComponent {
                 }
             } else {
                 // Virtual Gauges Mode
-                const gaugesNode = model.nodes.find(n => n.type === 'VirtualGauges');
+                const gaugesNode = model.nodes.find(n => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D')
+                    || model.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
                 if (!gaugesNode) return;
                 
-                const history = this.stateManager.getTelemetry(gaugesNode.id);
+                let history = this.stateManager.getTelemetry(gaugesNode.id) || this.stateManager.getTelemetry(`${model.id}-gauges`);
+                if (history && (history.gauges_history || Array.isArray(history)) && (!history.times || !history.values)) {
+                    history = this.stateManager.normalizeGaugesTelemetry(history);
+                }
                 if (history && history.times && history.values && history.times.length > 0) {
                     const times = history.times;
                     const values = history.values;
                     const gaugesList = gaugesNode.parameters?.gauges || [];
                     
-                    gaugesList.filter((g: any) => g.plot !== false).forEach((g: any) => {
-                        const gData = values[g.id || g.name];
+                    gaugesList.filter((g: any) => g.plot !== false).forEach((g: any, gIdx: number) => {
+                        const gData = values[g.id || g.name] || values[gIdx] || values[String(gIdx)] || values[`G${gIdx + 1}`];
                         if (gData && gData[this.selectedChannel]) {
                             const yVals = gData[this.selectedChannel];
                             for (let i = 0; i < times.length; i++) {
@@ -3704,17 +3713,21 @@ class CompareModelsComponent {
                 }
             } else {
                 // Virtual Gauges Mode
-                const gaugesNode = model.nodes.find(n => n.type === 'VirtualGauges');
+                const gaugesNode = model.nodes.find(n => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D')
+                    || model.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
                 if (!gaugesNode) return;
                 
-                const history = this.stateManager.getTelemetry(gaugesNode.id);
+                let history = this.stateManager.getTelemetry(gaugesNode.id) || this.stateManager.getTelemetry(`${model.id}-gauges`);
+                if (history && (history.gauges_history || Array.isArray(history)) && (!history.times || !history.values)) {
+                    history = this.stateManager.normalizeGaugesTelemetry(history);
+                }
                 if (history && history.times && history.values && history.times.length > 0) {
                     const times = history.times;
                     const values = history.values;
                     const gaugesList = gaugesNode.parameters?.gauges || [];
                     
-                    gaugesList.filter((g: any) => g.plot !== false).forEach((g: any) => {
-                        const gData = values[g.id || g.name];
+                    gaugesList.filter((g: any) => g.plot !== false).forEach((g: any, gIdx: number) => {
+                        const gData = values[g.id || g.name] || values[gIdx] || values[String(gIdx)] || values[`G${gIdx + 1}`];
                         if (gData && gData[this.selectedChannel]) {
                             const yVals = gData[this.selectedChannel];
                             const xPoints = new Float32Array(times.length);

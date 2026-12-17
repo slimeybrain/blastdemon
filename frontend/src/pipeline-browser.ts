@@ -6,7 +6,8 @@
 
 import { StateManager, prepareModelSavePayload, resolveResourcePath, getSliceAxisLabel, isExplosiveMaterialNode, isSeabedMaterialNode, isWaterMaterialNode, isSolidMaterialNode, resolveFEMCounts, resolveMPMCounts, resolveMeshCounts, getLSDynaDeckMeta, getMaterialPresetDiff, resolveNodeEffectiveTransferScheme, parseParamBool } from './state-manager.js';
 import { describeResolvedTransferScheme } from './transfer-scheme.js';
-import { Model, Node, NodeType, SimulationStatus, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Model, Node, NodeType, SimulationStatus, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode, isModelSphContext, resolveParticleSolverMode } from './types.js';
+import { SPH_DISCRETE_OPTIONS } from './param-schema.js';
 import { PlatformBridge } from './PlatformBridge.js';
 import { CustomDialog } from './custom-dialog.js';
 import { HostFileBrowserModal, showRecentFoldersQuickMenu, recordRecentFolder } from './host-file-browser.js';
@@ -62,7 +63,7 @@ const CATEGORIES: EntityCategory[] = [
         label: 'Physics Solvers & Kernels',
         icon: '⚡',
         color: '#ba68c8',
-        types: ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'FEMDomain3D', 'MarineHarbourDomain']
+        types: ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'MarineHarbourDomain']
     },
     {
         id: 'geometry',
@@ -76,7 +77,7 @@ const CATEGORIES: EntityCategory[] = [
         label: 'Structural Bodies & Parts',
         icon: '🏗️',
         color: '#ffd54f',
-        types: ['MPMObject2D', 'MPMObject3D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D']
+        types: ['MPMObject2D', 'MPMObject3D', 'SPHObject3D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D']
     },
     {
         id: 'couplers',
@@ -963,7 +964,7 @@ export class PipelineBrowser {
                 return { key: 'k_file', isFolder: false, label: 'LS-DYNA Deck', extensions: ['.k', '.key', '.dyn'], filterLabel: 'LS-DYNA Keyword Files (*.k, *.key, *.dyn)' };
             }
         }
-        if (node.type === 'MPMObject3D' && p.shape_type === 'STL') {
+        if (isParticleObject3DNode(node.type) && p.shape_type === 'STL') {
             return { key: 'stl_file', isFolder: false, label: 'STL Mesh', extensions: ['.stl'], filterLabel: 'STL Mesh Files (*.stl)' };
         }
         if (node.type === 'VTKOutput') {
@@ -1052,6 +1053,7 @@ export class PipelineBrowser {
         if (model.nodes.some(n => n.type === 'FEMFSICoupler3D')) return { label: 'FEM-FSI 3D', color: '#f59e0b' };
         if (model.nodes.some(n => n.type === 'FEMDomain3D')) return { label: 'FEM 3D', color: '#ec4899' };
         if (model.nodes.some(n => n.type === 'FSICoupler3D')) return { label: 'FSI 3D', color: '#f59e0b' };
+        if (model.nodes.some(n => n.type === 'SPHDomain3D')) return { label: 'γ-SPH 3D', color: '#06b6d4' };
         if (model.nodes.some(n => n.type === 'MPMDomain3D')) return { label: 'MPM 3D', color: '#10b981' };
         if (model.nodes.some(n => n.type === 'CFDSolver3D')) return { label: 'CFD 3D', color: '#8b5cf6' };
         if (model.nodes.some(n => n.type === 'FSICoupler2D')) return { label: 'FSI 2D', color: '#f59e0b' };
@@ -1350,9 +1352,26 @@ export class PipelineBrowser {
         }
         actionDeck.appendChild(playPauseBtn);
 
-        // 1-Click Clone MPM 3D -> Voxelised GPU FEM (Element Pinball) button on Model Header
+        // 1-Click Clone MPM 3D -> Voxelised GPU FEM (Element Pinball) & Swap MPM 3D <-> γ-SPH 3D buttons on Model Header
         const mpmDom = model.nodes.find(n => n.type === 'MPMDomain3D');
         if (mpmDom) {
+            const toSphBtn = document.createElement('button');
+            toSphBtn.className = 'pipeline-model-rename-btn';
+            toSphBtn.style.padding = '1px 6px';
+            toSphBtn.style.fontSize = '10px';
+            toSphBtn.style.fontWeight = '600';
+            toSphBtn.style.color = '#38bdf8';
+            toSphBtn.style.border = '1px solid rgba(56, 189, 248, 0.45)';
+            toSphBtn.style.background = 'rgba(56, 189, 248, 0.14)';
+            toSphBtn.style.borderRadius = '4px';
+            toSphBtn.textContent = '💧 → γ-SPH';
+            toSphBtn.title = 'Switch to γ-SPH 3D in-place (preserves all bodies, materials, meshes, detonators, gauges, and BCs)';
+            toSphBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.convertParticleSolverDomain3D(model, mpmDom, 'SPHDomain3D');
+            });
+            actionDeck.appendChild(toSphBtn);
+
             const toFemBtn = document.createElement('button');
             toFemBtn.className = 'pipeline-model-rename-btn';
             toFemBtn.style.padding = '1px 6px';
@@ -1369,6 +1388,26 @@ export class PipelineBrowser {
                 this.cloneMPMModelAsVoxelFEM(model, mpmDom);
             });
             actionDeck.appendChild(toFemBtn);
+        }
+
+        const sphDom = model.nodes.find(n => n.type === 'SPHDomain3D');
+        if (sphDom) {
+            const toMpmBtn = document.createElement('button');
+            toMpmBtn.className = 'pipeline-model-rename-btn';
+            toMpmBtn.style.padding = '1px 6px';
+            toMpmBtn.style.fontSize = '10px';
+            toMpmBtn.style.fontWeight = '600';
+            toMpmBtn.style.color = '#34d399';
+            toMpmBtn.style.border = '1px solid rgba(52, 211, 153, 0.45)';
+            toMpmBtn.style.background = 'rgba(16, 185, 129, 0.14)';
+            toMpmBtn.style.borderRadius = '4px';
+            toMpmBtn.textContent = '✨ → MPM';
+            toMpmBtn.title = 'Switch to MPM 3D in-place (preserves all bodies, materials, meshes, detonators, gauges, and BCs)';
+            toMpmBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.convertParticleSolverDomain3D(model, sphDom, 'MPMDomain3D');
+            });
+            actionDeck.appendChild(toMpmBtn);
         }
 
         const femDom = model.nodes.find(n => n.type === 'FEMDomain3D');
@@ -2056,7 +2095,7 @@ export class PipelineBrowser {
 
         // Visibility Toggle (Eye)
         let isVisible = node.parameters.visible !== false && !node.parameters.hidden;
-        if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
+        if (isParticleObject3DNode(node.type) || node.type === 'MPMObject2D') {
             const hasSTL = !!node.parameters?.stl_file || node.parameters?.shape_type === 'STL';
             const mpmVis = node.parameters.showMPMParticles !== false;
             const stlVis = hasSTL ? (node.parameters.show_stl !== false) : false;
@@ -2201,6 +2240,22 @@ export class PipelineBrowser {
         item.appendChild(typeChip);
 
         if (node.type === 'MPMDomain3D') {
+            const switchSphBtn = document.createElement('button');
+            switchSphBtn.className = 'pipeline-conn-chip';
+            switchSphBtn.style.background = 'rgba(56, 189, 248, 0.16)';
+            switchSphBtn.style.borderColor = 'rgba(56, 189, 248, 0.55)';
+            switchSphBtn.style.color = '#38bdf8';
+            switchSphBtn.style.cursor = 'pointer';
+            switchSphBtn.style.fontWeight = '600';
+            switchSphBtn.style.marginLeft = '4px';
+            switchSphBtn.textContent = '💧 Switch to γ-SPH 3D';
+            switchSphBtn.title = 'Convert this MPM 3D domain in-place to Gamma-SPH 3D, preserving all shared parameters and all connected parts, meshes, detonators, gauges, and sinks';
+            switchSphBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.convertParticleSolverDomain3D(model, node, 'SPHDomain3D');
+            });
+            item.appendChild(switchSphBtn);
+
             const switchFemBtn = document.createElement('button');
             switchFemBtn.className = 'pipeline-conn-chip';
             switchFemBtn.style.background = 'rgba(0, 229, 255, 0.15)';
@@ -2216,6 +2271,22 @@ export class PipelineBrowser {
                 this.cloneMPMModelAsVoxelFEM(model, node);
             });
             item.appendChild(switchFemBtn);
+        } else if (node.type === 'SPHDomain3D') {
+            const switchMpmBtn = document.createElement('button');
+            switchMpmBtn.className = 'pipeline-conn-chip';
+            switchMpmBtn.style.background = 'rgba(16, 185, 129, 0.16)';
+            switchMpmBtn.style.borderColor = 'rgba(52, 211, 153, 0.55)';
+            switchMpmBtn.style.color = '#34d399';
+            switchMpmBtn.style.cursor = 'pointer';
+            switchMpmBtn.style.fontWeight = '600';
+            switchMpmBtn.style.marginLeft = '4px';
+            switchMpmBtn.textContent = '✨ Switch to MPM 3D';
+            switchMpmBtn.title = 'Convert this Gamma-SPH 3D domain in-place to MPM 3D, preserving all shared parameters and all connected parts, meshes, detonators, gauges, and sinks';
+            switchMpmBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.convertParticleSolverDomain3D(model, node, 'MPMDomain3D');
+            });
+            item.appendChild(switchMpmBtn);
         }
 
         if (node.type === 'FEMDomain3D') {
@@ -2441,11 +2512,11 @@ export class PipelineBrowser {
             nodeContainer.appendChild(childList);
         }
 
-        // MPM Object Hierarchical Representations (Particles & CAD / STL Geometry - Directive 18)
+        // Particle Object Hierarchical Representations (MPM / γ-SPH Particles & CAD / STL Geometry - Directive 18)
         const curConns: any[] = model.connections || (this.stateManager.getCurrentState()?.connections) || [];
         const nType = node.type as string;
 
-        if (nType === 'MPMObject3D' || nType === 'MPMObject2D') {
+        if (isParticleObject3DNode(nType) || nType === 'MPMObject2D') {
             const stlConn = curConns.find((c: any) => (c.toNode === node.id && (c.toPort === 'stl' || c.toPort === 'geometry' || c.toPort === 'cad')) || (c.fromNode === node.id && (c.fromPort === 'stl' || c.fromPort === 'geometry')));
             const stlNode = stlConn ? model.nodes.find(n => n.id === (stlConn.toNode === node.id ? stlConn.fromNode : stlConn.toNode)) : null;
             const hasSTL = !!stlNode || !!node.parameters?.stl_file || node.parameters?.shape_type === 'STL';
@@ -2457,15 +2528,16 @@ export class PipelineBrowser {
                 nodeContainer.appendChild(childList);
             }
 
-            // Sub-item 1: MPM Particles & Preview Cloud
+            // Sub-item 1: MPM / γ-SPH Particles & Preview Cloud
+            const isSPHBody = resolveParticleSolverMode(model.nodes, node, curConns) === 'sph';
             const effObjPpc = resolveMPMCounts(node, model as any).ppc;
             const isParticlesVis = (node.parameters.showMPMParticles !== false) && (node.parameters.visible !== false && !node.parameters.hidden);
             const particlesItem = this.createMarineLayerItem({
                 branch: hasSTL ? '├──' : '└──',
-                icon: '✨',
-                title: 'MPM Particles & Cloud',
-                subtitle: `Particle Cloud representation (PPC: ${effObjPpc})`,
-                methodTag: 'Particles',
+                icon: isSPHBody ? '💧' : '✨',
+                title: isSPHBody ? 'γ-SPH Particles & Cloud' : 'MPM Particles & Cloud',
+                subtitle: `${isSPHBody ? 'γ-SPH' : 'MPM'} Particle Cloud representation (PPC: ${effObjPpc})`,
+                methodTag: isSPHBody ? 'γ-SPH' : 'Particles',
                 tagText: `PPC ${effObjPpc}`,
                 tagColor: '#38bdf8',
                 visible: isParticlesVis,
@@ -2483,7 +2555,7 @@ export class PipelineBrowser {
                             this.stateManager.updateNodeParametersInPlace(vp.id, { showMPMParticles: true });
                         }
                     } else {
-                        const mpmObjs = model.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                        const mpmObjs = model.nodes.filter(n => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                         const anyParticlesVis = mpmObjs.some(n => (n.id === node.id ? vis : (n.parameters.showMPMParticles !== false && n.parameters.visible !== false && !n.parameters.hidden)));
                         if (!anyParticlesVis) {
                             for (const vp of model.nodes.filter(n => n.type === 'Telemetry3DViewport')) {
@@ -2551,7 +2623,7 @@ export class PipelineBrowser {
             for (const c of partnerConns) {
                 const pId = c.toNode === node.id ? c.fromNode : c.toNode;
                 const pNode = model.nodes.find(n => n.id === pId);
-                if (pNode && ['MPMObject3D', 'MPMObject2D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMDomain3D', 'Obstacle3D', 'CFDSolver3D'].includes(pNode.type as string)) {
+                if (pNode && ['MPMObject3D', 'SPHObject3D', 'MPMObject2D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMDomain3D', 'SPHDomain3D', 'MPMDomain3D', 'Obstacle3D', 'CFDSolver3D'].includes(pNode.type as string)) {
                     partnerIds.add(pId);
                 }
             }
@@ -2595,21 +2667,23 @@ export class PipelineBrowser {
                     if (!pNode) return;
                     const isLast = idx === pIdArr.length - 1;
                     const pVis = pNode.parameters.visible !== false && !pNode.parameters.hidden;
-                    const isPMPM = pNode.type === 'MPMObject3D' || pNode.type === 'MPMObject2D';
+                    const isPParticle = isParticleObject3DNode(pNode.type) || isParticleDomain3DNode(pNode.type) || pNode.type === 'MPMObject2D';
+                    const isPSPH = isPParticle && resolveParticleSolverMode(model.nodes, pNode, this.stateManager.getCurrentState()?.connections) === 'sph';
+                    const isPMPM = isPParticle && !isPSPH;
                     const isPFEM = pNode.type === 'FEMObject3D' || pNode.type === 'LSDynaImporter3D' || pNode.type === 'FEMDomain3D';
-                    const icon = isPMPM ? '✨' : (isPFEM ? '🧱' : '🛡️');
+                    const icon = isPSPH ? '💧' : (isPMPM ? '✨' : (isPFEM ? '🧱' : '🛡️'));
                     const partnerItem = this.createMarineLayerItem({
                         branch: isLast ? '└──' : '├──',
                         icon: icon,
                         title: `Associated ${pNode.parameters?.name || pNode.id}`,
                         subtitle: `Connected ${pNode.type} multi-physics representation`,
-                        methodTag: isPMPM ? 'MPM Particles' : (isPFEM ? 'FEM Mesh' : pNode.type),
+                        methodTag: isPSPH ? 'γ-SPH Particles' : (isPMPM ? 'MPM Particles' : (isPFEM ? 'FEM Mesh' : pNode.type)),
                         tagText: pNode.type,
-                        tagColor: isPMPM ? '#38bdf8' : (isPFEM ? '#60a5fa' : '#34d399'),
+                        tagColor: isPParticle ? '#38bdf8' : (isPFEM ? '#60a5fa' : '#34d399'),
                         visible: pVis,
                         onToggleVisible: (vis) => {
                             const pUpdates: Record<string, any> = { visible: vis, hidden: !vis };
-                            if (isPMPM) pUpdates.showMPMParticles = vis;
+                            if (isPParticle) pUpdates.showMPMParticles = vis;
                             if (isPFEM) pUpdates.showFEMMesh = vis;
                             this.stateManager.updateNodeParametersInPlace(pNode.id, pUpdates);
                             this.render({ scrollSelectedIntoView: false });
@@ -2879,7 +2953,7 @@ export class PipelineBrowser {
 
             // 4. Seabed Foundation
             const seabedConn = model.connections?.find(c => (c.toNode === node.id && (c.toPort === 'seabed' || c.toPort === 'elements')) || (c.fromNode === node.id && (c.fromPort === 'seabed' || c.fromPort === 'elements')));
-            const seabedNode = seabedConn ? model.nodes.find(n => n.id === (seabedConn.toNode === node.id ? seabedConn.fromNode : seabedConn.toNode)) : model.nodes.find(n => n.type === 'FEMObject3D' || n.type === 'MPMObject3D');
+            const seabedNode = seabedConn ? model.nodes.find(n => n.id === (seabedConn.toNode === node.id ? seabedConn.fromNode : seabedConn.toNode)) : model.nodes.find(n => n.type === 'FEMObject3D' || isParticleObject3DNode(n.type));
 
             const isPureFVBed = bedType === 'Pure_FV';
             const isFullMPMBed = bedType === 'Full_Domain_MPM' || bedType === 'Pure_MPM';
@@ -3177,7 +3251,7 @@ export class PipelineBrowser {
         if (isDomainMesh3DNode(node.type)) {
             return true;
         }
-        if (['CFDSolver3D', 'MPMDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(node.type)) {
+        if (['CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(node.type)) {
             const hasMesh = model.nodes.some(n => isDomainMesh3DNode(n.type));
             if (!hasMesh) return true;
         }
@@ -3185,6 +3259,7 @@ export class PipelineBrowser {
             const hasAnyDomain = model.nodes.some(n => isDomainMesh3DNode(n.type) || [
                 'CFDSolver3D',
                 'MPMDomain3D',
+                'SPHDomain3D',
                 'FEMDomain3D', 'MarineHarbourDomain'
             ].includes(n.type));
             if (!hasAnyDomain) return true;
@@ -4438,7 +4513,7 @@ export class PipelineBrowser {
         const label = document.createElement('span');
         label.className = 'pipeline-node-label';
         label.textContent = customName;
-        const is1DModel = !model.nodes.some(n => isDomainMesh3DNode(n.type) || isDomainMesh2DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(n.type)) && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver');
+        const is1DModel = !model.nodes.some(n => isDomainMesh3DNode(n.type) || isDomainMesh2DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(n.type)) && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver');
         const posStr = gauge.x !== undefined
             ? `(${gauge.x}, ${gauge.y}, ${gauge.z})`
             : (gauge.r !== undefined
@@ -4552,7 +4627,7 @@ export class PipelineBrowser {
 
     private addNewGaugeToNode(vgNode: Node, model: Model): void {
         const currentGauges = [...(vgNode.parameters.gauges || [])];
-        const is3D = model.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D');
+        const is3D = model.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || isParticleDomain3DNode(n.type) || n.type === 'FEMDomain3D');
         const is1D = !is3D && !model.nodes.some(n => isDomainMesh2DNode(n.type) || n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D') && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver');
         const nextIdx = currentGauges.length + 1;
         const newGauge = is3D
@@ -4767,7 +4842,7 @@ export class PipelineBrowser {
     }
 
     private promptEditGaugeCoordinates(vgNode: Node, idx: number, gauge: any, model: Model): void {
-        const is3D = gauge.is_3d ?? (gauge.x !== undefined || gauge.y !== undefined || vgNode.parameters.domain_type === '3D' || model.nodes.some(n => isDomainMesh3DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D'].includes(n.type)));
+        const is3D = gauge.is_3d ?? (gauge.x !== undefined || gauge.y !== undefined || vgNode.parameters.domain_type === '3D' || model.nodes.some(n => isDomainMesh3DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D'].includes(n.type)));
         const is1D = !is3D && (gauge.is_1d || (!model.nodes.some(n => isDomainMesh2DNode(n.type) || ['CFDSolver2D', 'MPMDomain2D'].includes(n.type)) && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver')));
         const defaultPrompt = is3D
             ? `${gauge.x ?? 0}, ${gauge.y ?? 0}, ${gauge.z ?? 0}`
@@ -4820,7 +4895,7 @@ export class PipelineBrowser {
         const gauges: any[] = vgNode.parameters.gauges || [];
         const gauge = gauges[idx] || { id: `P${idx + 1}` };
         const name = gauge.name || gauge.id || `Probe #${idx + 1}`;
-        const is1DModel = !model.nodes.some(n => isDomainMesh3DNode(n.type) || isDomainMesh2DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(n.type)) && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver');
+        const is1DModel = !model.nodes.some(n => isDomainMesh3DNode(n.type) || isDomainMesh2DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(n.type)) && model.nodes.some(n => n.type === 'DomainMesh' || n.type === 'CFDSolver');
         const posStr = gauge.x !== undefined
             ? `(${gauge.x}, ${gauge.y}, ${gauge.z})`
             : (gauge.r !== undefined
@@ -5571,6 +5646,7 @@ export class PipelineBrowser {
             case 'CFDSolver': return 'CFD Solver 1D';
             case 'FEMDomain3D': return 'FEM Solver';
             case 'MPMDomain3D': return 'MPM Solver 3D';
+            case 'SPHDomain3D': return 'Gamma-SPH Solver 3D';
             case 'MPMDomain2D': return 'MPM Solver 2D';
             case 'FEMFSICoupler3D': return 'FEM-FSI Coupler';
             case 'FSICoupler3D': return 'FSI Coupler 3D';
@@ -5591,6 +5667,7 @@ export class PipelineBrowser {
             case 'Obstacle3D': return '3D CSG Obstacle';
             case 'MPMObject2D': return 'MPM Object 2D';
             case 'MPMObject3D': return 'MPM Object 3D';
+            case 'SPHObject3D': return 'SPH Object 3D';
             case 'Charge1D': return 'Charge 1D';
             case 'Charge2D': return 'Charge 2D';
             case 'Charge3D': return 'Charge 3D';
@@ -5636,6 +5713,16 @@ export class PipelineBrowser {
                 const tlTag = (formStr.includes('Total Lagrangian') || formStr.includes('TLMPM')) ? ' · TLMPM' : '';
                 return isBard ? `${dev} MPM · ${ts} (Multi-Vel${tlTag}${weldTag}${splitTag})` : `${dev} MPM · ${ts}${tlTag}${weldTag}${splitTag}`;
             }
+            case 'SPHDomain3D': {
+                const dev = (node.parameters.device || 'GPU').toUpperCase();
+                const fluxRaw = String(node.parameters.flux_scheme || 'Gamma-Riemann HLLC');
+                const fluxShort = fluxRaw.includes('HLLC') ? 'HLLC' : (fluxRaw.includes('Acoustic') ? 'Acoustic' : 'AV');
+                const aleRaw = String(node.parameters.ale_mode || 'ALE Shift');
+                const aleShort = aleRaw.includes('Total Lagrangian') || aleRaw.includes('TL-SPH') ? 'TL-SPH' : (aleRaw === 'ALE Shift' ? 'ALE' : aleRaw);
+                const splitTag = parseParamBool(node.parameters.enable_gas_splitting, false) ? ' · Split' : '';
+                const weldTag = parseParamBool(node.parameters.enable_impact_welding, false) ? ' · Weld' : '';
+                return `${dev} γ-SPH · ${fluxShort} (${aleShort}${weldTag}${splitTag})`;
+            }
             case 'Material':
             case 'MPMMaterialSteel' as any:
             case 'MPMMaterial' as any:
@@ -5672,7 +5759,7 @@ export class PipelineBrowser {
                 const nz = mc.nz || 1;
                 const dims = (nx === ny && ny === nz) ? `${nx}³` : `${nx}×${ny}×${nz}`;
                 const csTag = mc.cellSize < 0.01 ? `${Number((mc.cellSize * 1000).toFixed(2))}mm` : `${Number(mc.cellSize.toFixed(4))}m`;
-                const isFEMVoxel = Boolean(model && model.nodes.some(n => n.type === 'FEMDomain3D') && !model.nodes.some(n => n.type === 'MPMDomain3D') && !model.nodes.some(n => n.type === 'CFDSolver3D'));
+                const isFEMVoxel = Boolean(model && model.nodes.some(n => n.type === 'FEMDomain3D') && !model.nodes.some(n => isParticleDomain3DNode(n.type)) && !model.nodes.some(n => n.type === 'CFDSolver3D'));
                 if (isFEMVoxel) return `🧱 ${dims} (${csTag} Voxel)`;
                 return node.type === 'SparseDomainMesh3D' ? `⚡ ${dims} (${csTag} Sparse 8³)` : `${dims} (${csTag})`;
             }
@@ -5726,7 +5813,7 @@ export class PipelineBrowser {
             case 'FSICoupler2D':
                 return '2D CFD-MPM';
             case 'FSICoupler3D':
-                return '3D CFD-MPM';
+                return isModelSphContext(model?.nodes) ? '3D CFD-γ-SPH' : '3D CFD-MPM';
             case 'FEMFSICoupler3D':
                 return '3D CFD-FEM';
             case 'MPMContactCoupler3D': {
@@ -5735,11 +5822,15 @@ export class PipelineBrowser {
                 return mode.includes('Independent') ? 'Independent' : tag.replace('Bonded ', '');
             }
             case 'MPMObject2D':
-            case 'MPMObject3D': {
+            case 'MPMObject3D':
+            case 'SPHObject3D': {
                 const mc = resolveMPMCounts(node, model as any);
                 const nPts = mc.estParticles ?? 0;
                 const ptStr = nPts >= 1e6 ? `${(nPts / 1e6).toFixed(2)}M pts` : (nPts >= 1e3 ? `${(nPts / 1e3).toFixed(1)}k pts` : `${nPts} pts`);
-                return `${node.parameters.shape_type || (node.type === 'MPMObject3D' ? 'MPM 3D' : 'MPM 2D')} · ${ptStr}`;
+                const fallbackShape = resolveParticleSolverMode(model?.nodes, node, this.stateManager.getCurrentState()?.connections) === 'sph'
+                    ? 'γ-SPH 3D'
+                    : (node.type === 'MPMObject3D' ? 'MPM 3D' : 'MPM 2D');
+                return `${node.parameters.shape_type || fallbackShape} · ${ptStr}`;
             }
             case 'FEMObject3D': {
                 const shape = node.parameters.shape_type || (node.parameters.mesh_source === 'Cylinder Generator' ? 'Cylinder' : (node.parameters.mesh_source === 'STL Tetrahedral Mesher' ? 'STL' : (node.parameters.mesh_source === 'LS-DYNA Keyword File' ? 'LS-DYNA File' : 'Box')));
@@ -5864,7 +5955,7 @@ export class PipelineBrowser {
         const ownerModel = this.stateManager.getWorkspaceModels().find(m => m.nodes.some(n => n.id === node.id));
         const resolvedScheme = resolveNodeEffectiveTransferScheme(node, ownerModel as unknown as SimulationState | undefined);
         const schemeSuffix = resolvedScheme ? ` · Transfer: ${describeResolvedTransferScheme(resolvedScheme)}` : '';
-        if (node.type === 'Material' || (node.type as string).startsWith('MPM') || (node.type as string).startsWith('FEM')) {
+        if (node.type === 'Material' || (node.type as string).startsWith('MPM') || (node.type as string).startsWith('SPH') || (node.type as string).startsWith('FEM')) {
             const preset = node.parameters.preset;
             const model = node.parameters.material_model;
             const diff = getMaterialPresetDiff(node.parameters);
@@ -5898,7 +5989,11 @@ export class PipelineBrowser {
         clean = clean.replace(/CFDSolver/i, 'CFD 1D');
         clean = clean.replace(/Marine\s+Harbour\s+Domain/i, 'Harbour 3D');
         clean = clean.replace(/MarineHarbourDomain/i, 'Harbour 3D');
-        clean = clean.replace(/MPM\s+Domain\s+3D/i, 'MPM 3D');
+        clean = clean.replace(/Gamma-SPH\s+(Solver|Domain)\s+3D/i, 'γ-SPH 3D');
+        clean = clean.replace(/γ-SPH\s+(Solver|Domain)\s+3D/i, 'γ-SPH 3D');
+        clean = clean.replace(/SPH\s+(Solver|Domain)\s+3D/i, 'γ-SPH 3D');
+        clean = clean.replace(/SPHDomain3D/i, 'γ-SPH 3D');
+        clean = clean.replace(/MPM\s+(Solver|Domain)\s+3D/i, 'MPM 3D');
         clean = clean.replace(/MPMDomain3D/i, 'MPM 3D');
         clean = clean.replace(/MPM\s+Domain\s+2D/i, 'MPM 2D');
         clean = clean.replace(/MPMDomain2D/i, 'MPM 2D');
@@ -5935,7 +6030,7 @@ export class PipelineBrowser {
                 e.stopPropagation();
                 const is3D = node.type === 'TriggerLocation3D' || node.type === 'DetonatorLocation3D';
                 const candidates = model.nodes
-                    .filter(n => is3D ? ['CFDSolver3D', 'MPMDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) : ['CFDSolver2D', 'MPMDomain2D'].includes(n.type))
+                    .filter(n => is3D ? ['CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) : ['CFDSolver2D', 'MPMDomain2D'].includes(n.type))
                     .map(n => ({ id: n.id, label: n.parameters?.name || n.type, sublabel: n.type }));
                 this.showQuickAssignPopup({
                     anchorEl: chip,
@@ -5993,7 +6088,7 @@ export class PipelineBrowser {
             chip.addEventListener('click', (e) => {
                 e.stopPropagation();
                 const candidates = model.nodes
-                    .filter(n => is3D ? ['CFDSolver3D', 'MPMDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) : (is2D ? ['CFDSolver2D', 'MPMDomain2D'].includes(n.type) : ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D'].includes(n.type)))
+                    .filter(n => is3D ? ['CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) : (is2D ? ['CFDSolver2D', 'MPMDomain2D'].includes(n.type) : ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D'].includes(n.type)))
                     .map(n => ({ id: n.id, label: n.parameters?.name || n.type, sublabel: n.type }));
                 this.showQuickAssignPopup({
                     anchorEl: chip,
@@ -6008,8 +6103,8 @@ export class PipelineBrowser {
             return group;
         }
 
-        // 3. Structural Objects (MPM / FEM)
-        if (node.type === 'MPMObject3D' || node.type === 'FEMObject3D' || node.type === 'MPMObject2D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D') {
+        // 3. Structural / Particle Objects (MPM / γ-SPH / FEM)
+        if (isParticleObject3DNode(node.type) || node.type === 'FEMObject3D' || node.type === 'MPMObject2D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D') {
             const group = document.createElement('span');
             group.className = 'pipeline-conn-chip-group';
 
@@ -6039,9 +6134,9 @@ export class PipelineBrowser {
             }
             domChip.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const is3D = node.type === 'MPMObject3D' || node.type === 'FEMObject3D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D';
+                const is3D = isParticleObject3DNode(node.type) || node.type === 'FEMObject3D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D';
                 const candidates = model.nodes
-                    .filter(n => is3D ? (node.type === 'MPMObject3D' ? (n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain') : (n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain')) : n.type === 'MPMDomain2D')
+                    .filter(n => is3D ? (isParticleObject3DNode(node.type) ? (isParticleDomain3DNode(n.type) || n.type === 'MarineHarbourDomain') : (n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain')) : n.type === 'MPMDomain2D')
                     .map(n => ({ id: n.id, label: n.parameters?.name || n.type, sublabel: n.type }));
                 this.showQuickAssignPopup({
                     anchorEl: domChip,
@@ -6091,7 +6186,53 @@ export class PipelineBrowser {
                 group.appendChild(matChip);
             }
 
-            if (node.type === 'MPMObject3D') {
+            // ALE Mode Override chip for SPHObject3D (or MPMObject3D wired to SPHDomain3D)
+            if (node.type === 'SPHObject3D' || domain?.type === 'SPHDomain3D') {
+                const curAleOverride = String(node.parameters?.ale_mode_override || 'Inherit');
+                const aleChip = document.createElement('span');
+                aleChip.className = 'pipeline-conn-chip connected';
+                const isCustomAle = curAleOverride !== 'Inherit';
+                if (isCustomAle) {
+                    aleChip.style.borderColor = '#38bdf8';
+                    aleChip.style.background = 'rgba(56, 189, 248, 0.18)';
+                    aleChip.style.color = '#7dd3fc';
+                }
+                const shortAle = curAleOverride.includes('Total Lagrangian') ? 'TL-SPH' : curAleOverride;
+                aleChip.textContent = isCustomAle ? `💧 ${shortAle}` : '💧 ALE: Inherit';
+                aleChip.title = `Per-Body γ-SPH Formulation / ALE Mode Override: ${curAleOverride}${domain?.type === 'SPHDomain3D' ? ` (Domain default: ${domain.parameters?.ale_mode || 'ALE Shift'})` : ''}. Click to switch.`;
+                aleChip.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const sublabels: Record<string, string> = {
+                        'Inherit': `Inherit domain formulation (${domain?.parameters?.ale_mode || 'ALE Shift'})`,
+                        'ALE Shift': 'Fickian particle shifting + arbitrary Lagrangian-Eulerian Riemann fluxes',
+                        'Lagrangian': 'Pure Lagrangian motion (w = v) without particle shifting',
+                        'Eulerian': 'Fixed-point Eulerian SPH evaluation (w = 0)',
+                        'Total Lagrangian (TL-SPH)': 'Reference-configuration kernel gradients (eliminates tensile instability in solids)'
+                    };
+                    const candidates = SPH_DISCRETE_OPTIONS.ale_mode_override.map(opt => ({
+                        id: opt,
+                        label: opt === curAleOverride ? `✓ ${opt}` : opt,
+                        sublabel: sublabels[opt] || opt
+                    }));
+                    this.showQuickAssignPopup({
+                        anchorEl: aleChip,
+                        title: 'Per-Body γ-SPH Formulation Override',
+                        currentId: curAleOverride,
+                        candidateNodes: candidates,
+                        hideNoneOption: true,
+                        model,
+                        onSelect: (selectedMode) => {
+                            if (!selectedMode) return;
+                            this.stateManager.updateNodeParameters(node.id, { ale_mode_override: selectedMode });
+                            this.stateManager.setModelStatus(model.id, 'UNINITIALIZED');
+                            this.render();
+                        }
+                    });
+                });
+                group.appendChild(aleChip);
+            }
+
+            if (isParticleObject3DNode(node.type)) {
                 const couplerConn = state.connections.find(c => c.fromNode === node.id && model.nodes.some(n => n.id === c.toNode && n.type === 'MPMContactCoupler3D'));
                 const couplerNode = couplerConn ? model.nodes.find(n => n.id === couplerConn.toNode) : undefined;
                 const vgParam = String(node.parameters?.velocity_group || 'Independent (Auto)');
@@ -6110,34 +6251,34 @@ export class PipelineBrowser {
                     vgChip.style.background = 'rgba(192, 132, 252, 0.18)';
                     vgChip.style.color = '#e9d5ff';
                     vgChip.textContent = `🔗 ${vgParam.replace('Bonded ', '')}`;
-                    vgChip.title = `Assigned to single-velocity ${vgParam}. All MPM parts with this group share a bonded velocity field while colliding with other objects via Bardenhagen contact. Click to change.`;
+                    vgChip.title = `Assigned to single-velocity ${vgParam}. All parts with this group share a bonded velocity field while colliding with other objects. Click to change.`;
                 } else {
                     vgChip.textContent = `⚡ Indep. Vel`;
-                    vgChip.title = `Independent Bardenhagen velocity field (${vgParam}). Click to bond with other parts via a Velocity Group or Bardenhagen Coupler.`;
+                    vgChip.title = `Independent velocity / contact group (${vgParam}). Click to bond with other parts via a Velocity Group or Coupler.`;
                 }
 
                 vgChip.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const existingCouplers = model.nodes.filter(n => n.type === 'MPMContactCoupler3D');
                     const candidates: Array<{ id: string; label: string; sublabel?: string }> = [
-                        { id: 'vg:Independent (Auto)', label: '⚡ Independent (Auto)', sublabel: 'Separate Bardenhagen velocity field per object' },
+                        { id: 'vg:Independent (Auto)', label: '⚡ Independent (Auto)', sublabel: 'Separate velocity / contact group per object' },
                         ...existingCouplers.map(c => ({
                             id: `coupler:${c.id}`,
                             label: `🔗 Coupler: ${c.parameters?.name || c.id}`,
                             sublabel: `${c.parameters?.coupler_mode || 'Bonded'} · ${c.parameters?.coupler_group_tag || 'Group A'}`
                         })),
-                        { id: 'vg:Bonded Group A', label: '🔗 Bonded Group A', sublabel: 'Share single velocity field with Group A parts' },
-                        { id: 'vg:Bonded Group B', label: '🔗 Bonded Group B', sublabel: 'Share single velocity field with Group B parts' },
-                        { id: 'vg:Bonded Group C', label: '🔗 Bonded Group C', sublabel: 'Share single velocity field with Group C parts' },
-                        { id: 'vg:Bonded Group D', label: '🔗 Bonded Group D', sublabel: 'Share single velocity field with Group D parts' },
-                        { id: 'vg:Bonded Group E', label: '🔗 Bonded Group E', sublabel: 'Share single velocity field with Group E parts' },
-                        { id: 'vg:Bonded Group F', label: '🔗 Bonded Group F', sublabel: 'Share single velocity field with Group F parts' },
+                        { id: 'vg:Bonded Group A', label: '🔗 Bonded Group A', sublabel: 'Share single velocity group with Group A parts' },
+                        { id: 'vg:Bonded Group B', label: '🔗 Bonded Group B', sublabel: 'Share single velocity group with Group B parts' },
+                        { id: 'vg:Bonded Group C', label: '🔗 Bonded Group C', sublabel: 'Share single velocity group with Group C parts' },
+                        { id: 'vg:Bonded Group D', label: '🔗 Bonded Group D', sublabel: 'Share single velocity group with Group D parts' },
+                        { id: 'vg:Bonded Group E', label: '🔗 Bonded Group E', sublabel: 'Share single velocity group with Group E parts' },
+                        { id: 'vg:Bonded Group F', label: '🔗 Bonded Group F', sublabel: 'Share single velocity group with Group F parts' },
                         { id: '__create_coupler__', label: '➕ Create & Wire New Bardenhagen Coupler', sublabel: 'Adds an MPMContactCoupler3D node to this model' }
                     ];
                     const activeSelection = couplerNode ? `coupler:${couplerNode.id}` : `vg:${vgParam}`;
                     this.showQuickAssignPopup({
                         anchorEl: vgChip,
-                        title: 'Velocity Group / Bardenhagen Coupler',
+                        title: 'Velocity Group / Contact Coupler',
                         currentId: activeSelection,
                         candidateNodes: candidates,
                         hideNoneOption: true,
@@ -6148,27 +6289,32 @@ export class PipelineBrowser {
                 group.appendChild(vgChip);
             }
 
-            if (node.type === 'FEMObject3D' || node.type === 'MPMObject3D') {
+            if (node.type === 'FEMObject3D' || isParticleObject3DNode(node.type)) {
                 const stlConn = state.connections.find(c => c.toNode === node.id && c.toPort === 'stl');
                 const currentStlId = stlConn ? stlConn.fromNode : '';
                 const stlNode = model.nodes.find(n => n.id === currentStlId);
                 const isStlShape = node.parameters?.shape_type === 'STL' || node.parameters?.mesh_source === 'STL Tetrahedral Mesher';
-                if (stlNode || isStlShape) {
+                const hasModelCadNodes = isParticleObject3DNode(node.type) && model.nodes.some(n => n.type === 'STLGeometry' || n.type === 'PrimitiveGeometry3D');
+                if (stlNode || isStlShape || hasModelCadNodes) {
                     const stlChip = document.createElement('span');
                     stlChip.className = 'pipeline-conn-chip';
                     if (stlNode) {
                         stlChip.classList.add('connected');
                         stlChip.textContent = `📐 ${this.getCleanEntityName(stlNode.parameters?.name || stlNode.type)}`;
-                        stlChip.title = `STL Geometry [${stlNode.parameters?.name || stlNode.id}] wired. Click to reassign or disconnect.`;
+                        stlChip.title = `STL / Primitive Geometry [${stlNode.parameters?.name || stlNode.id}] wired. Click to reassign or disconnect.`;
                     } else if (node.parameters?.stl_file || node.parameters?.file_path) {
                         stlChip.classList.add('connected');
                         const fName = String(node.parameters.stl_file || node.parameters.file_path).split('/').pop() || 'STL';
                         stlChip.textContent = `📐 ${fName}`;
                         stlChip.title = `STL file [${fName}] assigned. Click to wire an STLGeometry node.`;
-                    } else {
+                    } else if (isStlShape) {
                         stlChip.classList.add('unconnected');
                         stlChip.textContent = '📐 +STL';
                         stlChip.title = 'STL shape selected but no STLGeometry wired! Click to assign.';
+                    } else {
+                        stlChip.style.opacity = '0.82';
+                        stlChip.textContent = '📐 +CAD';
+                        stlChip.title = 'Click to wire an STLGeometry or PrimitiveGeometry3D node to this particle body.';
                     }
                     stlChip.addEventListener('click', (e) => {
                         e.stopPropagation();
@@ -6413,8 +6559,8 @@ export class PipelineBrowser {
                 group.appendChild(chgChip);
             }
 
-            // Structural body connections (FEM/MPM/Rigid)
-            const targetBodyTypes = ['FEMObject3D', 'MPMObject3D', 'MPMObject2D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D', 'RigidBody3D'];
+            // Structural body connections (FEM/MPM/γ-SPH/Rigid)
+            const targetBodyTypes = ['FEMObject3D', 'MPMObject3D', 'SPHObject3D', 'MPMObject2D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D', 'RigidBody3D'];
             const assignedBodies = model.nodes.filter(n => {
                 if (!targetBodyTypes.includes(n.type)) return false;
                 const matConn = state.connections.find(c => 
@@ -6489,10 +6635,10 @@ export class PipelineBrowser {
             return group.children.length > 0 ? group : null;
         }
 
-        // 5. Solvers (CFD / MPM / FEM)
-        if (['CFDSolver', 'CFDSolver3D', 'MPMDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(node.type)) {
+        // 5. Solvers (CFD / MPM / γ-SPH / FEM)
+        if (['CFDSolver', 'CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'CFDSolver2D', 'MPMDomain2D'].includes(node.type)) {
             const isCFD = ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D'].includes(node.type);
-            const is3D = node.type === 'CFDSolver3D' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D';
+            const is3D = node.type === 'CFDSolver3D' || node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'FEMDomain3D';
             const is2D = node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D';
 
             const group = document.createElement('span');
@@ -6597,14 +6743,15 @@ export class PipelineBrowser {
                 group.appendChild(meshChip);
             }
 
-            // 1b. Structural Parts Chip for FEMDomain3D / MPMDomain2D / MPMDomain3D
-            if (node.type === 'FEMDomain3D' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D') {
+            // 1b. Structural Parts Chip for FEMDomain3D / MPMDomain2D / MPMDomain3D / SPHDomain3D
+            if (node.type === 'FEMDomain3D' || node.type === 'MPMDomain2D' || isParticleDomain3DNode(node.type)) {
                 const isFemDom = node.type === 'FEMDomain3D';
                 const isMpm2D = node.type === 'MPMDomain2D';
+                const isSphDom = node.type === 'SPHDomain3D';
                 const structParts = model.nodes.filter(n =>
                     isFemDom
                         ? ['FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D'].includes(n.type)
-                        : (isMpm2D ? n.type === 'MPMObject2D' : n.type === 'MPMObject3D')
+                        : (isMpm2D ? n.type === 'MPMObject2D' : isParticleObject3DNode(n.type))
                 );
                 const connectedParts = structParts.filter(p =>
                     state.connections.some(c =>
@@ -6636,7 +6783,7 @@ export class PipelineBrowser {
                     }));
                     this.showQuickAssignPopup({
                         anchorEl: partChip,
-                        title: isFemDom ? 'FEM Structural Part' : 'MPM Structural Part',
+                        title: isFemDom ? 'FEM Structural Part' : (isSphDom ? 'γ-SPH Body / Part' : 'MPM Structural Part'),
                         currentId: connectedParts[0]?.id || '',
                         candidateNodes: candidates,
                         model,
@@ -7757,7 +7904,7 @@ export class PipelineBrowser {
             chip.addEventListener('click', (e) => {
                 e.stopPropagation();
                 const candidates = model.nodes
-                    .filter(n => is2DObs ? n.type === 'CFDSolver2D' : ['FEMObject3D', 'MPMObject3D', 'CFDSolver3D', 'MPMDomain3D', 'MarineHarbourDomain'].includes(n.type))
+                    .filter(n => is2DObs ? n.type === 'CFDSolver2D' : ['FEMObject3D', 'MPMObject3D', 'SPHObject3D', 'CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'MarineHarbourDomain'].includes(n.type))
                     .map(n => ({ id: n.id, label: n.parameters?.name || n.type, sublabel: n.type }));
                 this.showQuickAssignPopup({
                     anchorEl: chip,
@@ -7813,7 +7960,7 @@ export class PipelineBrowser {
                     .filter(n => {
                         if (node.type === 'TelemetryContour') return ['CFDSolver2D', 'MPMDomain2D', 'FSICoupler2D'].includes(n.type);
                         if (node.type === 'TelemetryGraph') return ['CFDSolver', 'VirtualGauges', 'CFDSolver2D', 'CFDSolver3D'].includes(n.type);
-                        return ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'FEMDomain3D', 'FSICoupler2D', 'FSICoupler3D', 'FEMFSICoupler3D', 'MarineHarbourDomain'].includes(n.type);
+                        return ['CFDSolver', 'CFDSolver2D', 'CFDSolver3D', 'MPMDomain2D', 'MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'FSICoupler2D', 'FSICoupler3D', 'FEMFSICoupler3D', 'MarineHarbourDomain'].includes(n.type);
                     })
                     .map(n => ({ id: n.id, label: n.parameters?.name || n.type, sublabel: n.type }));
                 this.showQuickAssignPopup({
@@ -9210,6 +9357,7 @@ export class PipelineBrowser {
             case 'CFDSolver3D': return 'CFD Solver 3D';
             case 'MPMDomain2D': return 'MPM Domain 2D';
             case 'MPMDomain3D': return 'MPM Domain 3D';
+            case 'SPHDomain3D': return 'γ-SPH Domain 3D (Meshless ALE)';
             case 'FEMDomain3D': return '3D Explicit FEM Solver Domain';
             case 'STLGeometry': return 'STL Geometry 3D (CAD Surface)';
             case 'PrimitiveGeometry3D': return 'Primitive Geometry 3D (CSG)';
@@ -9217,6 +9365,7 @@ export class PipelineBrowser {
             case 'Obstacle': return '2D Rigid Obstacle';
             case 'MPMObject2D': return 'MPM Object 2D (Primitive)';
             case 'MPMObject3D': return 'MPM Object 3D (Box/Sphere/STL)';
+            case 'SPHObject3D': return 'γ-SPH Object 3D (Box/Sphere/STL)';
             case 'FEMObject3D': return '3D FEM Structural Body';
             case 'FEMBeam3D': return '3D FEM Beam Framework';
             case 'FEMRebar3D': return '3D FEM Rebar Reinforcement';
@@ -10247,8 +10396,8 @@ export class PipelineBrowser {
                     }
                     menu.appendChild(uItem);
                 }
-            } else if (node.type === 'MPMObject3D' || node.type === 'FEMObject3D' || node.type === 'MPMObject2D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D') {
-                const domainNodes = model.nodes.filter(n => ['MPMDomain3D', 'FEMDomain3D', 'MPMDomain2D', 'MarineHarbourDomain'].includes(n.type));
+            } else if (isParticleObject3DNode(node.type) || node.type === 'FEMObject3D' || node.type === 'MPMObject2D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D') {
+                const domainNodes = model.nodes.filter(n => ['MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D', 'MPMDomain2D', 'MarineHarbourDomain'].includes(n.type));
                 for (const domain of domainNodes) {
                     const domainName = domain.parameters?.name || domain.type;
                     const isConnected = state.connections.some(c => c.fromNode === node.id && c.toNode === domain.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'mpm_objects' || c.toPort === 'fem_objects'));
@@ -11359,6 +11508,190 @@ export class PipelineBrowser {
             const cardEl = this.rootElement?.querySelector(`.pipeline-model-card[data-model-id="${targetModel.id}"]`) as HTMLElement | null;
             cardEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
+    }
+
+    private convertParticleSolverDomain3D(sourceModel: Model, domainNode: Node, targetType: 'SPHDomain3D' | 'MPMDomain3D'): void {
+        if (domainNode.type === targetType) return;
+
+        const appState = this.stateManager.getAppState();
+        const targetModel = appState.models[sourceModel.id] || sourceModel;
+        const targetNode = targetModel.nodes.find(n => n.id === domainNode.id);
+        if (!targetNode) return;
+
+        const oldP = { ...(targetNode.parameters || {}) };
+        const defaults = this.stateManager.getDefaultParameters(targetType);
+        const meshNode = targetModel.nodes.find(n =>
+            isDomainMesh3DNode(n.type) &&
+            targetModel.connections.some(c =>
+                (c.fromNode === n.id && c.toNode === targetNode.id) ||
+                (c.toNode === n.id && c.fromNode === targetNode.id)
+            )
+        ) || targetModel.nodes.find(n => isDomainMesh3DNode(n.type));
+
+        const oldName = String(oldP.name || '');
+        if (targetType === 'SPHDomain3D') {
+            const mapSphBC = (v: any): string => {
+                const s = String(v || 'Transmitting');
+                if (s === 'Reflecting' || s === 'Symmetry') return 'Reflecting';
+                if (s === 'FreeSlip') return 'FreeSlip';
+                if (s === 'Sticky' || s === 'NoSlip' || s === 'RigidWall' || s === 'Rigid Wall') return 'Sticky';
+                return 'Transmitting';
+            };
+            const rawDev = String(oldP.device || 'gpu').toLowerCase();
+            const rawPrec = String(oldP.precision || 'FP32').toLowerCase();
+            const newName = /mpm/i.test(oldName)
+                ? oldName.replace(/mpm/ig, 'γ-SPH')
+                : (oldName || 'Gamma-SPH Solver 3D');
+
+            targetNode.type = 'SPHDomain3D';
+            targetNode.parameters = {
+                ...defaults,
+                name: newName,
+                device: (rawDev === 'cpu') ? 'cpu' : 'gpu',
+                precision: (rawPrec === 'double' || rawPrec === 'fp64') ? 'FP64' : 'FP32',
+                ppc: Number(oldP.ppc ?? defaults.ppc ?? 8),
+                particle_distribution: oldP.particle_distribution || defaults.particle_distribution || 'Hexagonal',
+                boundary_filling: oldP.boundary_filling || defaults.boundary_filling || 'Stairstepped',
+                cfl: Math.min(0.8, Math.max(0.05, Number(oldP.cfl ?? defaults.cfl ?? 0.40))),
+                endtime: Number(oldP.endtime ?? defaults.endtime ?? 1.0),
+                smooth_plastic_strain: parseParamBool(oldP.smooth_plastic_strain, false),
+                nonlocal_radius: Number(oldP.nonlocal_radius ?? 0.0),
+                enable_frictional_heating: parseParamBool(oldP.enable_frictional_heating, false),
+                enable_thermal_conduction: parseParamBool(oldP.enable_thermal_conduction, false),
+                enable_impact_welding: parseParamBool(oldP.enable_impact_welding, false),
+                contact_friction: Number(oldP.dem_friction ?? oldP.contact_friction ?? defaults.contact_friction ?? 0.20),
+                connected_detonators: oldP.connected_detonators || '',
+                slices: oldP.slices,
+                bc_x_min: mapSphBC(oldP.bc_x_min ?? meshNode?.parameters?.bc_x_min),
+                bc_x_max: mapSphBC(oldP.bc_x_max ?? meshNode?.parameters?.bc_x_max),
+                bc_y_min: mapSphBC(oldP.bc_y_min ?? meshNode?.parameters?.bc_y_min),
+                bc_y_max: mapSphBC(oldP.bc_y_max ?? meshNode?.parameters?.bc_y_max),
+                bc_z_min: mapSphBC(oldP.bc_z_min ?? meshNode?.parameters?.bc_z_min),
+                bc_z_max: mapSphBC(oldP.bc_z_max ?? meshNode?.parameters?.bc_z_max)
+            };
+            for (const obj of targetModel.nodes) {
+                if (isParticleObject3DNode(obj.type) && obj.parameters?.name && /mpm/i.test(String(obj.parameters.name))) {
+                    obj.parameters = {
+                        ...obj.parameters,
+                        name: String(obj.parameters.name).replace(/mpm/ig, 'γ-SPH')
+                    };
+                }
+            }
+        } else {
+            const toEnabledStr = (v: any): string => parseParamBool(v, false) ? 'Enabled' : 'Disabled';
+            const rawDev = String(oldP.device || 'gpu').toLowerCase();
+            const rawPrec = String(oldP.precision || 'single').toLowerCase();
+            const newName = /(?:gamma-sph|γ-sph|sph)/i.test(oldName)
+                ? oldName.replace(/(?:gamma-sph|γ-sph|sph)/ig, 'MPM')
+                : (oldName || 'MPM Domain 3D');
+
+            targetNode.type = 'MPMDomain3D';
+            targetNode.parameters = {
+                ...defaults,
+                name: newName,
+                device: (rawDev === 'cpu') ? 'cpu' : 'gpu',
+                precision: (rawPrec === 'double' || rawPrec === 'fp64') ? 'double' : 'single',
+                ppc: Number(oldP.ppc ?? defaults.ppc ?? 8),
+                particle_distribution: oldP.particle_distribution || defaults.particle_distribution || 'Hexagonal',
+                boundary_filling: oldP.boundary_filling || defaults.boundary_filling || 'Stairstepped',
+                cfl: Number(oldP.cfl ?? defaults.cfl ?? 0.40),
+                endtime: Number(oldP.endtime ?? defaults.endtime ?? 1.0),
+                smooth_plastic_strain: toEnabledStr(oldP.smooth_plastic_strain),
+                nonlocal_radius: Number(oldP.nonlocal_radius ?? 0.0),
+                enable_frictional_heating: toEnabledStr(oldP.enable_frictional_heating),
+                enable_thermal_conduction: toEnabledStr(oldP.enable_thermal_conduction),
+                enable_impact_welding: toEnabledStr(oldP.enable_impact_welding),
+                dem_friction: Number(oldP.contact_friction ?? defaults.dem_friction ?? 0.25),
+                mpm_formulation: String(oldP.ale_mode || '').includes('Total Lagrangian')
+                    ? 'Total Lagrangian (TLMPM)'
+                    : 'Updated Lagrangian (ULMPM)',
+                connected_detonators: oldP.connected_detonators || '',
+                slices: oldP.slices
+            };
+
+            // If switching back to MPMDomain3D and no DomainMesh3D exists yet, auto-create a fitted background grid!
+            if (!meshNode) {
+                let xmin = -0.5, xmax = 0.5, ymin = -0.5, ymax = 0.5, zmin = -0.5, zmax = 0.5;
+                const objs = targetModel.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'SPHObject3D');
+                if (objs.length > 0) {
+                    xmin = Infinity; ymin = Infinity; zmin = Infinity;
+                    xmax = -Infinity; ymax = -Infinity; zmax = -Infinity;
+                    for (const obj of objs) {
+                        const p = obj.parameters || {};
+                        const px = Number(p.pos_x ?? 0), py = Number(p.pos_y ?? 0), pz = Number(p.pos_z ?? 0);
+                        const rx = Math.max(Number(p.radius ?? 0), Number(p.size_x ?? 0.2) * 0.5, 0.05);
+                        const ry = Math.max(Number(p.radius ?? 0), Number(p.size_y ?? 0.2) * 0.5, 0.05);
+                        const rz = Math.max(Number(p.radius ?? 0), Number(p.height ?? p.size_z ?? 0.2) * 0.5, 0.05);
+                        xmin = Math.min(xmin, px - rx); xmax = Math.max(xmax, px + rx);
+                        ymin = Math.min(ymin, py - ry); ymax = Math.max(ymax, py + ry);
+                        zmin = Math.min(zmin, pz - rz); zmax = Math.max(zmax, pz + rz);
+                    }
+                    xmin -= 0.2; xmax += 0.2;
+                    ymin -= 0.2; ymax += 0.2;
+                    zmin -= 0.2; zmax += 0.2;
+                }
+                const ppc = Math.max(1, Number(targetNode.parameters.ppc ?? 8));
+                const rawDp = Number(oldP.particle_spacing ?? 0);
+                const cellSize = rawDp > 0 ? Number((rawDp * Math.cbrt(ppc)).toPrecision(4)) : 0.02;
+                const meshDefaults = this.stateManager.getDefaultParameters('DomainMesh3D');
+                const newMeshId = `DomainMesh3D_${Date.now().toString(36)}`;
+                targetModel.nodes.push({
+                    id: newMeshId,
+                    type: 'DomainMesh3D',
+                    x: (targetNode.x ?? 200) - 260,
+                    y: targetNode.y ?? 160,
+                    inputs: this.stateManager.getDefaultInputs('DomainMesh3D'),
+                    outputs: this.stateManager.getDefaultOutputs('DomainMesh3D'),
+                    parameters: {
+                        ...meshDefaults,
+                        name: 'Auto-Fitted MPM Background Grid',
+                        xmin, xmax, ymin, ymax, zmin, zmax,
+                        cell_size: cellSize,
+                        bc_x_min: oldP.bc_x_min || 'Transmitting',
+                        bc_x_max: oldP.bc_x_max || 'Transmitting',
+                        bc_y_min: oldP.bc_y_min || 'Transmitting',
+                        bc_y_max: oldP.bc_y_max || 'Transmitting',
+                        bc_z_min: oldP.bc_z_min || 'Transmitting',
+                        bc_z_max: oldP.bc_z_max || 'Transmitting'
+                    }
+                });
+                targetModel.connections.push({
+                    fromNode: newMeshId,
+                    fromPort: 'mesh',
+                    toNode: targetNode.id,
+                    toPort: 'mesh'
+                });
+            }
+
+            // Convert any SPHObject3D nodes in this model to MPMObject3D so MPMDomain3D validates & runs seamlessly
+            const mpmObjDefaults = this.stateManager.getDefaultParameters('MPMObject3D');
+            for (const obj of targetModel.nodes) {
+                if (obj.type === 'SPHObject3D') {
+                    const op = { ...(obj.parameters || {}) };
+                    delete op.ale_mode_override;
+                    delete op.is_rigid;
+                    delete op.is_fixed;
+                    obj.type = 'MPMObject3D';
+                    obj.inputs = this.stateManager.getDefaultInputs('MPMObject3D');
+                    obj.outputs = this.stateManager.getDefaultOutputs('MPMObject3D');
+                    obj.parameters = {
+                        ...mpmObjDefaults,
+                        ...op,
+                        name: String(op.name || 'MPM Object 3D').replace(/sph/ig, 'MPM')
+                    };
+                }
+            }
+        }
+
+        targetNode.inputs = this.stateManager.getDefaultInputs(targetType);
+        targetNode.outputs = this.stateManager.getDefaultOutputs(targetType);
+        this.stateManager.healModelGraph(targetModel);
+        this.activeModelId = targetModel.id;
+        this.stateManager.setActiveModel(targetModel.id);
+        this.stateManager.pushAppState(appState);
+        this.stateManager.selectNode(targetModel.id, targetNode.id);
+        this.stateManager.setModelStatus(targetModel.id, 'UNINITIALIZED');
+        this.render();
     }
 
     public destroy(): void {

@@ -38,6 +38,7 @@ The resulting binary is `./build/blastpost`. Run `./build/blastpost --help` (or 
 | `info` | `blastpost info <input.vtu>` | Inspect point/cell counts, encoding, spatial bounds, estimated particle spacing `dp`, `PointData` arrays, and `Material_ID` / `ObjectID` breakdowns. |
 | `surface` | `blastpost surface <input.vtu \| dir \| glob...> [options]` | Reconstruct watertight, per-material surface meshes from MPM point clouds with optional clipping, smoothing, decimation, and field interpolation. |
 | `points` | `blastpost points <input.vtu \| dir \| glob...> [options]` | Export filtered/strided MPM point clouds as compact binary `.ply` files for Blender Geometry Nodes or point renderers. |
+| `fragments` | `blastpost fragments <input.vtu \| dir \| .pvd> [options]` | Isolate casing fragments from final-frame VTUs, compute mass/size distributions, and lay out PCA-flattened histogram sheets (`fragments.csv`, `fragments_summary.json`, `fragments_sheet.svg`, `fragments_distribution.svg`, `fragments_sheet.ply`/`.vtp`). |
 
 **Input Resolution:**
 - Pass a single `.vtu` file, one or more directories (all `.vtu` files inside are collected and sorted alphabetically), or quoted shell globs (e.g., `"out/vtk_output_mpm_*.vtu"`).
@@ -202,6 +203,35 @@ All spatial filters and clip primitives operate in **native simulation coordinat
 | `--threads <int>` | `surface`, `points` | All cores (`0`) | Limit OpenMP CPU thread count. |
 | `-v, --verbose` | `surface`, `points` | Off | Print active backend/GPU name, per-stage timings (`vtu_read`, `estimate_spacing`, `mesh_post_ops`, `write_mesh`, `total_frame`), and active brick counts. |
 | `-h, --help` | All | — | Display CLI usage summary and exit. |
+
+---
+
+## 7.5 Fragmentation Analysis & Flat-Sheet Layout (`fragments`)
+
+| Flag | Scope | Default | Description |
+|---|---|---|---|
+| `--object-id <id,id,...>` | `fragments` | All | Restrict fragment analysis to specific `ObjectID` values (e.g., `--object-id 2` for a steel casing). |
+| `--material-id <id,id,...>` | `fragments` | All | Restrict fragment analysis to specific `Material_ID` values. |
+| `--max-damage <float>` | `fragments` | `0.99` | Exclude particles with `Damage > threshold` prior to connected-component clustering. |
+| `--damage-field <name>` | `fragments` | `Damage` | PointData array name used for damage filtering. |
+| `--link-scale <float>` | `fragments` | `1.6` | Spatial-hash clustering linking radius multiplier on estimated `dp` (`r_link = link_scale * dp`). |
+| `--link-radius <float>` | `fragments` | Unset | Explicit clustering linking radius in meters (overrides `--link-scale`). |
+| `--min-particles <int>` | `fragments` | `8` | Minimum particle count required to qualify as a valid fragment (smaller clusters are counted as noise). |
+| `--min-mass-g <float>` | `fragments` | `0` | Minimum fragment mass in grams (fragments lighter than this threshold are excluded as noise). |
+| `--density <float>` | `fragments` | `7850` | Material density in `kg/m^3` used to compute particle mass (`density * dp^3`) when no `Mass` array is present in the VTU. |
+| `--particle-mass <float>` | `fragments` | Unset | Explicit per-particle mass override in `kg`. |
+| `--bins <int>` | `fragments` | `6` | Number of mass histogram bins for the flat-sheet layout and distribution plot. |
+| `--bin-scale <mode>` | `fragments` | `linear` | Histogram binning mode: `linear` (equal mass width), `log` (logarithmic mass bins), or `quantile` (equal fragment counts per bin). |
+| `--sheet-gap-scale <float>` | `fragments` | `6.0` | Minimum spacing between fragments on the flat sheet in multiples of `dp`. |
+| `--final` | `fragments` | On | Explicitly select the final frame when given a directory or `.pvd` collection. |
+
+Example workflow:
+
+```bash
+./build/blastpost fragments /path/to/sim_dir/vtk_output_mpm_0000004000.vtu \
+  --object-id 2 --max-damage 0.99 --density 7850 --bins 6 --bin-scale linear \
+  --out-dir ./fragments_out --format ply,vtp --verbose
+```
 
 ---
 

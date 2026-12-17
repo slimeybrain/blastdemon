@@ -297,7 +297,7 @@ function getTransportOptions(container?: HTMLElement): TransportControllerOption
             const targetModel = (modelId ? stateManager.getAllModels().find(m => m.id === modelId) : null) || stateManager.getActiveModel();
             if (targetModel) {
                 stateManager.setModelRefreshRate(targetModel.id, rate);
-                const has3D = targetModel.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D');
+                const has3D = targetModel.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D');
                 if (has3D) {
                     sendView3DConfig(targetModel.id);
                 }
@@ -414,6 +414,11 @@ function getCflFromSolver(modelId: string): number {
         return Number(fem.parameters.cfl);
     }
 
+    const sph = model.nodes.find(n => n.type === 'SPHDomain3D');
+    if (sph?.parameters?.cfl !== undefined && !isNaN(Number(sph.parameters.cfl)) && Number(sph.parameters.cfl) > 0) {
+        return Number(sph.parameters.cfl);
+    }
+
     const mpm = model.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
     if (mpm?.parameters?.cfl !== undefined && !isNaN(Number(mpm.parameters.cfl)) && Number(mpm.parameters.cfl) > 0) {
         return Number(mpm.parameters.cfl);
@@ -441,6 +446,11 @@ function getEndTimeFromSolver(modelId: string): number {
     const fem = model.nodes.find(n => n.type === 'FEMDomain3D');
     if (fem?.parameters?.endtime !== undefined && !isNaN(Number(fem.parameters.endtime)) && Number(fem.parameters.endtime) > 0) {
         return Number(fem.parameters.endtime);
+    }
+
+    const sph = model.nodes.find(n => n.type === 'SPHDomain3D');
+    if (sph?.parameters?.endtime !== undefined && !isNaN(Number(sph.parameters.endtime)) && Number(sph.parameters.endtime) > 0) {
+        return Number(sph.parameters.endtime);
     }
 
     const mpm = model.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
@@ -474,7 +484,7 @@ stateManager.onStateChange(() => {
         }
         const activeModel = stateManager.getActiveModel();
         if (activeModel) {
-            const has3D = activeModel.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D');
+            const has3D = activeModel.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D');
             if (has3D) {
                 sendView3DConfig(activeModel.id);
             }
@@ -1390,7 +1400,7 @@ function sendView3DConfig(targetId: string) {
     const m = stateManager.getAllModels().find(model => model.id === targetId);
     if (m) {
         const view3DNode = m.nodes.find(n => n.type === 'Telemetry3DViewport');
-        const carrierNode = m.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'DomainMesh');
+        const carrierNode = m.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'DomainMesh');
         const showObstacles = view3DNode ? (view3DNode.parameters?.show_obstacles !== false) : true;
         const obstaclesQuantity = view3DNode ? (view3DNode.parameters?.obstacles_quantity || 'pressure') : 'pressure';
         const showStl = view3DNode ? (view3DNode.parameters?.show_stl !== false) : true;
@@ -1437,7 +1447,7 @@ function requestAndPlotCurrentState(targetId?: string) {
     const targetModelId = resolvedId;
 
     const model = stateManager.getAllModels().find(m => m.id === targetModelId);
-    const is3D = model?.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D');
+    const is3D = model?.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D');
 
     const modelStatus = stateManager.getModelStatus(targetModelId);
     const hasActiveSolver = modelStatus === 'INITIALIZED' || modelStatus === 'RUNNING' || modelStatus === 'PAUSED';
@@ -2409,7 +2419,10 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
     let has3D        = model?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain') || false;
     let hasFEM3D     = model?.nodes.some(n => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D') || false;
     let hasFEMFSI3D  = model?.nodes.some(n => n.type === 'FEMFSICoupler3D') || (hasFEM3D && has3D);
-    let hasMPM3D     = model?.nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D')
+    let hasSPH3D     = model?.nodes.some(n => n.type === 'SPHDomain3D')
+                      || (Boolean(model?.nodes.some(n => n.type === 'SPHObject3D')) && !model?.nodes.some(n => n.type === 'MPMDomain3D'))
+                      || false;
+    let hasMPM3D     = !hasSPH3D && (model?.nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D')
                       || (model?.nodes.some(n => {
                           if (n.type !== 'MarineHarbourDomain') return false;
                           const waterMode = String(n.parameters?.water_discretization_mode || 'Spherical_MPM_Sleeve');
@@ -2420,7 +2433,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                           const hasBedMPM = (bedType !== 'Pure_FV' && bedType !== 'Pure FV' && bedType !== 'Pure_Hex8_FEM' && bedType !== 'Pure Hex8 FEM');
                           return hasWaterMPM || hasBedMPM;
                       }))
-                      || false;
+                      || false);
     const hasCoupler   = model?.nodes.some(n => n.type === 'FSICoupler2D') || false;
     const hasCoupler3D = model?.nodes.some(n => n.type === 'FSICoupler3D') || false;
     let hasFSI2D     = hasCoupler || (has2D && hasMPM2D);
@@ -2434,6 +2447,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
         hasFSI2D = false;
         has3D = false;
         hasMPM3D = false;
+        hasSPH3D = false;
         hasFSI3D = false;
         hasFEM3D = false;
         hasFEMFSI3D = false;
@@ -2441,6 +2455,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
     } else if (forceScope === '2d') {
         has3D = false;
         hasMPM3D = false;
+        hasSPH3D = false;
         hasFSI3D = false;
         hasFEM3D = false;
         hasFEMFSI3D = false;
@@ -2452,7 +2467,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
     // Helper to get solver node for logging
     const getSolverNode = (mid: string) => {
         const m = stateManager.getAllModels().find(m => m.id === mid);
-        return m?.nodes.find(n => n.type === 'FEMFSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FSICoupler2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+        return m?.nodes.find(n => n.type === 'FEMFSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FSICoupler2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'SPHDomain3D' || n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
     };
 
     // ── Incomplete Model Gate ────────────────────────────────────────────────
@@ -2524,7 +2539,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             return;
         }
     }
-    if (isFreshInit && (has3D || hasMPM3D || hasFEM3D || hasFSI3D || hasFEMFSI3D)) {
+    if (isFreshInit && (has3D || hasMPM3D || hasSPH3D || hasFEM3D || hasFSI3D || hasFEMFSI3D)) {
         for (const other of stateManager.getAllModels()) {
             if (other.id === targetModelId) continue;
             // Pure 1D models execute strictly on CPU memory and may serve as active upstream Remap sources;
@@ -2533,7 +2548,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                 !other.nodes.some(n =>
                     n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' ||
                     n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' ||
-                    n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D'
+                    n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D'
                 );
             if (otherIsPure1D) continue;
             const otherStatus = stateManager.getModelStatus(other.id);
@@ -2603,6 +2618,15 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                 } else {
                     stateManager.setModelStatus(targetModelId, 'INITIALIZED');
                 }
+            }
+        }
+        else if (hasSPH3D) {
+            const state = stateManager.getSimulationState(targetModelId);
+            if (state) {
+                const payload = serializeForSolver(state, "INIT_SPH_3D", targetModelId, model?.filename);
+                networkManager.send(payload);
+                sendView3DConfig(targetModelId);
+                stateManager.setModelStatus(targetModelId, 'INITIALIZED');
             }
         }
         else if (hasMPM3D) {
@@ -2680,7 +2704,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                 stateManager.setModelStatus(targetModelId, 'INITIALIZED');
             }
         } else {
-            const msg = "Cannot initialize simulation: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, or CFDSolver) was found in this model graph.";
+            const msg = "Cannot initialize simulation: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, SPHDomain3D, or CFDSolver) was found in this model graph.";
             stateManager.pushTelemetry(targetModelId, `[ERROR] ${msg}`);
             CustomDialog.alert(msg, "Missing Solver Domain");
             stateManager.setModelStatus(targetModelId, 'INCOMPLETE');
@@ -2755,6 +2779,18 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                         sendWithRefreshRate({ command: "STEP_FSI_3D", modelId: targetModelId, steps, cfl, endtime });
                         markModelRunningStarted(targetModelId);
                     }
+                }
+            } else if (hasSPH3D) {
+                const state = stateManager.getSimulationState(targetModelId);
+                if (state) {
+                    const payload = serializeForSolver(state, "INIT_SPH_3D", targetModelId, model?.filename);
+                    console.log(`[Auto-Init Step] Sending INIT_SPH_3D for 3D Gamma-SPH ALE model ${targetModelId}`);
+                    networkManager.send(payload);
+                    sendView3DConfig(targetModelId);
+                    const sphNode = state.nodes.find(n => n.type === 'SPHDomain3D');
+                    const sphCfl = Number(sphNode?.parameters?.cfl ?? 0.4);
+                    sendWithRefreshRate({ command: "STEP_SPH_3D", modelId: targetModelId, steps, cfl: sphCfl, endtime });
+                    markModelRunningStarted(targetModelId);
                 }
             } else if (hasMPM3D) {
                 const state = stateManager.getSimulationState(targetModelId);
@@ -2852,7 +2888,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                     markModelRunningStarted(targetModelId);
                 }
             } else {
-                const msg = "Cannot execute step: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, or CFDSolver) was found in this model graph.";
+                const msg = "Cannot execute step: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, SPHDomain3D, or CFDSolver) was found in this model graph.";
                 stateManager.pushTelemetry(targetModelId, `[ERROR] ${msg}`);
                 CustomDialog.alert(msg, "Missing Solver Domain");
                 stateManager.setModelStatus(targetModelId, 'INCOMPLETE');
@@ -2873,6 +2909,11 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             } else if (hasFSI3D) {
                 sendView3DConfig(targetModelId);
                 sendWithRefreshRate({ command: "STEP_FSI_3D", modelId: targetModelId, steps, cfl, endtime, ...vtkParams });
+            } else if (hasSPH3D) {
+                sendView3DConfig(targetModelId);
+                const sphNode = model?.nodes.find(n => n.type === 'SPHDomain3D');
+                const sphCfl = Number(sphNode?.parameters?.cfl ?? 0.4);
+                sendWithRefreshRate({ command: "STEP_SPH_3D", modelId: targetModelId, steps, cfl: sphCfl, endtime, ...vtkParams });
             } else if (hasMPM3D) {
                 sendView3DConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain3D');
@@ -2965,6 +3006,18 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                         sendWithRefreshRate({ command: "EXEC_ALL_FSI_3D", modelId: targetModelId, cfl, endtime });
                         markModelRunningStarted(targetModelId);
                     }
+                }
+            } else if (hasSPH3D) {
+                const state = stateManager.getSimulationState(targetModelId);
+                if (state) {
+                    const payload = serializeForSolver(state, "INIT_SPH_3D", targetModelId, model?.filename);
+                    console.log(`[Auto-Run] Sending INIT_SPH_3D for 3D Gamma-SPH ALE model ${targetModelId}`);
+                    networkManager.send(payload);
+                    sendView3DConfig(targetModelId);
+                    const sphNode = state.nodes.find(n => n.type === 'SPHDomain3D');
+                    const sphCfl = Number(sphNode?.parameters?.cfl ?? 0.4);
+                    sendWithRefreshRate({ command: "EXEC_ALL_SPH_3D", modelId: targetModelId, cfl: sphCfl, endtime });
+                    markModelRunningStarted(targetModelId);
                 }
             } else if (hasMPM3D) {
                 const state = stateManager.getSimulationState(targetModelId);
@@ -3064,7 +3117,7 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
                     markModelRunningStarted(targetModelId);
                 }
             } else {
-                const msg = "Cannot execute simulation: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, or CFDSolver) was found in this model graph.";
+                const msg = "Cannot execute simulation: No active physics solver domain node (such as FEMDomain3D, FEMFSICoupler3D, CFDSolver3D, MarineHarbourDomain, MPMDomain3D, SPHDomain3D, or CFDSolver) was found in this model graph.";
                 stateManager.pushTelemetry(targetModelId, `[ERROR] ${msg}`);
                 CustomDialog.alert(msg, "Missing Solver Domain");
                 stateManager.setModelStatus(targetModelId, 'INCOMPLETE');
@@ -3085,6 +3138,11 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             } else if (hasFSI3D) {
                 sendView3DConfig(targetModelId);
                 sendWithRefreshRate({ command: "EXEC_ALL_FSI_3D", modelId: targetModelId, cfl, endtime, ...vtkParams });
+            } else if (hasSPH3D) {
+                sendView3DConfig(targetModelId);
+                const sphNode = model?.nodes.find(n => n.type === 'SPHDomain3D');
+                const sphCfl = Number(sphNode?.parameters?.cfl ?? 0.4);
+                sendWithRefreshRate({ command: "EXEC_ALL_SPH_3D", modelId: targetModelId, cfl: sphCfl, endtime, ...vtkParams });
             } else if (hasMPM3D) {
                 sendView3DConfig(targetModelId);
                 const mpmNode = model?.nodes.find(n => n.type === 'MPMDomain3D');
@@ -3128,6 +3186,8 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             networkManager.send({ command: "PAUSE_FEM_3D", modelId: targetModelId });
         } else if (hasFSI3D) {
             networkManager.send({ command: "PAUSE_FSI_3D", modelId: targetModelId });
+        } else if (hasSPH3D) {
+            networkManager.send({ command: "PAUSE_SPH_3D", modelId: targetModelId });
         } else if (hasMPM3D) {
             networkManager.send({ command: "PAUSE_MPM_3D", modelId: targetModelId });
         } else if (has3D) {
@@ -3166,6 +3226,8 @@ function executeModelCommand(modelId?: string, command: string = "INIT", extra: 
             networkManager.send({ command: "TERMINATE_FEM_3D", modelId: targetModelId });
         } else if (hasFSI3D) {
             networkManager.send({ command: "TERMINATE_FSI_3D", modelId: targetModelId });
+        } else if (hasSPH3D) {
+            networkManager.send({ command: "TERMINATE_SPH_3D", modelId: targetModelId });
         } else if (hasMPM3D) {
             networkManager.send({ command: "TERMINATE_MPM_3D", modelId: targetModelId });
         } else if (has3D) {
@@ -3338,7 +3400,7 @@ networkManager.onMessage(async (data) => {
 
         const targetModelId = modelId || stateManager.getActiveModelId() || "";
         const model = stateManager.getAllModels().find(m => m.id === (modelId || targetModelId));
-        const solverNodes = model?.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D') || [];
+        const solverNodes = model?.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D') || [];
         if (solverNodes.length > 0) {
             const frameMagic = payloadBuffer.byteLength >= 4 ? new DataView(payloadBuffer).getUint32(0, true) : 0;
             const isHeavy3DStream = frameMagic === 0x4d504d33 || frameMagic === 0x50545033 || frameMagic === 0x43494c53 || frameMagic === 0x46454d33;
@@ -3577,9 +3639,11 @@ networkManager.onMessage(async (data) => {
         }
 
         // Determine correct target solver type
-        let targetType: 'CFDSolver2D' | 'CFDSolver' | 'CFDSolver3D' | 'MPMDomain2D' | 'MPMDomain3D' | 'FEMDomain3D' | 'FEMFSICoupler3D' = 'CFDSolver';
+        let targetType: 'CFDSolver2D' | 'CFDSolver' | 'CFDSolver3D' | 'MPMDomain2D' | 'MPMDomain3D' | 'SPHDomain3D' | 'FEMDomain3D' | 'FEMFSICoupler3D' = 'CFDSolver';
         if (dataJson.scope === 'fem_3d' || dataJson.scope === 'fem') {
             targetType = 'FEMDomain3D';
+        } else if (dataJson.scope === 'sph_3d') {
+            targetType = 'SPHDomain3D';
         } else if (dataJson.scope === 'mpm_3d') {
             targetType = 'MPMDomain3D';
         } else if (dataJson.type === 'progress_3d' || dataJson.type === 'TELEMETRY_3D' || dataJson.scope === '3d') {
@@ -3594,6 +3658,7 @@ networkManager.onMessage(async (data) => {
             const msg = dataJson.message || "";
             const scope = dataJson.scope || "";
             if (scope === 'fem_3d' || scope === 'fem' || msg.includes("FEM") || msg.includes("fem")) targetType = 'FEMDomain3D';
+            else if (scope === 'sph_3d' || msg.includes("SPH")) targetType = 'SPHDomain3D';
             else if (scope === 'mpm_3d') targetType = 'MPMDomain3D';
             else if (scope === 'mpm_2d' || msg.includes("MPM") || msg.includes("mpm")) targetType = 'MPMDomain2D';
             else if (scope === '3d' || msg.includes("3D") || msg.includes("3d")) targetType = 'CFDSolver3D';
@@ -3683,7 +3748,7 @@ networkManager.onMessage(async (data) => {
                 if (dataJson.step !== undefined) {
                     stateManager.setModelStep(modelId, dataJson.step);
                 }
-                const solverNodes = model.nodes.filter(n => n.type === targetType || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D' || n.type === 'FSICoupler3D' || n.type === 'FSICoupler2D');
+                const solverNodes = model.nodes.filter(n => n.type === targetType || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'MPMDomain2D' || n.type === 'FSICoupler3D' || n.type === 'FSICoupler2D');
                 solverNodes.forEach(sn => stateManager.pushTelemetry(sn.id, dataJson, modelId));
                 const textNodes = model.nodes.filter(n => n.type === 'TelemetryText');
                 textNodes.forEach(tn => stateManager.pushTelemetry(tn.id, dataJson, modelId));
@@ -3836,7 +3901,7 @@ networkManager.onMessage(async (data) => {
                 }
 
                 if (model) {
-                    const solverNodes = model.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D');
+                    const solverNodes = model.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D');
                     solverNodes.forEach(sn => stateManager.pushTelemetry(sn.id, dataJson, modelId));
                 }
             }
@@ -3913,7 +3978,7 @@ networkManager.onMessage(async (data) => {
                 }
 
                 if (model) {
-                    const solverNodes = model.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D');
+                    const solverNodes = model.nodes.filter(n => n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMDomain3D' || n.type === 'FEMFSICoupler3D');
                     solverNodes.forEach(sn => stateManager.pushTelemetry(sn.id, dataJson, modelId));
                 }
                 layoutManager.components.forEach(comp => {

@@ -16,6 +16,8 @@
 #include "mpm_solver_2d.hpp"
 #include "mpm_solver_3d.hpp"
 #include "mpm_solver_3d_cuda.hpp"
+#include "sph_solver_3d.hpp"
+#include "sph_solver_3d_cuda.hpp"
 #include "fem_solver_3d.hpp"
 #include "fem_solver_3d_cuda.hpp"
 #include "fem_fsi_coupler_3d.hpp"
@@ -85,6 +87,10 @@ extern std::atomic<bool> sim_mpm_3d_running;
 extern std::atomic<bool> sim_mpm_3d_paused;
 extern std::atomic<bool> sim_mpm_3d_terminate;
 
+extern std::atomic<bool> sim_sph_3d_running;
+extern std::atomic<bool> sim_sph_3d_paused;
+extern std::atomic<bool> sim_sph_3d_terminate;
+
 extern std::atomic<bool> sim_fem_3d_running;
 extern std::atomic<bool> sim_fem_3d_paused;
 extern std::atomic<bool> sim_fem_3d_terminate;
@@ -152,6 +158,14 @@ extern std::atomic<float> global_cfl_mpm_3d;
 extern std::atomic<double> global_endtime_mpm_3d;
 extern std::atomic<double> global_refresh_rate_mpm_3d;
 
+// 3D Gamma-SPH ALE State
+extern std::unique_ptr<Blast::ISPHSolver3DBase> global_solver_sph_3d;
+extern std::atomic<bool> global_exec_until_end_sph_3d;
+extern std::atomic<int> global_target_steps_sph_3d;
+extern std::atomic<float> global_cfl_sph_3d;
+extern std::atomic<double> global_endtime_sph_3d;
+extern std::atomic<double> global_refresh_rate_sph_3d;
+
 // 3D FEM State
 extern std::unordered_map<std::string, std::unique_ptr<Blast::FEMSolver3D<float>>> global_fem_solvers_float;
 extern std::unordered_map<std::string, std::unique_ptr<Blast::FEMSolver3D<double>>> global_fem_solvers_double;
@@ -203,6 +217,7 @@ extern std::atomic<double> global_last_vtk_time_fsi_2d;
 extern std::atomic<double> global_last_vtk_time_fsi_3d;
 extern std::atomic<double> global_last_vtk_time_fem_fsi_3d;
 extern std::atomic<double> global_last_vtk_time_mpm_3d;
+extern std::atomic<double> global_last_vtk_time_sph_3d;
 extern std::atomic<double> global_last_vtk_time_fem_3d;
 
 void reset_timing_metrics();

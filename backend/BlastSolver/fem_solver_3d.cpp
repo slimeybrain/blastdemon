@@ -899,6 +899,8 @@ void FEMSolver3D<T>::addSTLMesh(
             candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
             auto traceRay = [&](float y_pos, float z_pos, std::vector<float>& out_hits) {
+                struct RayHit { float x; int dir; };
+                std::vector<RayHit> raw_hits;
                 out_hits.clear();
                 Point3D O = { min_x - 2.0f * dx, y_pos, z_pos };
                 Point3D D = { 1.0f, 0.0f, 0.0f };
@@ -906,19 +908,22 @@ void FEMSolver3D<T>::addSTLMesh(
                     const auto& tri = triangles[tidx];
                     float t_hit;
                     if (ray_triangle_intersect(O, D, tri.v0, tri.v1, tri.v2, t_hit) && t_hit >= 0.0f) {
-                        out_hits.push_back(O.x + t_hit);
+                        const int dir = (tri.normal.x >= 0.0f) ? 1 : -1;
+                        raw_hits.push_back({ O.x + t_hit, dir });
                     }
                 }
-                if (out_hits.empty()) return;
-                std::sort(out_hits.begin(), out_hits.end());
-                clustered.clear();
-                const float eps_merge = std::max(1.0e-3f * dx, 1.0e-5f);
-                for (float xi : out_hits) {
-                    if (clustered.empty() || (xi - clustered.back() > eps_merge)) {
-                        clustered.push_back(xi);
+                if (raw_hits.empty()) return;
+                std::sort(raw_hits.begin(), raw_hits.end(), [](const RayHit& a, const RayHit& b) {
+                    return a.x < b.x;
+                });
+                const float eps_merge = std::max(1.0e-5f * dx, 1.0e-6f);
+                int last_dir = 0;
+                for (const auto& h : raw_hits) {
+                    if (out_hits.empty() || h.dir != last_dir || (h.x - out_hits.back() > eps_merge)) {
+                        out_hits.push_back(h.x);
+                        last_dir = h.dir;
                     }
                 }
-                out_hits.swap(clustered);
             };
 
             traceRay(y + 1.234e-4f * dy, z + 5.678e-4f * dz, intersects);
@@ -930,6 +935,32 @@ void FEMSolver3D<T>::addSTLMesh(
                         intersects.swap(alt);
                         break;
                     }
+                }
+            }
+            if (intersects.size() % 2 != 0) {
+                WindingNumberBVH wn_bvh;
+                wn_bvh.build(triangles);
+                intersects.clear();
+                const float step_x = std::max(1.0e-5f, std::min(dx * 0.25f, (max_x - min_x) * 0.125f));
+                bool in_seg = false;
+                float seg_start = min_x;
+                for (float sx = min_x + 0.5f * step_x; sx < max_x; sx += step_x) {
+                    const bool inside = wn_bvh.isInside(sx, y, z);
+                    if (inside && !in_seg) {
+                        seg_start = std::max(min_x, sx - 0.5f * step_x);
+                        in_seg = true;
+                    } else if (!inside && in_seg) {
+                        const float seg_end = std::min(max_x, sx - 0.5f * step_x);
+                        if (seg_end > seg_start) {
+                            intersects.push_back(seg_start);
+                            intersects.push_back(seg_end);
+                        }
+                        in_seg = false;
+                    }
+                }
+                if (in_seg && max_x > seg_start) {
+                    intersects.push_back(seg_start);
+                    intersects.push_back(max_x);
                 }
             }
             size_t num_pairs = intersects.size() / 2;

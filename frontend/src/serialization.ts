@@ -1918,7 +1918,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
             const num = Number(value);
             return isNaN(num) ? value : num;
         }
-        if ((key === 'smooth_plastic_strain' || key === 'enable_crack_splitting') && value === 'Default') {
+        if ((key === 'smooth_plastic_strain' || key === 'enable_crack_splitting' || key === 'enable_gas_splitting') && value === 'Default') {
             return 'Default';
         }
         if (booleanKeys.includes(key)) {
@@ -4128,13 +4128,11 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 if (!objParams['shape_type'] && objNode.parameters?.shape) {
                     objParams['shape_type'] = objNode.parameters.shape;
                 }
-                const stlConn = state.connections.find(c => c.toNode === objNode.id && c.toPort === 'stl');
-                let stlNode = stlConn ? state.nodes.find(n => n.id === stlConn.fromNode) : null;
-                if (objNode.parameters?.shape_type === 'STL' && !stlNode) {
-                    stlNode = state.nodes.find(n => n.type === 'STLGeometry');
-                }
-                if (stlNode && stlNode.type === 'STLGeometry' && (stlConn || objNode.parameters?.shape_type === 'STL')) {
-                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || '', modelFilename);
+                const stlConn = state.connections.find(c => c.toNode === objNode.id && (c.toPort === 'stl' || c.toPort === 'geometry' || c.toPort === 'cad'));
+                const stlNode = stlConn ? state.nodes.find(n => n.id === stlConn.fromNode) : null;
+                const isDedicatedSTL = Boolean(stlNode && ['STLGeometry', 'STLGeometry3D', 'CADImporter3D', 'CADDomain3D'].includes(stlNode.type));
+                if (isDedicatedSTL && stlNode) {
+                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || stlNode.parameters.file_path || '', modelFilename);
                     objParams['shape_type'] = 'STL';
                     if (stlNode.parameters.voxelization_method) {
                         objParams['voxelization_method'] = stlNode.parameters.voxelization_method;
@@ -4142,13 +4140,24 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     if (stlNode.parameters.origin_mode) {
                         objParams['origin_mode'] = stlNode.parameters.origin_mode;
                     }
-                    ['scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
-                        if (stlNode!.parameters[k] !== undefined) {
-                            objParams[k] = Number(stlNode!.parameters[k]);
+                    ['pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) {
+                            objParams[k] = Number(stlNode.parameters[k]);
                         }
+                    });
+                    const sf = stlNode.parameters.scale_factor;
+                    ['scale_x', 'scale_y', 'scale_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                        else if (sf !== undefined) objParams[k] = Number(sf);
                     });
                 } else if (objParams['stl_file']) {
                     objParams['stl_file'] = resolveResourcePath(objParams['stl_file'], modelFilename);
+                }
+                if (!isDedicatedSTL && objParams['scale_factor'] !== undefined) {
+                    const sf = Number(objParams['scale_factor']);
+                    if (objNode.parameters?.scale_x === undefined) objParams['scale_x'] = sf;
+                    if (objNode.parameters?.scale_y === undefined) objParams['scale_y'] = sf;
+                    if (objNode.parameters?.scale_z === undefined) objParams['scale_z'] = sf;
                 }
                 if (objNode.parameters?.voxelization_method && !stlConn) {
                     objParams['voxelization_method'] = objNode.parameters.voxelization_method;
@@ -4286,10 +4295,10 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     }
                 });
 
-                // When linked to an STLGeometry node, re-apply STL transform and mesh parameters
+                // When linked to an STLGeometry/CAD node, re-apply STL transform and mesh parameters
                 // so they are not clobbered by default MPMObject3D geometric properties
-                if (stlNode && stlNode.type === 'STLGeometry' && (stlConn || objNode.parameters?.shape_type === 'STL')) {
-                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || '', modelFilename);
+                if (isDedicatedSTL && stlNode) {
+                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || stlNode.parameters.file_path || '', modelFilename);
                     objParams['shape_type'] = 'STL';
                     if (stlNode.parameters.voxelization_method) {
                         objParams['voxelization_method'] = stlNode.parameters.voxelization_method;
@@ -4297,10 +4306,15 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     if (stlNode.parameters.origin_mode) {
                         objParams['origin_mode'] = stlNode.parameters.origin_mode;
                     }
-                    ['scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
-                        if (stlNode!.parameters[k] !== undefined) {
-                            objParams[k] = Number(stlNode!.parameters[k]);
+                    ['pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) {
+                            objParams[k] = Number(stlNode.parameters[k]);
                         }
+                    });
+                    const sf = stlNode.parameters.scale_factor;
+                    ['scale_x', 'scale_y', 'scale_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                        else if (sf !== undefined) objParams[k] = Number(sf);
                     });
                 }
 
@@ -4358,9 +4372,9 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 const isSTL = (objParams['shape_type'] === 'STL' || objNode.parameters?.shape_type === 'STL');
                 const isCADOrigin = (objParams['origin_mode'] === 'CAD Origin' || objNode.parameters?.origin_mode === 'CAD Origin' || !objParams['origin_mode']);
                 if (isSTL && isCADOrigin) {
-                    if (objParams['pos_x'] === undefined || objParams['pos_x'] === 0.5) objParams['pos_x'] = 0.0;
-                    if (objParams['pos_y'] === undefined || objParams['pos_y'] === 0.5) objParams['pos_y'] = 0.0;
-                    if (objParams['pos_z'] === undefined || objParams['pos_z'] === 0.5) objParams['pos_z'] = 0.0;
+                    if (objParams['pos_x'] === undefined) objParams['pos_x'] = 0.0;
+                    if (objParams['pos_y'] === undefined) objParams['pos_y'] = 0.0;
+                    if (objParams['pos_z'] === undefined) objParams['pos_z'] = 0.0;
                 } else {
                     if (objParams['pos_x'] === undefined) objParams['pos_x'] = Number(objNode.parameters?.pos_x ?? 0.0);
                     if (objParams['pos_y'] === undefined) objParams['pos_y'] = Number(objNode.parameters?.pos_y ?? 0.0);
@@ -4490,6 +4504,401 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                 }
             }
         }
+    } else if (command === "INIT_SPH_3D" || command === "INIT_3D_SPH") {
+        const sphDomain = state.nodes.find(n => n.type === 'SPHDomain3D');
+        if (sphDomain) {
+            // Optional DomainMesh3D / SparseDomainMesh3D seeding reference (0 volumetric grid allocated!)
+            const meshConn = state.connections.find(c =>
+                (c.toNode === sphDomain.id && (c.toPort === 'mesh' || c.toPort === 'in' || c.toPort === 'grid')) ||
+                (c.fromNode === sphDomain.id && (c.fromPort === 'mesh' || c.fromPort === 'grid'))
+            );
+            const meshId = meshConn ? (meshConn.toNode === sphDomain.id ? meshConn.fromNode : meshConn.toNode) : '';
+            const meshNode = meshId ? state.nodes.find(n => n.id === meshId) : state.nodes.find(n => isDomainMesh3DNode(n.type));
+            if (meshNode) {
+                Object.entries(meshNode.parameters).forEach(([key, value]) => {
+                    flattenedParams[key] = castParam(key, value);
+                });
+            }
+
+            // Collect connected SPHObject3D AND drop-in MPMObject3D parts
+            const isSphPart = (n: Node | undefined): n is Node => !!n && (n.type === 'SPHObject3D' || n.type === 'MPMObject3D');
+            const objConns = state.connections.filter(c =>
+                c.toNode === sphDomain.id && (c.toPort === 'objects' || c.toPort === 'sph_objects' || c.toPort === 'mpm_objects' || c.toPort === 'in')
+            );
+            const directObjNodes = objConns.map(c => state.nodes.find(n => n.id === c.fromNode)).filter(isSphPart);
+            const domainCouplers = state.nodes.filter(n =>
+                n.type === 'MPMContactCoupler3D' && (
+                    state.connections.some(c => c.fromNode === n.id && c.toNode === sphDomain.id) ||
+                    n.parameters?.target_domain === sphDomain.id
+                )
+            );
+            const couplerIds = new Set(domainCouplers.map(c => c.id));
+            const couplerObjNodes = state.connections
+                .filter(c => couplerIds.has(c.toNode))
+                .map(c => state.nodes.find(n => n.id === c.fromNode))
+                .filter(isSphPart);
+
+            let targetObjNodes: Node[] = [];
+            const seenObjIds = new Set<string>();
+            for (const o of [...directObjNodes, ...couplerObjNodes]) {
+                if (o && !seenObjIds.has(o.id)) {
+                    seenObjIds.add(o.id);
+                    targetObjNodes.push(o);
+                }
+            }
+            if (targetObjNodes.length === 0) {
+                targetObjNodes = state.nodes.filter(isSphPart);
+            }
+
+            // Apply SPHDomain3D parameters first, then resolve optional seeding bounds & spacing
+            Object.entries(sphDomain.parameters).forEach(([key, value]) => {
+                flattenedParams[key] = castParam(key, value);
+            });
+
+            const domainPpc = Math.max(1, Number(sphDomain.parameters?.ppc ?? 8));
+            const explicitSpacing = Number(sphDomain.parameters?.particle_spacing ?? 0.0);
+            let cellSize = explicitSpacing > 0
+                ? explicitSpacing * Math.cbrt(domainPpc)
+                : Number(sphDomain.parameters?.cell_size ?? meshNode?.parameters?.cell_size ?? 0.02);
+            if (!(cellSize > 1.0e-7)) cellSize = 0.02;
+
+            // Compute auto-fitted domain bounds from object extents (+0.5 m padding) when no DomainMesh3D is present
+            let autoMinX = Infinity, autoMaxX = -Infinity;
+            let autoMinY = Infinity, autoMaxY = -Infinity;
+            let autoMinZ = Infinity, autoMaxZ = -Infinity;
+            for (const o of targetObjNodes) {
+                const op = o.parameters || {};
+                const px = Number(op.pos_x ?? 0.0);
+                const py = Number(op.pos_y ?? 0.0);
+                const pz = Number(op.pos_z ?? 0.0);
+                const rad = Number(op.radius ?? 0.1);
+                const hgt = Number(op.height ?? op.size_z ?? 0.2);
+                const hx = op.shape_type === 'Sphere' || op.shape_type === 'Cylinder' ? rad : 0.5 * Number(op.size_x ?? 0.2);
+                const hy = op.shape_type === 'Sphere' || op.shape_type === 'Cylinder' ? rad : 0.5 * Number(op.size_y ?? 0.2);
+                const hz = op.shape_type === 'Sphere' ? rad : (op.shape_type === 'Cylinder' ? 0.5 * hgt : 0.5 * Number(op.size_z ?? 0.2));
+                autoMinX = Math.min(autoMinX, px - Math.max(0.05, hx));
+                autoMaxX = Math.max(autoMaxX, px + Math.max(0.05, hx));
+                autoMinY = Math.min(autoMinY, py - Math.max(0.05, hy));
+                autoMaxY = Math.max(autoMaxY, py + Math.max(0.05, hy));
+                autoMinZ = Math.min(autoMinZ, pz - Math.max(0.05, hz));
+                autoMaxZ = Math.max(autoMaxZ, pz + Math.max(0.05, hz));
+            }
+            const pad = 0.5;
+            const fbMinX = Number.isFinite(autoMinX) ? autoMinX - pad : -1.0;
+            const fbMaxX = Number.isFinite(autoMaxX) ? autoMaxX + pad : +1.0;
+            const fbMinY = Number.isFinite(autoMinY) ? autoMinY - pad : -1.0;
+            const fbMaxY = Number.isFinite(autoMaxY) ? autoMaxY + pad : +1.0;
+            const fbMinZ = Number.isFinite(autoMinZ) ? autoMinZ - pad : -1.0;
+            const fbMaxZ = Number.isFinite(autoMaxZ) ? autoMaxZ + pad : +1.0;
+
+            const xmin = Number(sphDomain.parameters?.xmin ?? sphDomain.parameters?.x_min ?? meshNode?.parameters?.xmin ?? meshNode?.parameters?.x_min ?? fbMinX);
+            const xmax = Number(sphDomain.parameters?.xmax ?? sphDomain.parameters?.x_max ?? meshNode?.parameters?.xmax ?? meshNode?.parameters?.x_max ?? fbMaxX);
+            const ymin = Number(sphDomain.parameters?.ymin ?? sphDomain.parameters?.y_min ?? meshNode?.parameters?.ymin ?? meshNode?.parameters?.y_min ?? fbMinY);
+            const ymax = Number(sphDomain.parameters?.ymax ?? sphDomain.parameters?.y_max ?? meshNode?.parameters?.ymax ?? meshNode?.parameters?.y_max ?? fbMaxY);
+            const zmin = Number(sphDomain.parameters?.zmin ?? sphDomain.parameters?.z_min ?? meshNode?.parameters?.zmin ?? meshNode?.parameters?.z_min ?? fbMinZ);
+            const zmax = Number(sphDomain.parameters?.zmax ?? sphDomain.parameters?.z_max ?? meshNode?.parameters?.zmax ?? meshNode?.parameters?.z_max ?? fbMaxZ);
+
+            flattenedParams['cell_size'] = cellSize;
+            flattenedParams['xmin'] = xmin;
+            flattenedParams['xmax'] = xmax;
+            flattenedParams['ymin'] = ymin;
+            flattenedParams['ymax'] = ymax;
+            flattenedParams['zmin'] = zmin;
+            flattenedParams['zmax'] = zmax;
+            flattenedParams['nx'] = Math.max(1, Math.round((xmax - xmin) / cellSize));
+            flattenedParams['ny'] = Math.max(1, Math.round((ymax - ymin) / cellSize));
+            flattenedParams['nz'] = Math.max(1, Math.round((zmax - zmin) / cellSize));
+
+            const domainParticleDist = sphDomain.parameters?.particle_distribution;
+            const domainBoundaryFill = sphDomain.parameters?.boundary_filling;
+
+            const sphObjects: any[] = [];
+            for (const objNode of targetObjNodes) {
+                const objParams: any = {};
+                Object.entries(objNode.parameters).forEach(([k, v]) => {
+                    objParams[k] = castParam(k, v);
+                });
+                if (!objParams['shape_type'] && objNode.parameters?.shape) {
+                    objParams['shape_type'] = objNode.parameters.shape;
+                }
+                const stlConn = state.connections.find(c => c.toNode === objNode.id && (c.toPort === 'stl' || c.toPort === 'geometry' || c.toPort === 'cad'));
+                const stlNode = stlConn ? state.nodes.find(n => n.id === stlConn.fromNode) : null;
+                const isDedicatedSTL = Boolean(stlNode && ['STLGeometry', 'STLGeometry3D', 'CADImporter3D', 'CADDomain3D'].includes(stlNode.type));
+                if (isDedicatedSTL && stlNode) {
+                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || stlNode.parameters.file_path || '', modelFilename);
+                    objParams['shape_type'] = 'STL';
+                    if (stlNode.parameters.voxelization_method) objParams['voxelization_method'] = stlNode.parameters.voxelization_method;
+                    if (stlNode.parameters.origin_mode) objParams['origin_mode'] = stlNode.parameters.origin_mode;
+                    ['pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                    });
+                    const sf = stlNode.parameters.scale_factor;
+                    ['scale_x', 'scale_y', 'scale_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                        else if (sf !== undefined) objParams[k] = Number(sf);
+                    });
+                } else if (objParams['stl_file']) {
+                    objParams['stl_file'] = resolveResourcePath(objParams['stl_file'], modelFilename);
+                }
+
+                let matNode: any = null;
+                let matExplicitlyBound = false;
+                const matConn = state.connections.find(c =>
+                    (c.toNode === objNode.id || c.fromNode === objNode.id) &&
+                    (c.toPort === 'material' || c.fromPort === 'material' || c.toPort === 'mat' || c.fromPort === 'mat')
+                );
+                if (matConn) {
+                    const otherId = matConn.toNode === objNode.id ? matConn.fromNode : matConn.toNode;
+                    const candidate = state.nodes.find(n => n.id === otherId && n.type === 'Material') || null;
+                    if (candidate) {
+                        matNode = candidate;
+                        matExplicitlyBound = true;
+                    }
+                }
+                if (!matNode && objNode.parameters?.material) {
+                    const candidateByParam = state.nodes.find(n => n.id === objNode.parameters.material && n.type === 'Material') || null;
+                    if (candidateByParam) {
+                        matNode = candidateByParam;
+                        matExplicitlyBound = true;
+                    }
+                }
+                if (!matNode) {
+                    const byBodyTarget = state.nodes.find(n => n.type === 'Material' && n.parameters?.body_target === objNode.id) || null;
+                    if (byBodyTarget) {
+                        matNode = byBodyTarget;
+                        matExplicitlyBound = true;
+                    }
+                }
+                if (!matNode) {
+                    matNode = state.nodes.find(n => n.type === 'Material' && !isJWLMaterialNode(n) && !isIdealGasMaterialNode(n)) || state.nodes.find(n => n.type === 'Material');
+                }
+                if (matNode) {
+                    objParams['material_id'] = matExplicitlyBound ? matNode.id : ('mat_' + objNode.id);
+                    objParams['material_name'] = matExplicitlyBound
+                        ? ((matNode as any).name || matNode.parameters?.name || matNode.id)
+                        : (((matNode as any).name || matNode.parameters?.name || 'Material') + '_' + objNode.id);
+                    const skipMatKeys = new Set(['visible', 'hidden', 'name', 'label', 'id']);
+                    Object.entries(matNode.parameters).forEach(([k, v]) => {
+                        if (!skipMatKeys.has(k)) {
+                            objParams[k] = castParam(k, v);
+                        }
+                    });
+                } else {
+                    objParams['material_id'] = 'mat_' + objNode.id;
+                    objParams['material_name'] = 'mat_' + objNode.id;
+                }
+
+                const nonConstitutiveKeys = [
+                    'name', 'label', 'id', 'visible', 'hidden', 'shape', 'shape_type', 'pos_x', 'pos_y', 'pos_z',
+                    'scale_x', 'scale_y', 'scale_z', 'rot_x', 'rot_y', 'rot_z',
+                    'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height',
+                    'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z',
+                    'initial_velocity_x', 'initial_velocity_y', 'initial_velocity_z',
+                    'ppc', 'particle_distribution', 'boundary_filling', 'origin_mode',
+                    'voxelization_method', 'stl_file', 'stl_volume', 'velocity_group',
+                    'ale_mode_override', 'is_rigid', 'is_fixed'
+                ];
+                Object.entries(objNode.parameters).forEach(([k, v]) => {
+                    if (nonConstitutiveKeys.includes(k) || !matNode) {
+                        objParams[k] = castParam(k, v);
+                    }
+                });
+
+                if (isDedicatedSTL && stlNode) {
+                    objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || stlNode.parameters.file_path || '', modelFilename);
+                    objParams['shape_type'] = 'STL';
+                    if (stlNode.parameters.voxelization_method) objParams['voxelization_method'] = stlNode.parameters.voxelization_method;
+                    if (stlNode.parameters.origin_mode) objParams['origin_mode'] = stlNode.parameters.origin_mode;
+                    ['pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                    });
+                    const sf = stlNode.parameters.scale_factor;
+                    ['scale_x', 'scale_y', 'scale_z'].forEach(k => {
+                        if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                        else if (sf !== undefined) objParams[k] = Number(sf);
+                    });
+                }
+
+                if (matNode?.parameters?.['material_model']) {
+                    objParams['material_model'] = matNode.parameters['material_model'];
+                } else if (!objParams['material_model']) {
+                    objParams['material_model'] = objNode.parameters?.['material_model'] || 'Hypoelastic';
+                }
+                for (const pillarKey of ['solid_model', 'mixture_rule', 'burn_model', 'product_model']) {
+                    if (matNode?.parameters?.[pillarKey] !== undefined) {
+                        objParams[pillarKey] = matNode.parameters[pillarKey];
+                    } else if (objNode.parameters?.[pillarKey] !== undefined) {
+                        objParams[pillarKey] = objNode.parameters[pillarKey];
+                    }
+                }
+
+                const seedingNames3D = { object: objNode.parameters?.name ?? objNode.id, domain: sphDomain.parameters?.name ?? sphDomain.id };
+                objParams['particle_distribution'] = resolveParticleDistribution(objNode.parameters?.particle_distribution, domainParticleDist, seedingNames3D).distribution;
+                objParams['boundary_filling'] = resolveBoundaryFilling(objNode.parameters?.boundary_filling, domainBoundaryFill, seedingNames3D).filling;
+
+                if (objParams['shape_type'] === undefined) {
+                    objParams['shape_type'] = objNode.parameters?.shape_type || objNode.parameters?.shape || 'Box';
+                }
+                const isSTL = (objParams['shape_type'] === 'STL' || objNode.parameters?.shape_type === 'STL');
+                const isCADOrigin = (objParams['origin_mode'] === 'CAD Origin' || objNode.parameters?.origin_mode === 'CAD Origin' || !objParams['origin_mode']);
+                if (isSTL && isCADOrigin) {
+                    if (objParams['pos_x'] === undefined) objParams['pos_x'] = 0.0;
+                    if (objParams['pos_y'] === undefined) objParams['pos_y'] = 0.0;
+                    if (objParams['pos_z'] === undefined) objParams['pos_z'] = 0.0;
+                } else {
+                    if (objParams['pos_x'] === undefined) objParams['pos_x'] = Number(objNode.parameters?.pos_x ?? 0.0);
+                    if (objParams['pos_y'] === undefined) objParams['pos_y'] = Number(objNode.parameters?.pos_y ?? 0.0);
+                    if (objParams['pos_z'] === undefined) objParams['pos_z'] = Number(objNode.parameters?.pos_z ?? 0.0);
+                }
+                objParams['radius'] = Number(objNode.parameters?.radius ?? (objNode.parameters?.size_x !== undefined ? Number(objNode.parameters.size_x) / 2.0 : 0.1));
+                objParams['inner_radius'] = Number(objNode.parameters?.inner_radius ?? 0.0);
+                objParams['height'] = Number(objNode.parameters?.height ?? objNode.parameters?.length ?? objNode.parameters?.size_z ?? 0.2);
+                objParams['vel_x'] = Number(objNode.parameters?.vel_x ?? objNode.parameters?.initial_velocity_x ?? 0.0);
+                objParams['vel_y'] = Number(objNode.parameters?.vel_y ?? objNode.parameters?.initial_velocity_y ?? 0.0);
+                objParams['vel_z'] = Number(objNode.parameters?.vel_z ?? objNode.parameters?.initial_velocity_z ?? 0.0);
+                objParams['ppc'] = resolveParticlePpc(objNode.parameters?.ppc, domainPpc, false).ppc;
+                objParams['ale_mode_override'] = String(objNode.parameters?.ale_mode_override || 'Inherit');
+                objParams['is_rigid'] = parseParamBool(objNode.parameters?.is_rigid, false);
+                objParams['is_fixed'] = parseParamBool(objNode.parameters?.is_fixed, false);
+
+                const couplerConn = state.connections.find(c => c.fromNode === objNode.id && state.nodes.some(n => n.id === c.toNode && n.type === 'MPMContactCoupler3D'));
+                const couplerNode = couplerConn ? state.nodes.find(n => n.id === couplerConn.toNode) : undefined;
+                if (couplerNode) {
+                    const cMode = String(couplerNode.parameters?.coupler_mode || 'Bonded (Single-Velocity)');
+                    objParams['velocity_group'] = cMode.includes('Independent')
+                        ? 'Independent'
+                        : String(couplerNode.parameters?.coupler_group_tag || `Coupler_${couplerNode.id}`);
+                } else {
+                    objParams['velocity_group'] = String(objNode.parameters?.velocity_group || 'Independent (Auto)');
+                }
+
+                sphObjects.push(objParams);
+            }
+
+            // Detonators & Triggers connected to SPHDomain3D or target objects
+            const isDetNode = (n: any) => n && (n.type === 'DetonatorLocation3D' || n.type === 'DetonatorLocation' || n.type === 'TriggerLocation3D' || n.type === 'TriggerLocation');
+            const detConns = state.connections.filter(c =>
+                ((c.toNode === sphDomain.id || c.fromNode === sphDomain.id) ||
+                 targetObjNodes.some(o => o && (o.id === c.toNode || o.id === c.fromNode))) &&
+                (c.toPort === 'detonator' || c.toPort === 'trigger' || c.toPort === 'detonators' || c.fromPort === 'detonator' || c.fromPort === 'trigger')
+            );
+            const detonators: any[] = [];
+            for (const conn of detConns) {
+                const otherId = (conn.toNode === sphDomain.id || targetObjNodes.some(o => o && o.id === conn.toNode)) ? conn.fromNode : conn.toNode;
+                const detNode = state.nodes.find(n => n.id === otherId && isDetNode(n));
+                if (detNode && !detonators.some(d => d._id === detNode.id)) {
+                    const detParams: any = { _id: detNode.id };
+                    Object.entries(detNode.parameters).forEach(([key, value]) => {
+                        detParams[key] = castParam(key, value);
+                    });
+                    const tDelay = Number(detParams.time_delay ?? detParams.detonator_time ?? detParams.start_time ?? 0.0);
+                    detParams.time_delay = tDelay;
+                    detParams.detonator_time = tDelay;
+                    detParams.start_time = tDelay;
+                    detParams.track_mpm_velocity = parseParamBool(detParams.track_mpm_velocity, false);
+                    const targetObjNode = targetObjNodes.find(o => o && (o.id === conn.toNode || o.id === conn.fromNode) && o.id !== detNode.id);
+                    if (targetObjNode) {
+                        const objIdx = targetObjNodes.findIndex(o => o && o.id === targetObjNode.id) + 1;
+                        if (objIdx > 0) detParams.target_object_id = objIdx;
+                    }
+                    detonators.push(detParams);
+                }
+            }
+            if (detonators.length === 0) {
+                for (const detNode of state.nodes.filter(isDetNode)) {
+                    if (detonators.some(d => d._id === detNode.id)) continue;
+                    const detParams: any = { _id: detNode.id };
+                    Object.entries(detNode.parameters).forEach(([key, value]) => {
+                        detParams[key] = castParam(key, value);
+                    });
+                    const tDelay = Number(detParams.time_delay ?? detParams.detonator_time ?? detParams.start_time ?? 0.0);
+                    detParams.time_delay = tDelay;
+                    detParams.detonator_time = tDelay;
+                    detParams.start_time = tDelay;
+                    detParams.track_mpm_velocity = parseParamBool(detParams.track_mpm_velocity, false);
+                    detonators.push(detParams);
+                }
+            }
+            if (detonators.length > 0) {
+                flattenedParams['detonators'] = detonators.map(({ _id, ...rest }) => rest);
+                flattenedParams['triggers'] = flattenedParams['detonators'];
+                Object.entries(detonators[0]).forEach(([key, value]) => {
+                    if (key !== '_id') flattenedParams[key] = value;
+                });
+            }
+
+            flattenedParams['sph_objects'] = sphObjects;
+            flattenedParams['mpm_objects'] = sphObjects; // Drop-in backend/tooling alias
+
+            // Rigid Obstacle3D boxes
+            const obstacleNodes = state.nodes.filter(n => n.type === 'Obstacle3D');
+            if (obstacleNodes.length > 0) {
+                flattenedParams['rigid_boxes'] = obstacleNodes.map(obs => ({
+                    xmin: Number(obs.parameters?.xmin ?? obs.parameters?.pos_x ?? 0) - 0.5 * Number(obs.parameters?.size_x ?? 0),
+                    xmax: Number(obs.parameters?.xmax ?? obs.parameters?.pos_x ?? 0) + 0.5 * Number(obs.parameters?.size_x ?? 0),
+                    ymin: Number(obs.parameters?.ymin ?? obs.parameters?.pos_y ?? 0) - 0.5 * Number(obs.parameters?.size_y ?? 0),
+                    ymax: Number(obs.parameters?.ymax ?? obs.parameters?.pos_y ?? 0) + 0.5 * Number(obs.parameters?.size_y ?? 0),
+                    zmin: Number(obs.parameters?.zmin ?? obs.parameters?.pos_z ?? 0) - 0.5 * Number(obs.parameters?.size_z ?? 0),
+                    zmax: Number(obs.parameters?.zmax ?? obs.parameters?.pos_z ?? 0) + 0.5 * Number(obs.parameters?.size_z ?? 0),
+                    friction: Number(obs.parameters?.friction ?? 0.2)
+                }));
+            }
+
+            // VTKOutput & Telemetry3DViewport connected to SPHDomain3D
+            const vtkConns = state.connections.filter(c => c.fromNode === sphDomain.id || c.toNode === sphDomain.id);
+            for (const conn of vtkConns) {
+                const otherId = conn.fromNode === sphDomain.id ? conn.toNode : conn.fromNode;
+                const otherNode = state.nodes.find(n => n.id === otherId);
+                if (otherNode && otherNode.type === 'VTKOutput') {
+                    Object.entries(otherNode.parameters).forEach(([key, value]) => {
+                        flattenedParams[key] = castParam(key, value);
+                    });
+                } else if (otherNode && otherNode.type === 'Telemetry3DViewport') {
+                    if (otherNode.parameters.slices) flattenedParams['slices'] = otherNode.parameters.slices;
+                    Object.entries(otherNode.parameters).forEach(([key, value]) => {
+                        if (!['slices', 'colormap', 'refresh_rate', 'log_scale', 'auto_scale', 'min_val', 'max_val', 'show_grid', 'interpolate'].includes(key)) {
+                            flattenedParams[key] = castParam(key, value);
+                        }
+                    });
+                }
+            }
+            if (!flattenedParams['slices']) {
+                const sliceSrc = state.nodes.find(n => (isDomainMesh3DNode(n.type) || n.type === 'Telemetry3DViewport') && n.parameters?.slices);
+                if (sliceSrc?.parameters?.slices) flattenedParams['slices'] = sliceSrc.parameters.slices;
+            }
+
+            // Directive 11 & 12: Re-apply SPHDomain3D solver configuration keys at the very end for absolute precedence
+            const sphPrecedenceKeys = [
+                'device', 'precision', 'kernel_type', 'flux_scheme', 'gradient_correction',
+                'time_integrator', 'ale_mode', 'particle_distribution', 'boundary_filling',
+                'ppc', 'particle_spacing', 'h_factor', 'h_min_ratio', 'h_max_ratio',
+                'ale_shift_coeff', 'gamma_stab', 'av_alpha', 'av_beta',
+                'contact_friction', 'contact_stiffness', 'enable_frictional_heating',
+                'enable_thermal_conduction', 'enable_impact_welding', 'thermal_diffusivity',
+                'smooth_plastic_strain', 'nonlocal_radius', 'enable_timestep_erosion',
+                'timestep_erosion_factor', 'enable_gas_splitting', 'split_ratio',
+                'split_capacity_factor', 'max_split_level', 'enable_hydrostatic_init', 'ambient_pressure',
+                'hydrostatic_surface_z', 'gravity_x', 'gravity_y', 'gravity_z',
+                'morton_sort_interval', 'cfl', 'endtime'
+            ];
+            for (const k of sphPrecedenceKeys) {
+                if (sphDomain.parameters?.[k] !== undefined) {
+                    flattenedParams[k] = castParam(k, sphDomain.parameters[k]);
+                }
+            }
+            // Domain boundary conditions: DomainMesh3D/SparseDomainMesh3D owns BCs when connected;
+            // SPHDomain3D BCs apply only in meshless mode (when no DomainMesh3D is present).
+            const bcSourceParams = meshNode ? meshNode.parameters : sphDomain.parameters;
+            for (const k of ['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max']) {
+                const bcVal = bcSourceParams?.[k] ?? sphDomain.parameters?.[k];
+                if (bcVal !== undefined) {
+                    flattenedParams[k] = castParam(k, bcVal);
+                }
+            }
+            flattenedParams['ppc'] = domainPpc;
+            flattenedParams['device'] = sphDomain.parameters?.device || 'gpu';
+            flattenedParams['precision'] = sphDomain.parameters?.precision || 'FP32';
+        }
     } else if (command === "INIT_FEM_3D" || command === "INIT_3D_FEM") {
         const femDomain = state.nodes.find(n => n.type === 'FEMDomain3D');
         if (femDomain) {
@@ -4580,7 +4989,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                     }
                 } else {
                     const impConn = state.connections.find(c => c.toNode === objNode.id && c.toPort === 'importer');
-                    const stlConn = state.connections.find(c => c.toNode === objNode.id && c.toPort === 'stl');
+                    const stlConn = state.connections.find(c => c.toNode === objNode.id && (c.toPort === 'stl' || c.toPort === 'geometry' || c.toPort === 'cad'));
                     if (impConn) {
                         const impNode = state.nodes.find(n => n.id === impConn.fromNode);
                         if (impNode && impNode.type === 'LSDynaImporter3D') {
@@ -4593,19 +5002,22 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
                         }
                     } else if (stlConn) {
                         const stlNode = state.nodes.find(n => n.id === stlConn.fromNode);
-                        if (stlNode && stlNode.type === 'STLGeometry') {
-                            objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || '', modelFilename);
+                        if (stlNode && ['STLGeometry', 'STLGeometry3D', 'CADImporter3D', 'CADDomain3D'].includes(stlNode.type)) {
+                            objParams['stl_file'] = resolveResourcePath(stlNode.parameters.stl_file || stlNode.parameters.file_path || '', modelFilename);
                             objParams['mesh_source'] = 'STL File';
                             objParams['shape_type'] = 'STL';
                             if (!objParams['element_topology']) {
                                 objParams['element_topology'] = objNode.parameters?.element_topology || 'Hex8';
                             }
-                            if (stlNode.parameters.scale_x !== undefined && objNode.parameters.scale_x === undefined) objParams['scale_x'] = Number(stlNode.parameters.scale_x);
-                            if (stlNode.parameters.scale_y !== undefined && objNode.parameters.scale_y === undefined) objParams['scale_y'] = Number(stlNode.parameters.scale_y);
-                            if (stlNode.parameters.scale_z !== undefined && objNode.parameters.scale_z === undefined) objParams['scale_z'] = Number(stlNode.parameters.scale_z);
-                            if (stlNode.parameters.rot_x !== undefined && objNode.parameters.rot_x === undefined) objParams['rot_x'] = Number(stlNode.parameters.rot_x);
-                            if (stlNode.parameters.rot_y !== undefined && objNode.parameters.rot_y === undefined) objParams['rot_y'] = Number(stlNode.parameters.rot_y);
-                            if (stlNode.parameters.rot_z !== undefined && objNode.parameters.rot_z === undefined) objParams['rot_z'] = Number(stlNode.parameters.rot_z);
+                            if (stlNode.parameters.origin_mode) objParams['origin_mode'] = stlNode.parameters.origin_mode;
+                            ['pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z'].forEach(k => {
+                                if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                            });
+                            const sf = stlNode.parameters.scale_factor;
+                            ['scale_x', 'scale_y', 'scale_z'].forEach(k => {
+                                if (stlNode.parameters[k] !== undefined) objParams[k] = Number(stlNode.parameters[k]);
+                                else if (sf !== undefined) objParams[k] = Number(sf);
+                            });
                         }
                     } else if (objParams['k_file']) {
                         objParams['k_file'] = resolveResourcePath(objParams['k_file'], modelFilename);
@@ -5039,7 +5451,7 @@ export function serializeForSolver(state: SimulationState, command: string = "IN
         const domainGaugeNode = state.nodes.find(n =>
             (n.type === 'DomainMesh' || n.type === 'DomainMesh2D' || n.type === 'SparseDomainMesh2D' ||
              n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D' || n.type === 'MarineHarbourDomain' ||
-             n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D') &&
+             n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D') &&
             Array.isArray(n.parameters?.gauges) && n.parameters.gauges.length > 0
         );
         if (domainGaugeNode && domainGaugeNode.parameters) {

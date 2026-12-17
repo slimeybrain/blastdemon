@@ -204,6 +204,33 @@ MemoryEstimate estimateFEM3DMemory(size_t element_count, size_t node_count, bool
     }
 }
 
+MemoryEstimate estimateSPH3DMemory(size_t particle_count, bool is_cuda, bool is_double, float split_capacity_factor) {
+    const float cap_mult = (split_capacity_factor > 1.0f) ? split_capacity_factor : 1.0f;
+    const size_t cap_particles = static_cast<size_t>(static_cast<double>(particle_count) * static_cast<double>(cap_mult));
+    // Unified open-addressed 3-level hash pool: m_hash_size = next_pow2(1.5 * cap), 16 B/slot (head + end + 64-bit key)
+    const size_t min_hash = std::max<size_t>(1024ULL, cap_particles + (cap_particles >> 1));
+    size_t hash_cap = 1024ULL;
+    while (hash_cap < min_hash) {
+        hash_cap <<= 1;
+    }
+    const size_t base_overhead = 24ULL * 1024ULL * 1024ULL;
+    if (is_cuda) {
+        // Lean GPU SoA + aliased 128-bit neighbor/MUSCL/radix bundles: ~346 B/p (FP32) or ~670 B/p (FP64). Zero grid nodes.
+        const size_t gpu_per_particle = is_double ? 670ULL : 346ULL;
+        const size_t gpu_hash_bytes   = hash_cap * 16ULL;
+        const size_t gpu_bytes        = (cap_particles * gpu_per_particle) + gpu_hash_bytes + base_overhead;
+        // Slim host staging SoA (~144 B/p FP32, ~276 B/p FP64; no CPU sort/hash/derivative scratch) bounded by seeding peak (~220 B/p)
+        const size_t host_staging     = (cap_particles * (is_double ? 276ULL : 144ULL)) + base_overhead;
+        const size_t seeding_peak     = (particle_count * 220ULL) + base_overhead;
+        return {std::max<size_t>(host_staging, seeding_peak), gpu_bytes};
+    } else {
+        // CPU SoA + ping-pong Morton sort scratch + 3-level linked hash
+        const size_t cpu_per_particle = is_double ? 660ULL : 340ULL;
+        const size_t cpu_hash_bytes   = (hash_cap * 3ULL * sizeof(int32_t)) + (cap_particles * 24ULL);
+        return {(cap_particles * cpu_per_particle) + cpu_hash_bytes + base_overhead, 0};
+    }
+}
+
 void validateMemoryBudget(size_t required_ram_bytes, size_t required_vram_bytes, bool is_cuda, const std::string& solver_name) {
     size_t free_ram = getAvailableHostMemoryBytes();
     size_t total_ram = getTotalHostMemoryBytes();

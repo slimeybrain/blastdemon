@@ -53,7 +53,7 @@ export function classifyError(
                 'What happened:\n' +
                 'A CUDA kernel attempted to read or write outside allocated GPU memory. This typically occurs when a cell index, active tile lookup, remap coordinate, or particle-to-grid mapping goes out of bounds—or when a numerical NaN/Inf pushes a wave or particle outside the domain.\n\n' +
                 'How to fix your model:\n' +
-                '1. Verify Domain & Geometry Bounds: Ensure all charges, detonators, STL obstacles, MPM/FEM bodies, and remap origins lie strictly inside the domain.\n' +
+                '1. Verify Domain & Geometry Bounds: Ensure all charges, detonators, STL obstacles, MPM/γ-SPH/FEM bodies, and remap origins lie strictly inside the domain.\n' +
                 '2. Check Remap Pipelines: If this is a remapped stage (1D→3D or 2D→3D), confirm the upstream stage completed cleanly and its blast radius fits inside the 3D mesh.\n' +
                 '3. Reduce CFL / Switch Precision: Lower the CFL number (e.g. 0.2) or switch Precision to Double (float64) on the solver node.\n' +
                 '4. Isolate on CPU: Temporarily set Device = CPU on the solver node to test whether the issue is GPU tile-specific or numerical.',
@@ -69,9 +69,9 @@ export function classifyError(
                 'What happened:\n' +
                 'The requested grid dimensions, active tile buffers, or particle/element arrays exceeded available GPU VRAM.\n\n' +
                 'How to fix your model:\n' +
-                '1. Coarsen Mesh: Increase cell size (dx) or reduce grid dimensions (Nx, Ny, Nz) on the Domain Mesh node.\n' +
+                '1. Coarsen Mesh / Spacing: Increase cell size (dx) on the Domain Mesh node or particle spacing (dp) on the γ-SPH Domain.\n' +
                 '2. Use Single Precision: Switch Precision from Double (float64) to Single (float32) to halve memory usage.\n' +
-                '3. Reduce Particle/Element Count: Lower MPM particle density or FEM mesh resolution.\n' +
+                '3. Reduce Particle/Element Count: Lower MPM/γ-SPH particle density (ppc) or FEM mesh resolution.\n' +
                 '4. Switch to CPU: Set Device = CPU on the solver node if system RAM is larger than GPU VRAM.',
             rawMessage
         };
@@ -180,17 +180,17 @@ export function classifyError(
         };
     }
 
-    if (lower.includes('fsi') || lower.includes('coupler') || scopeLower === 'fem_3d' || scopeLower === 'mpm_3d' || scopeLower === 'mpm_2d') {
+    if (lower.includes('fsi') || lower.includes('coupler') || lower.includes('sph') || scopeLower === 'fem_3d' || scopeLower === 'mpm_3d' || scopeLower === 'sph_3d' || scopeLower === 'mpm_2d') {
         return {
             errorCode: 'ERR_FSI_COUPLING',
-            summary: 'Structural or Fluid-Structure Interaction (FSI) solver error.',
+            summary: 'Structural, Particle (MPM / γ-SPH), or Fluid-Structure Interaction (FSI) solver error.',
             details:
                 'What happened:\n' +
-                'An error occurred during structural (FEM/MPM) initialization, constitutive update, or FSI coupling.\n\n' +
+                'An error occurred during structural / continuum particle (FEM / MPM / γ-SPH) initialization, constitutive update, or FSI coupling.\n\n' +
                 'How to fix your model:\n' +
-                '1. Verify Wiring: Confirm CFD Domain, Structural Domain (MPM/FEM), and FSI Coupler are all connected.\n' +
-                '2. Check Geometry Placement: Ensure structural parts lie inside the fluid domain with valid positive element Jacobians.\n' +
-                '3. Reduce CFL / Coupling Step: Lower CFL if interface forces spike during blast arrival.',
+                '1. Verify Wiring: Confirm CFD Domain, Structural / Particle Domain (MPM / γ-SPH / FEM), Parts, and FSI Coupler are connected.\n' +
+                '2. Check Geometry Placement: Ensure structural parts lie inside the active domain with valid positive Jacobians / particle spacing.\n' +
+                '3. Reduce CFL / Coupling Step: Lower CFL if interface forces or shock gradients spike during blast arrival.',
             rawMessage
         };
     }

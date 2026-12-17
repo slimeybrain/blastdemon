@@ -1,4 +1,4 @@
-import { Node, Model, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Node, Model, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode } from './types.js';
 import { StateManager, resolveResourcePath } from './state-manager.js';
 import { HostFileBrowserModal, readHostFile, writeHostFile, showRecentFoldersQuickMenu, recordRecentFolder } from './host-file-browser.js';
 import { CustomDialog } from './custom-dialog.js';
@@ -84,11 +84,12 @@ export class GaugeManagerModal {
     }
 
     private detectDomainBounds(): void {
-        this.is3D = this.model.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D');
+        this.is3D = this.model.nodes.some(n => isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'FEMDomain3D');
         const has2D = !this.is3D && this.model.nodes.some(n => isDomainMesh2DNode(n.type) || n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D' || n.type === 'FSICoupler2D');
         this.is1D = !this.is3D && !has2D;
 
         const mesh3D = this.model.nodes.find(n => isDomainMesh3DNode(n.type));
+        const sphDom = this.model.nodes.find(n => n.type === 'SPHDomain3D');
         if (mesh3D) {
             this.xMin = Number(mesh3D.parameters.xmin ?? -1.0);
             this.xMax = Number(mesh3D.parameters.xmax ?? 1.0);
@@ -96,6 +97,37 @@ export class GaugeManagerModal {
             this.yMax = Number(mesh3D.parameters.ymax ?? 1.0);
             this.zMin = Number(mesh3D.parameters.zmin ?? -1.0);
             this.zMax = Number(mesh3D.parameters.zmax ?? 1.0);
+        } else if (sphDom && sphDom.parameters?.xmin !== undefined && sphDom.parameters?.xmax !== undefined && Number(sphDom.parameters.xmax) > Number(sphDom.parameters.xmin)) {
+            this.xMin = Number(sphDom.parameters.xmin ?? -1.0);
+            this.xMax = Number(sphDom.parameters.xmax ?? 1.0);
+            this.yMin = Number(sphDom.parameters.ymin ?? -1.0);
+            this.yMax = Number(sphDom.parameters.ymax ?? 1.0);
+            this.zMin = Number(sphDom.parameters.zmin ?? -1.0);
+            this.zMax = Number(sphDom.parameters.zmax ?? 1.0);
+        } else if (this.is3D) {
+            const pObjs = this.model.nodes.filter(n => isParticleObject3DNode(n.type));
+            if (pObjs.length > 0) {
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+                for (const obj of pObjs) {
+                    const px = Number(obj.parameters?.pos_x ?? 0);
+                    const py = Number(obj.parameters?.pos_y ?? 0);
+                    const pz = Number(obj.parameters?.pos_z ?? 0);
+                    const rx = Math.max(0.05, Number(obj.parameters?.size_x ?? (Number(obj.parameters?.radius ?? 0.1) * 2)) * 0.5);
+                    const ry = Math.max(0.05, Number(obj.parameters?.size_y ?? (Number(obj.parameters?.radius ?? 0.1) * 2)) * 0.5);
+                    const rz = Math.max(0.05, Number(obj.parameters?.size_z ?? Number(obj.parameters?.height ?? (Number(obj.parameters?.radius ?? 0.1) * 2))) * 0.5);
+                    minX = Math.min(minX, px - rx); maxX = Math.max(maxX, px + rx);
+                    minY = Math.min(minY, py - ry); maxY = Math.max(maxY, py + ry);
+                    minZ = Math.min(minZ, pz - rz); maxZ = Math.max(maxZ, pz + rz);
+                }
+                if (Number.isFinite(minX) && maxX > minX) {
+                    const padX = Math.max(0.05, (maxX - minX) * 0.25);
+                    const padY = Math.max(0.05, (maxY - minY) * 0.25);
+                    const padZ = Math.max(0.05, (maxZ - minZ) * 0.25);
+                    this.xMin = minX - padX; this.xMax = maxX + padX;
+                    this.yMin = minY - padY; this.yMax = maxY + padY;
+                    this.zMin = minZ - padZ; this.zMax = maxZ + padZ;
+                }
+            }
         }
         const mesh2D = this.model.nodes.find(n => isDomainMesh2DNode(n.type));
         if (mesh2D) {

@@ -81,7 +81,10 @@ HD_LT_FUNC T evalLeeTarverRate(
         rate += static_cast<double>(G1) * std::pow(one_minus_lam, static_cast<double>(c))
               * std::pow(lam_safe, static_cast<double>(d)) * std::pow(p, static_cast<double>(y));
     }
-    if (lam > static_cast<double>(comp_min) && p > 0.0) {
+    // Inclusive lower bound: growth is active for lam < growth_max and completion for lam >= comp_min, so when
+    // growth_max == comp_min (PBX 9501 defaults) every lam in [0,1) belongs to a regime. A strict '>' leaves the
+    // single point lam == comp_min with zero rate, which stalls the burn exactly at the switch.
+    if (lam >= static_cast<double>(comp_min) && p > 0.0) {
         rate += static_cast<double>(G2) * std::pow(one_minus_lam, static_cast<double>(e))
               * std::pow(lam_safe, static_cast<double>(g)) * std::pow(p, static_cast<double>(z));
     }

@@ -87,7 +87,7 @@ export function canonicalParticleDistribution(value: unknown, where: string): Pa
     const hit = DIST_ALIASES[key];
     if (!hit) {
         throw new Error(
-            `Unknown MPM particle_distribution '${String(value)}' on ${where}. ` +
+            `Unknown particle_distribution '${String(value)}' on ${where}. ` +
             `Valid: ${PARTICLE_DISTRIBUTIONS.join(', ')} (or 'Default' to inherit).`
         );
     }
@@ -99,7 +99,7 @@ export function canonicalBoundaryFilling(value: unknown, where: string): Boundar
     const hit = FILL_ALIASES[key];
     if (!hit) {
         throw new Error(
-            `Unknown MPM boundary_filling '${String(value)}' on ${where}. ` +
+            `Unknown boundary_filling '${String(value)}' on ${where}. ` +
             `Valid: ${BOUNDARY_FILLINGS.join(', ')} (or 'Default' to inherit).`
         );
     }
@@ -172,6 +172,131 @@ export function resolveParticlePpc(
     return {
         ppc: is2D ? 4 : 8,
         source: 'solver-default'
+    };
+}
+
+/**
+ * Derives the preview seeding cell size `dx` for `SPHDomain3D` when no `DomainMesh3D` is connected:
+ *   `particle_spacing > 0 ? particle_spacing * Math.cbrt(ppc) : 0.02`
+ */
+export function resolveSPHPreviewCellSize(
+    sphDomainParams: Record<string, any> | null | undefined,
+    ppcOverride?: number
+): number {
+    const dp = Number(sphDomainParams?.particle_spacing ?? 0);
+    const effPpc = (ppcOverride !== undefined && Number.isFinite(ppcOverride) && ppcOverride > 0)
+        ? ppcOverride
+        : resolveParticlePpc(undefined, sphDomainParams?.ppc, false).ppc;
+    return (Number.isFinite(dp) && dp > 0) ? dp * Math.cbrt(Math.max(1, effPpc)) : 0.02;
+}
+
+export interface AutoFittedParticleBounds3D {
+    xmin: number;
+    xmax: number;
+    ymin: number;
+    ymax: number;
+    zmin: number;
+    zmax: number;
+    dx: number;
+    nx: number;
+    ny: number;
+    nz: number;
+}
+
+/**
+ * Computes auto-fitted 3D spatial bounds and seeding cell size `dx` around `SPHObject3D` / `MPMObject3D`
+ * nodes when an `SPHDomain3D` has no connected `DomainMesh3D`.
+ */
+export function computeSPHAutoFitBounds3D(
+    sphDomainParams: Record<string, any> | null | undefined,
+    objectNodes: ReadonlyArray<{ parameters?: Record<string, any> }>
+): AutoFittedParticleBounds3D {
+    let maxPpc = resolveParticlePpc(undefined, sphDomainParams?.ppc, false).ppc;
+    for (const obj of objectNodes) {
+        const op = resolveParticlePpc(obj.parameters?.ppc, sphDomainParams?.ppc, false).ppc;
+        if (op > maxPpc) maxPpc = op;
+    }
+    const dx = resolveSPHPreviewCellSize(sphDomainParams, maxPpc);
+
+    if (
+        sphDomainParams &&
+        sphDomainParams.xmin !== undefined && sphDomainParams.xmax !== undefined &&
+        Number(sphDomainParams.xmax) > Number(sphDomainParams.xmin)
+    ) {
+        const xmin = Number(sphDomainParams.xmin);
+        const xmax = Number(sphDomainParams.xmax);
+        const ymin = Number(sphDomainParams.ymin ?? 0.0);
+        const ymax = Number(sphDomainParams.ymax ?? 1.0);
+        const zmin = Number(sphDomainParams.zmin ?? 0.0);
+        const zmax = Number(sphDomainParams.zmax ?? 1.0);
+        return {
+            xmin, xmax, ymin, ymax, zmin, zmax, dx,
+            nx: Math.max(1, Math.round((xmax - xmin) / dx)),
+            ny: Math.max(1, Math.round((ymax - ymin) / dx)),
+            nz: Math.max(1, Math.round((zmax - zmin) / dx))
+        };
+    }
+
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+
+    for (const obj of objectNodes) {
+        const p = obj.parameters || {};
+        if (p.visible === false || p.hidden === true) continue;
+        const shape = String(p.shape_type || p.shape || 'Box');
+        const px = Number(p.pos_x ?? p.x ?? 0.0);
+        const py = Number(p.pos_y ?? p.y ?? 0.0);
+        const pz = Number(p.pos_z ?? p.z ?? 0.0);
+        let hx = 0.1, hy = 0.1, hz = 0.1;
+        if (shape === 'Sphere' || shape === 'Circle') {
+            const r = Math.max(dx, Number(p.radius ?? 0.1));
+            hx = r; hy = r; hz = r;
+        } else if (shape === 'Cylinder') {
+            const r = Math.max(dx, Number(p.radius ?? 0.1));
+            const h = Math.max(dx, Number(p.height ?? 0.2));
+            const maxDim = Math.max(r, h * 0.5);
+            const hasRot = (Number(p.rot_x || 0) !== 0 || Number(p.rot_y || 0) !== 0 || Number(p.rot_z || 0) !== 0);
+            hx = hasRot ? maxDim : r;
+            hy = hasRot ? maxDim : r;
+            hz = hasRot ? maxDim : h * 0.5;
+        } else {
+            const sx = Math.max(dx, Number(p.size_x ?? p.lx ?? 0.2));
+            const sy = Math.max(dx, Number(p.size_y ?? p.ly ?? 0.2));
+            const sz = Math.max(dx, Number(p.size_z ?? p.lz ?? 0.2));
+            const hasRot = (Number(p.rot_x || 0) !== 0 || Number(p.rot_y || 0) !== 0 || Number(p.rot_z || 0) !== 0);
+            if (hasRot) {
+                const diag = 0.5 * Math.sqrt(sx * sx + sy * sy + sz * sz);
+                hx = diag; hy = diag; hz = diag;
+            } else {
+                hx = sx * 0.5; hy = sy * 0.5; hz = sz * 0.5;
+            }
+        }
+        minX = Math.min(minX, px - hx); maxX = Math.max(maxX, px + hx);
+        minY = Math.min(minY, py - hy); maxY = Math.max(maxY, py + hy);
+        minZ = Math.min(minZ, pz - hz); maxZ = Math.max(maxZ, pz + hz);
+    }
+
+    if (!Number.isFinite(minX) || maxX <= minX) {
+        minX = -0.5; maxX = 0.5;
+        minY = -0.5; maxY = 0.5;
+        minZ = -0.5; maxZ = 0.5;
+    } else {
+        const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 4 * dx);
+        const pad = Math.max(2 * dx, span * 0.25);
+        minX -= pad; maxX += pad;
+        minY -= pad; maxY += pad;
+        minZ -= pad; maxZ += pad;
+    }
+
+    return {
+        xmin: minX, xmax: maxX,
+        ymin: minY, ymax: maxY,
+        zmin: minZ, zmax: maxZ,
+        dx,
+        nx: Math.max(1, Math.round((maxX - minX) / dx)),
+        ny: Math.max(1, Math.round((maxY - minY) / dx)),
+        nz: Math.max(1, Math.round((maxZ - minZ) / dx))
     };
 }
 

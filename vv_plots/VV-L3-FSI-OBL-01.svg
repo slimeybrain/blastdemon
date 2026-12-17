@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+    .title { font-size: 16px; font-weight: 600; fill: #f0f6fc; }
+    .axis-label { font-size: 12px; fill: #8b949e; }
+    .tick { font-size: 10px; fill: #8b949e; }
+    .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 4,4; }
+    .axis-line { stroke: #484f58; stroke-width: 1.5; }
+    .exact-curve { fill: none; stroke: #58a6ff; stroke-width: 2.5; }
+    .num-curve { fill: none; stroke: #f0883e; stroke-width: 2.0; stroke-dasharray: 6,3; }
+    .corridor-yellow { fill: rgba(210, 153, 34, 0.18); }
+    .corridor-green { fill: rgba(46, 160, 67, 0.30); }
+  </style>
+  <rect width="800" height="450" fill="#0d1117" rx="8"/>
+  <text x="400" y="30" text-anchor="middle" class="title">VV-L3-FSI-OBL-01: +/-5 Cell Oblique Penetration Interface Pressure Profile (kPa)</text>
+  <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
+  <text x="67" y="394" text-anchor="end" class="tick">40</text>
+  <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
+  <text x="67" y="326" text-anchor="end" class="tick">159</text>
+  <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
+  <text x="67" y="258" text-anchor="end" class="tick">278</text>
+  <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
+  <text x="67" y="190" text-anchor="end" class="tick">397</text>
+  <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
+  <text x="67" y="122" text-anchor="end" class="tick">515</text>
+  <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
+  <text x="67" y="54" text-anchor="end" class="tick">634</text>
+  <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
+  <text x="75" y="408" text-anchor="middle" class="tick">0.118</text>
+  <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
+  <text x="213" y="408" text-anchor="middle" class="tick">0.128</text>
+  <line x1="351" y1="50" x2="351" y2="390" class="grid"/>
+  <text x="351" y="408" text-anchor="middle" class="tick">0.138</text>
+  <line x1="489" y1="50" x2="489" y2="390" class="grid"/>
+  <text x="489" y="408" text-anchor="middle" class="tick">0.148</text>
+  <line x1="627" y1="50" x2="627" y2="390" class="grid"/>
+  <text x="627" y="408" text-anchor="middle" class="tick">0.158</text>
+  <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
+  <text x="765" y="408" text-anchor="middle" class="tick">0.168</text>
+  <path class="corridor-yellow" d="M 75 359 L 144 282 L 213 162 L 282 180 L 351 61.6 L 420 312 L 489 165 L 558 352 L 627 351 L 696 351 L 765 350 L 765 356 L 696 357 L 627 357 L 558 358 L 489 189 L 420 321 L 351 95.1 L 282 202 L 213 186 L 144 294 L 75 364 Z"/>
+  <path class="corridor-green" d="M 75 361 L 144 287 L 213 171 L 282 189 L 351 75 L 420 316 L 489 175 L 558 354 L 627 353 L 696 353 L 765 353 L 765 354 L 696 355 L 627 355 L 558 355 L 489 179 L 420 318 L 351 81.7 L 282 193 L 213 176 L 144 289 L 75 362 Z"/>
+  <path class="exact-curve" d="M 75 362 L 144 288 L 213 174 L 282 191 L 351 78.3 L 420 317 L 489 177 L 558 355 L 627 354 L 696 354 L 765 353 "/>
+  <path class="num-curve" d="M 75 362 L 144 288 L 213 174 L 282 191 L 351 78.3 L 420 317 L 489 177 L 558 355 L 627 354 L 696 354 L 765 353 "/>
+  <circle cx="75" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="144" cy="288" r="3.5" fill="#f0883e"/>
+  <circle cx="213" cy="174" r="3.5" fill="#f0883e"/>
+  <circle cx="282" cy="191" r="3.5" fill="#f0883e"/>
+  <circle cx="351" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="420" cy="317" r="3.5" fill="#f0883e"/>
+  <circle cx="489" cy="177" r="3.5" fill="#f0883e"/>
+  <circle cx="558" cy="355" r="3.5" fill="#f0883e"/>
+  <circle cx="627" cy="354" r="3.5" fill="#f0883e"/>
+  <circle cx="696" cy="354" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="353" r="3.5" fill="#f0883e"/>
+  <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
+  <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
+  <text x="400" y="435" text-anchor="middle" class="axis-label">x (m)</text>
+  <text x="20" y="225" text-anchor="middle" transform="rotate(-90 20 225)" class="axis-label">Pressure (kPa)</text>
+  <rect x="570" y="55" width="195" height="85" fill="#161b22" stroke="#30363d" rx="4"/>
+  <line x1="580" y1="73" x2="605" y2="73" stroke="#58a6ff" stroke-width="2.5"/>
+  <text x="612" y="77" font-size="11">Analytical / Exact</text>
+  <line x1="580" y1="93" x2="605" y2="93" stroke="#f0883e" stroke-width="2.0" stroke-dasharray="4,2"/>
+  <circle cx="592" cy="93" r="3" fill="#f0883e"/>
+  <text x="612" y="97" font-size="11">Numerical Result</text>
+  <rect x="580" y="107" width="25" height="10" fill="rgba(46,160,67,0.5)"/>
+  <text x="612" y="116" font-size="10">Acceptance Corridor ±1%</text>
+  <rect x="580" y="123" width="25" height="10" fill="rgba(210,153,34,0.3)"/>
+  <text x="612" y="132" font-size="10">Tolerance Corridor ±5%</text>
+</svg>

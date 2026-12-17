@@ -70,7 +70,11 @@ export const NUMERIC_KEYS: readonly string[] = [
     'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C', 'jh2_D1',
     'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta', 'sg_Y0', 'sg_Ymax', 'sg_beta',
     'sg_n', 'sg_bp', 'sg_bT', 'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R',
-    'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D'
+    'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D',
+    'particle_spacing', 'h_factor', 'h_min_ratio', 'h_max_ratio', 'ale_shift_coeff',
+    'gamma_stab', 'av_alpha', 'av_beta', 'contact_friction', 'thermal_diffusivity',
+    'split_ratio', 'split_capacity_factor', 'max_split_level', 'ambient_pressure', 'hydrostatic_surface_z',
+    'gravity_x', 'gravity_y', 'morton_sort_interval', 'particle_stride'
 ];
 
 export const MPM_DISCRETE_OPTIONS = {
@@ -93,4 +97,15 @@ export const MPM_DISCRETE_OPTIONS = {
     coupler_mode: ['Bonded (Single-Velocity)', 'Independent (Bardenhagen)'] as readonly string[],
     coupler_group_tag: ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'] as readonly string[],
     velocity_group: ['Independent (Auto)', 'Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'] as readonly string[],
+};
+
+export const SPH_DISCRETE_OPTIONS = {
+    precision: ['FP32', 'FP64'] as readonly string[],
+    kernel_type: ['Wendland C2', 'Cubic Spline', 'Wendland C4'] as readonly string[],
+    flux_scheme: ['Gamma-Riemann HLLC', 'Acoustic Riemann', 'Monaghan AV'] as readonly string[],
+    gradient_correction: ['Randles-Libersky', 'None'] as readonly string[],
+    time_integrator: ['Symplectic Leapfrog', 'SSP-RK2', 'SSP-RK3'] as readonly string[],
+    ale_mode: ['ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'] as readonly string[],
+    ale_mode_override: ['Inherit', 'ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'] as readonly string[],
+    boundary_condition: ['Reflecting', 'FreeSlip', 'Sticky', 'Transmitting', 'LysmerDashpot', 'Terminate'] as readonly string[],
 };

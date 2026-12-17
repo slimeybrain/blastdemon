@@ -435,10 +435,14 @@ struct ConstitutiveDispatcher3D {
         T h_elem,
         T K_bulk
     ) {
-        if (p_spall_limit <= static_cast<T>(0.0) || neg_p_raw <= p_spall_limit) return;
+        if (p_spall_limit <= static_cast<T>(0.0)) return;
         if (mat.enable_stress_erosion) {
-            state.damage = std::max(state.damage, std::min(neg_p_raw / p_spall_limit, static_cast<T>(1.0)));
+            if (neg_p_raw > p_spall_limit) {
+                state.damage = std::max(state.damage, std::min(neg_p_raw / p_spall_limit, static_cast<T>(1.0)));
+            }
         } else if (tr_deps > static_cast<T>(0.0)) {
+            const T p_env = p_spall_limit * std::max(static_cast<T>(0.0), static_cast<T>(1.0) - state.damage);
+            if (neg_p_raw <= p_env) return;
             const T G_c = std::max(static_cast<T>(100.0), static_cast<T>(mat.cohesive_fracture_energy));
             const T h_char = std::max(static_cast<T>(1.0e-5), h_elem);
             const T eps_v_spall = std::max(static_cast<T>(0.02),
@@ -448,7 +452,7 @@ struct ConstitutiveDispatcher3D {
                 : K_bulk;
             const T J_cur = std::max(static_cast<T>(0.25), state.J);
             const T dp_step = std::max(static_cast<T>(1.0), (K_tens * tr_deps) / J_cur);
-            const T f_above = std::min(static_cast<T>(1.0), std::max(static_cast<T>(0.0), (neg_p_raw - p_spall_limit) / dp_step));
+            const T f_above = std::min(static_cast<T>(1.0), std::max(static_cast<T>(0.0), (neg_p_raw - p_env) / dp_step));
             state.damage = std::min(static_cast<T>(1.0), state.damage + (f_above * tr_deps) / eps_v_spall);
         }
     }

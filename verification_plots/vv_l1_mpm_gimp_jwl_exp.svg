@@ -38,14 +38,14 @@
   <text x="627" y="408" text-anchor="middle" class="tick">44.8</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">52</text>
-  <path class="corridor-yellow" d="M 75 -9.69e+07 L 305 -9.69e+07 L 535 -9.69e+07 L 765 -9.69e+07 L 765 9.69e+07 L 535 9.69e+07 L 305 9.69e+07 L 75 9.69e+07 Z"/>
-  <path class="corridor-green" d="M 75 -1.94e+07 L 305 -1.94e+07 L 535 -1.94e+07 L 765 -1.94e+07 L 765 1.94e+07 L 535 1.94e+07 L 305 1.94e+07 L 75 1.94e+07 Z"/>
+  <path class="corridor-yellow" d="M 75 -8.5e+07 L 305 -8.5e+07 L 535 -8.5e+07 L 765 -8.5e+07 L 765 8.5e+07 L 535 8.5e+07 L 305 8.5e+07 L 75 8.5e+07 Z"/>
+  <path class="corridor-green" d="M 75 -1.7e+07 L 305 -1.7e+07 L 535 -1.7e+07 L 765 -1.7e+07 L 765 1.7e+07 L 535 1.7e+07 L 305 1.7e+07 L 75 1.7e+07 Z"/>
   <path class="exact-curve" d="M 75 78.3 L 305 78.3 L 535 78.3 L 765 78.3 "/>
-  <path class="num-curve" d="M 75 276 L 305 362 L 535 337 L 765 208 "/>
-  <circle cx="75" cy="276" r="3.5" fill="#f0883e"/>
+  <path class="num-curve" d="M 75 288 L 305 362 L 535 334 L 765 282 "/>
+  <circle cx="75" cy="288" r="3.5" fill="#f0883e"/>
   <circle cx="305" cy="362" r="3.5" fill="#f0883e"/>
-  <circle cx="535" cy="337" r="3.5" fill="#f0883e"/>
-  <circle cx="765" cy="208" r="3.5" fill="#f0883e"/>
+  <circle cx="535" cy="334" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="282" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
   <text x="400" y="435" text-anchor="middle" class="axis-label">Radial Position r [mm]</text>

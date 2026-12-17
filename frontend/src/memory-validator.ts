@@ -96,6 +96,29 @@ export function estimateNodeMemory(node: Node, state?: SimulationState): MemoryE
             ramBytes = particles * 220 + (gridMB + dfgsMB) * MiB * (128 / 104);
             vramBytes = 0;
         }
+    } else if (type === 'SPHDomain3D') {
+        // 3D Gamma-SPH ALE: strictly O(N_particles) SoA + unified open-addressed 3-level spatial hash (0 bytes volumetric grid!)
+        const MiB = 1024 * 1024;
+        const counts = resolveMPMCounts(node, state);
+        const baseParticles = Math.max(1000, counts.connectedParticles ?? 0);
+        const enableSplit = params.enable_gas_splitting === true || params.enable_gas_splitting === 'true' || params.enable_gas_splitting === 'Enabled';
+        const capMult = enableSplit ? Math.max(1.0, Number(params.split_capacity_factor ?? 1.5)) : 1.0;
+        const capParticles = Math.ceil(baseParticles * capMult);
+        const isFp64 = String(params.precision ?? 'FP32').toUpperCase().includes('64') || String(params.precision ?? '').toLowerCase() === 'double';
+        const minHash = Math.max(1024, Math.floor(capParticles * 1.5));
+        const hashPow2 = Math.max(1024, Math.pow(2, Math.ceil(Math.log2(minHash))));
+        if (isCuda) {
+            const gpuPerParticle = isFp64 ? 670 : 346; // Lean SoA + aliased 128-bit neighbor/MUSCL/radix bundles
+            const gpuHashBytes = hashPow2 * 16;        // Unified open-addressed cell_head + cell_end + 64-bit cell_key
+            vramBytes = capParticles * gpuPerParticle + gpuHashBytes + 24 * MiB;
+            // Slim host staging SoA (~144 B/p FP32, ~276 B/p FP64; no CPU sort/hash/derivative scratch)
+            ramBytes = capParticles * (isFp64 ? 276 : 144) + 24 * MiB;
+        } else {
+            const cpuPerParticle = isFp64 ? 660 : 340;
+            const cpuHashBytes = hashPow2 * 3 * 4 + capParticles * 24;
+            ramBytes = capParticles * cpuPerParticle + cpuHashBytes + 16 * MiB;
+            vramBytes = 0;
+        }
     } else if (type === 'MPMDomain2D') {
         const meshNode = state ? (
             state.nodes.find(n => isDomainMesh2DNode(n.type) && state.connections.some(c =>

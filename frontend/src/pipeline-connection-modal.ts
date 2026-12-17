@@ -1,4 +1,4 @@
-import { Node, Model, Connection, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Node, Model, Connection, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode } from './types.js';
 import { StateManager, isExplosiveMaterialNode, isWaterMaterialNode, isSeabedMaterialNode, isSolidMaterialNode, formatMaterialSummary } from './state-manager.js';
 import { isAirMaterialNode } from './serialization.js';
 
@@ -162,7 +162,7 @@ export class PipelineConnectionModal {
         const conns = this.getConnections();
 
         // 1. Solvers & Domains
-        const solvers = modelNodes.filter(n => ['MPMDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MPMDomain2D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain'].includes(n.type));
+        const solvers = modelNodes.filter(n => ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MPMDomain2D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain'].includes(n.type));
         if (solvers.length > 0) {
             const sec = this.createSection('⚡ Physics Solvers & Domains', '#ba68c8');
             for (const solver of solvers) {
@@ -192,7 +192,7 @@ export class PipelineConnectionModal {
         }
 
         // 4. Structural Bodies & Parts
-        const bodies = modelNodes.filter(n => ['MPMObject3D', 'MPMObject2D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D'].includes(n.type));
+        const bodies = modelNodes.filter(n => ['MPMObject3D', 'SPHObject3D', 'MPMObject2D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D'].includes(n.type));
         if (bodies.length > 0) {
             const sec = this.createSection('🏗️ Structural Bodies & Materials', '#ffd54f');
             for (const body of bodies) {
@@ -254,17 +254,18 @@ export class PipelineConnectionModal {
         header.innerHTML = `<strong>${solver.parameters?.name || solver.id}</strong> <span class="pcm-badge">${solver.type}</span>`;
         card.appendChild(header);
 
-        const is3D = solver.type === 'MPMDomain3D' || solver.type === 'CFDSolver3D' || solver.type === 'FEMDomain3D' || solver.type === 'MarineHarbourDomain';
+        const is3D = isParticleDomain3DNode(solver.type) || solver.type === 'CFDSolver3D' || solver.type === 'FEMDomain3D' || solver.type === 'MarineHarbourDomain';
 
-        // 1. Background Grid Connection
+        // 1. Background / Seeding Grid Connection
         const meshNodes = allNodes.filter(n => {
             if (is3D) return isDomainMesh3DNode(n.type);
             if (solver.type === 'CFDSolver2D' || solver.type === 'MPMDomain2D') return isDomainMesh2DNode(n.type);
             return n.type === 'DomainMesh' || isDomainMesh2DNode(n.type);
         });
         const currentMeshConn = conns.find(c => c.toNode === solver.id && c.toPort === 'mesh');
+        const meshLabel = solver.type === 'SPHDomain3D' ? 'Seeding Grid (Optional — Auto / dp when unlinked)' : 'Background Grid (mesh)';
         const meshRow = this.createConnectionSelectRow(
-            'Background Grid (mesh)',
+            meshLabel,
             meshNodes,
             currentMeshConn ? currentMeshConn.fromNode : '',
             (newMeshId) => {
@@ -339,7 +340,7 @@ export class PipelineConnectionModal {
 
             // 2c. Seabed Foundation Connection (for Marine Harbour Domain)
             const currentSeabedConn = conns.find(c => c.toNode === solver.id && (c.toPort === 'seabed' || c.toPort === 'elements'));
-            const seabedCandidates = allNodes.filter(n => n.type === 'FEMObject3D' || n.type === 'MPMObject3D' || (n.type === 'Material' && (isSeabedMaterialNode(n) || isSolidMaterialNode(n) || (currentSeabedConn && currentSeabedConn.fromNode === n.id))));
+            const seabedCandidates = allNodes.filter(n => n.type === 'FEMObject3D' || isParticleObject3DNode(n.type) || (n.type === 'Material' && (isSeabedMaterialNode(n) || isSolidMaterialNode(n) || (currentSeabedConn && currentSeabedConn.fromNode === n.id))));
             const seabedRow = this.createConnectionSelectRow(
                 'Seabed Foundation (seabed)',
                 seabedCandidates,
@@ -358,7 +359,7 @@ export class PipelineConnectionModal {
         }
 
         // 3. Detonator Connection
-        if (solver.type === 'MPMDomain3D' || solver.type === 'CFDSolver3D' || solver.type === 'FEMDomain3D' || solver.type === 'MPMDomain2D' || solver.type === 'CFDSolver2D' || solver.type === 'MarineHarbourDomain') {
+        if (isParticleDomain3DNode(solver.type) || solver.type === 'CFDSolver3D' || solver.type === 'FEMDomain3D' || solver.type === 'MPMDomain2D' || solver.type === 'CFDSolver2D' || solver.type === 'MarineHarbourDomain') {
             const detNodes = allNodes.filter(n => is3D ? (n.type === 'TriggerLocation3D' || n.type === 'DetonatorLocation3D') : (n.type === 'TriggerLocation' || n.type === 'DetonatorLocation'));
             const currentDetConn = conns.find(c => c.toNode === solver.id && (c.toPort === 'trigger' || c.toPort === 'detonator'));
             const detRow = this.createConnectionSelectRow(
@@ -422,10 +423,10 @@ export class PipelineConnectionModal {
             candidateCouplers = allNodes.filter(n => n.type === 'FEMFSICoupler3D');
             couplerTargetPort = 'fem';
             solverOutPort = 'fem_out';
-        } else if (solver.type === 'MPMDomain3D') {
+        } else if (isParticleDomain3DNode(solver.type)) {
             candidateCouplers = allNodes.filter(n => n.type === 'FSICoupler3D');
             couplerTargetPort = 'mpm';
-            solverOutPort = 'mpm_out';
+            solverOutPort = solver.type === 'SPHDomain3D' ? 'sph_out' : 'mpm_out';
         } else if (solver.type === 'CFDSolver2D') {
             candidateCouplers = allNodes.filter(n => n.type === 'FSICoupler2D');
             couplerTargetPort = 'cfd';
@@ -455,18 +456,19 @@ export class PipelineConnectionModal {
             card.appendChild(couplerRow);
         }
 
-        // 5. CAD / Obstacle Geometry Connection (for 3D CFD or MPM)
-        if (solver.type === 'CFDSolver3D' || solver.type === 'MPMDomain3D') {
+        // 5. CAD / Obstacle Geometry Connection (for 3D CFD or MPM / γ-SPH)
+        if (solver.type === 'CFDSolver3D' || isParticleDomain3DNode(solver.type)) {
             const geomNodes = allNodes.filter(n => ['STLGeometry', 'PrimitiveGeometry3D', 'Obstacle3D', 'Obstacle'].includes(n.type));
-            const currentGeomConn = conns.find(c => c.toNode === solver.id && c.toPort === 'stl');
+            const currentGeomConn = conns.find(c => c.toNode === solver.id && (c.toPort === 'stl' || c.toPort === 'obstacles'));
+            const geomPort = solver.type === 'SPHDomain3D' ? 'obstacles' : 'stl';
             const geomRow = this.createConnectionSelectRow(
-                'Obstacle / CAD Mesh (stl)',
+                `Obstacle / CAD Mesh (${geomPort})`,
                 geomNodes,
                 currentGeomConn ? currentGeomConn.fromNode : '',
                 (newGeomId) => {
-                    let updated = conns.filter(c => !(c.toNode === solver.id && c.toPort === 'stl'));
+                    let updated = conns.filter(c => !(c.toNode === solver.id && (c.toPort === 'stl' || c.toPort === 'obstacles')));
                     if (newGeomId) {
-                        updated.push({ fromNode: newGeomId, fromPort: 'stl', toNode: solver.id, toPort: 'stl' });
+                        updated.push({ fromNode: newGeomId, fromPort: 'stl', toNode: solver.id, toPort: geomPort });
                     }
                     this.saveConnections(updated);
                 }
@@ -538,17 +540,19 @@ export class PipelineConnectionModal {
             );
             card.appendChild(cfdRow);
 
-            // 2. Lagrangian Solid MPM Domain (mpm)
-            const mpmDomains = allNodes.filter(n => n.type === 'MPMDomain3D');
+            // 2. Lagrangian Solid MPM / γ-SPH Domain (mpm)
+            const mpmDomains = allNodes.filter(n => isParticleDomain3DNode(n.type));
             const currentMpmConn = conns.find(c => c.toNode === coupler.id && (c.toPort === 'mpm' || c.toPort === 'mpm_domain'));
             const mpmRow = this.createConnectionSelectRow(
-                'Lagrangian Solid MPM Domain (mpm)',
+                'Lagrangian Solid MPM / γ-SPH Domain (mpm)',
                 mpmDomains,
                 currentMpmConn ? currentMpmConn.fromNode : '',
                 (newMpmId) => {
                     let updated = conns.filter(c => !(c.toNode === coupler.id && (c.toPort === 'mpm' || c.toPort === 'mpm_domain')));
                     if (newMpmId) {
-                        updated.push({ fromNode: newMpmId, fromPort: 'mpm_out', toNode: coupler.id, toPort: 'mpm' });
+                        const domNode = allNodes.find(n => n.id === newMpmId);
+                        const outPort = domNode?.type === 'SPHDomain3D' ? 'sph_out' : 'mpm_out';
+                        updated.push({ fromNode: newMpmId, fromPort: outPort, toNode: coupler.id, toPort: 'mpm' });
                     }
                     this.saveConnections(updated);
                 }
@@ -613,7 +617,7 @@ export class PipelineConnectionModal {
             if (det.type === 'Charge3D') return n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain';
             const is3D = det.type === 'TriggerLocation3D' || det.type === 'DetonatorLocation3D';
             return is3D 
-                ? ['MPMDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) 
+                ? ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type) 
                 : ['MPMDomain2D', 'CFDSolver2D', 'CFDSolver'].includes(n.type);
         });
 
@@ -813,13 +817,13 @@ export class PipelineConnectionModal {
         }
 
         // 5. Assigned Structural Body (material)
-        const bodyNodes = allNodes.filter(n => ['FEMObject3D', 'MPMObject3D', 'MPMObject2D', 'FEMBeam3D', 'FEMRebar3D'].includes(n.type));
+        const bodyNodes = allNodes.filter(n => ['FEMObject3D', 'MPMObject3D', 'SPHObject3D', 'MPMObject2D', 'FEMBeam3D', 'FEMRebar3D'].includes(n.type));
         const currentBodyConn = conns.find(c => (c.fromNode === mat.id || c.toNode === mat.id) && (c.toPort === 'material' || c.fromPort === 'material') && bodyNodes.some(b => b.id === c.toNode || b.id === c.fromNode));
         const currentBodyId = currentBodyConn ? (currentBodyConn.toNode === mat.id ? currentBodyConn.fromNode : currentBodyConn.toNode) : (bodyNodes.find(b => b.parameters?.material === mat.id)?.id || mat.parameters?.body_target || '');
 
-        if (bodyNodes.length > 0 && (isSolid || isExplosive || isGeneric || currentBodyId)) {
+        if (bodyNodes.length > 0 && (isSolid || isExplosive || isWater || isGeneric || currentBodyId)) {
             const bodyRow = this.createConnectionSelectRow(
-                'Assigned Structural Body (material)',
+                'Assigned Structural / Particle Body (material)',
                 bodyNodes,
                 currentBodyId,
                 (newBodyId) => {
@@ -860,19 +864,19 @@ export class PipelineConnectionModal {
         header.innerHTML = `<strong>${body.parameters?.name || body.id}</strong> <span class="pcm-badge">${body.type}</span> <span class="pcm-meta">${body.parameters?.shape_type || 'Body'}</span>`;
         card.appendChild(header);
 
-        const is3D = body.type === 'MPMObject3D' || body.type === 'FEMObject3D' || body.type === 'LSDynaImporter3D' || body.type === 'FEMBeam3D' || body.type === 'FEMRebar3D';
+        const is3D = isParticleObject3DNode(body.type) || body.type === 'FEMObject3D' || body.type === 'LSDynaImporter3D' || body.type === 'FEMBeam3D' || body.type === 'FEMRebar3D';
         const domainNodes = allNodes.filter(n => is3D 
-            ? (body.type === 'MPMObject3D' ? ['MPMDomain3D', 'MarineHarbourDomain'].includes(n.type) : ['FEMDomain3D', 'MarineHarbourDomain'].includes(n.type))
+            ? (isParticleObject3DNode(body.type) ? ['MPMDomain3D', 'SPHDomain3D', 'MarineHarbourDomain'].includes(n.type) : ['FEMDomain3D', 'MarineHarbourDomain'].includes(n.type))
             : n.type === 'MPMDomain2D');
 
         // 1. Parent Domain Connection
-        const currentDomConn = conns.find(c => c.fromNode === body.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'mpm_objects' || c.toPort === 'fem_objects' || c.toPort === 'seabed'));
+        const currentDomConn = conns.find(c => c.fromNode === body.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'mpm_objects' || c.toPort === 'sph_objects' || c.toPort === 'fem_objects' || c.toPort === 'seabed'));
         const domRow = this.createConnectionSelectRow(
             'Target Solver Domain',
             domainNodes,
             currentDomConn ? currentDomConn.toNode : '',
             (newDomId) => {
-                let updated = conns.filter(c => !(c.fromNode === body.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'mpm_objects' || c.toPort === 'fem_objects' || c.toPort === 'seabed')));
+                let updated = conns.filter(c => !(c.fromNode === body.id && (c.toPort === 'mesh' || c.toPort === 'objects' || c.toPort === 'parts' || c.toPort === 'elements' || c.toPort === 'mpm_objects' || c.toPort === 'sph_objects' || c.toPort === 'fem_objects' || c.toPort === 'seabed')));
                 if (newDomId) {
                     const targetDom = allNodes.find(n => n.id === newDomId);
                     const toPort = targetDom?.type === 'FEMDomain3D' ? 'mesh' : (targetDom?.type === 'MarineHarbourDomain' ? 'seabed' : 'objects');
@@ -908,8 +912,8 @@ export class PipelineConnectionModal {
         );
         card.appendChild(matRow);
 
-        // 3. STL / CAD Shape Source Connection (for MPMObject3D and FEMObject3D)
-        if (body.type === 'MPMObject3D' || body.type === 'FEMObject3D') {
+        // 3. STL / CAD Shape Source Connection (for MPMObject3D, SPHObject3D, and FEMObject3D)
+        if (isParticleObject3DNode(body.type) || body.type === 'FEMObject3D') {
             const geomNodes = allNodes.filter(n => ['STLGeometry', 'PrimitiveGeometry3D'].includes(n.type));
             const currentGeomConn = conns.find(c => c.toNode === body.id && c.toPort === 'stl');
             const geomRow = this.createConnectionSelectRow(
@@ -944,19 +948,20 @@ export class PipelineConnectionModal {
         header.innerHTML = `<strong>${geom.parameters?.name || geom.id}</strong> <span class="pcm-badge" style="background: rgba(129, 199, 132, 0.2); color: #81c784; border: 1px solid #81c784;">${geom.type}</span> <span class="pcm-meta">${fileOrType}</span>`;
         card.appendChild(header);
 
-        // Target solver or body connection (CFDSolver3D, MPMDomain3D, MPMObject3D, FEMObject3D)
-        const targetNodes = allNodes.filter(n => ['CFDSolver3D', 'MPMDomain3D', 'MPMObject3D', 'FEMObject3D'].includes(n.type));
-        const currentConn = conns.find(c => c.fromNode === geom.id && c.toPort === 'stl');
+        // Target solver or body connection (CFDSolver3D, MPMDomain3D, SPHDomain3D, MPMObject3D, SPHObject3D, FEMObject3D)
+        const targetNodes = allNodes.filter(n => ['CFDSolver3D', 'MPMDomain3D', 'SPHDomain3D', 'MPMObject3D', 'SPHObject3D', 'FEMObject3D'].includes(n.type));
+        const currentConn = conns.find(c => c.fromNode === geom.id && (c.toPort === 'stl' || c.toPort === 'obstacles'));
 
         const row = this.createConnectionSelectRow(
-            'Target Solver or Body (stl)',
+            'Target Solver or Body (stl / obstacles)',
             targetNodes,
             currentConn ? currentConn.toNode : '',
             (newTargetId) => {
-                let updated = conns.filter(c => !(c.fromNode === geom.id && c.toPort === 'stl'));
+                let updated = conns.filter(c => !(c.fromNode === geom.id && (c.toPort === 'stl' || c.toPort === 'obstacles')));
                 if (newTargetId) {
-                    updated.push({ fromNode: geom.id, fromPort: 'stl', toNode: newTargetId, toPort: 'stl' });
                     const targetNode = allNodes.find(n => n.id === newTargetId);
+                    const toPort = targetNode?.type === 'SPHDomain3D' ? 'obstacles' : 'stl';
+                    updated.push({ fromNode: geom.id, fromPort: 'stl', toNode: newTargetId, toPort });
                     if (targetNode && targetNode.type === 'FEMObject3D') {
                         if (!targetNode.parameters) targetNode.parameters = {};
                         targetNode.parameters['shape_type'] = 'STL';
@@ -1005,8 +1010,8 @@ export class PipelineConnectionModal {
         const solverNodes = allNodes.filter(n => {
             if (isDomainMesh3DNode(mesh.type)) {
                 return isSparseType
-                    ? ['MPMDomain3D', 'FEMDomain3D'].includes(n.type)
-                    : ['MPMDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type);
+                    ? ['MPMDomain3D', 'SPHDomain3D', 'FEMDomain3D'].includes(n.type)
+                    : ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain'].includes(n.type);
             }
             if (isDomainMesh2DNode(mesh.type)) {
                 return isSparseType

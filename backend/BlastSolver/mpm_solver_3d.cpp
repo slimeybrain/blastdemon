@@ -2163,14 +2163,10 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
         const int nz_b = std::max(4, static_cast<int>(std::ceil((max_z - min_z) / p_dz)));
 
         if (voxelization_method == "winding_number") {
+            WindingNumberBVH wn_bvh;
+            wn_bvh.build(triangles);
             auto evalInsideWinding = [&](float px, float py, float pz) -> bool {
-                if (px < min_x || px > max_x || py < min_y || py > max_y || pz < min_z || pz > max_z) return false;
-                Point3D P = { px, py, pz };
-                float sum_solid_angle = 0.0f;
-                for (const auto& tri : triangles) {
-                    sum_solid_angle += signed_solid_angle(P, tri.v0, tri.v1, tri.v2);
-                }
-                return std::abs(sum_solid_angle / (4.0f * static_cast<float>(M_PI))) > 0.5f;
+                return wn_bvh.isInside(px, py, pz);
             };
 
             const size_t n_grid = static_cast<size_t>(nx_b) * ny_b * nz_b;
@@ -2319,11 +2315,19 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
             const float ray_dz = p_dz / static_cast<float>(ray_sub);
             const size_t n_rays = static_cast<size_t>(ny_q) * nz_q;
             std::vector<std::vector<float>> ray_intervals(n_rays);
+            WindingNumberBVH wn_fallback;
+            std::atomic<bool> wn_fallback_built{false};
 
             #pragma omp parallel
             {
+                struct RayHit {
+                    float x;
+                    int dir;
+                };
                 std::vector<int> candidate_indices;
+                std::vector<RayHit> raw_hits;
                 std::vector<float> intersects;
+                std::vector<float> alt_intersects;
                 #pragma omp for collapse(2) schedule(dynamic, 8)
                 for (int qz = 0; qz < nz_q; ++qz) {
                     for (int qy = 0; qy < ny_q; ++qy) {
@@ -2346,25 +2350,29 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
 
                         auto traceRay = [&](float y_pos, float z_pos, std::vector<float>& out_intersects) {
                             out_intersects.clear();
+                            raw_hits.clear();
                             Point3D O = { stl_min_x - 1.0f * p_dx, y_pos, z_pos };
                             Point3D D = { 1.0f, 0.0f, 0.0f };
                             for (int idx : candidate_indices) {
                                 const auto& tri = triangles[idx];
                                 float t;
                                 if (ray_triangle_intersect(O, D, tri.v0, tri.v1, tri.v2, t) && t >= 0.0f) {
-                                    out_intersects.push_back(O.x + t);
+                                    const int dir = (tri.normal.x >= 0.0f) ? 1 : -1;
+                                    raw_hits.push_back({ O.x + t, dir });
                                 }
                             }
-                            if (out_intersects.empty()) return;
-                            std::sort(out_intersects.begin(), out_intersects.end());
-                            std::vector<float> clustered;
-                            const float eps_merge = std::max(1e-3f * p_dx, 1e-5f);
-                            for (float xi : out_intersects) {
-                                if (clustered.empty() || (xi - clustered.back() > eps_merge)) {
-                                    clustered.push_back(xi);
+                            if (raw_hits.empty()) return;
+                            std::sort(raw_hits.begin(), raw_hits.end(), [](const RayHit& a, const RayHit& b) {
+                                return a.x < b.x;
+                            });
+                            const float eps_merge = std::max(1.0e-5f * p_dx, 1.0e-6f);
+                            int last_dir = 0;
+                            for (const auto& h : raw_hits) {
+                                if (out_intersects.empty() || h.dir != last_dir || (h.x - out_intersects.back() > eps_merge)) {
+                                    out_intersects.push_back(h.x);
+                                    last_dir = h.dir;
                                 }
                             }
-                            out_intersects = std::move(clustered);
                         };
 
                         traceRay(y + 1.234e-4f * ray_dy, z + 5.678e-4f * ray_dz, intersects);
@@ -2376,24 +2384,58 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                                 {  0.06f * ray_dy,  0.07f * ray_dz }
                             };
                             for (int off_i = 0; off_i < 4; ++off_i) {
-                                std::vector<float> alt_intersects;
                                 traceRay(y + perturb_offsets[off_i][0], z + perturb_offsets[off_i][1], alt_intersects);
                                 if (!alt_intersects.empty() && alt_intersects.size() % 2 == 0) {
-                                    intersects = std::move(alt_intersects);
+                                    intersects = alt_intersects;
                                     break;
                                 }
                             }
                         }
-                        const size_t num_pairs = intersects.size() / 2;
-                        if (num_pairs > 0) {
+
+                        if (intersects.size() % 2 != 0) {
+                            if (!wn_fallback_built.load(std::memory_order_acquire)) {
+                                #pragma omp critical(mpm_wn_fallback_bn)
+                                {
+                                    if (!wn_fallback_built.load(std::memory_order_relaxed)) {
+                                        wn_fallback.build(triangles);
+                                        wn_fallback_built.store(true, std::memory_order_release);
+                                    }
+                                }
+                            }
                             auto& dst = ray_intervals[static_cast<size_t>(qz) * ny_q + qy];
-                            dst.reserve(num_pairs * 2);
-                            for (size_t m = 0; m < num_pairs; ++m) {
-                                const float a = std::max(min_x, intersects[2 * m]);
-                                const float b = std::min(max_x, intersects[2 * m + 1]);
-                                if (b > a) {
-                                    dst.push_back(a);
-                                    dst.push_back(b);
+                            const float step_x = std::max(1.0e-5f, std::min(p_dx * 0.25f, (max_x - min_x) * 0.125f));
+                            bool in_seg = false;
+                            float seg_start = min_x;
+                            for (float sx = min_x + 0.5f * step_x; sx < max_x; sx += step_x) {
+                                const bool inside = wn_fallback.isInside(sx, y, z);
+                                if (inside && !in_seg) {
+                                    seg_start = std::max(min_x, sx - 0.5f * step_x);
+                                    in_seg = true;
+                                } else if (!inside && in_seg) {
+                                    const float seg_end = std::min(max_x, sx - 0.5f * step_x);
+                                    if (seg_end > seg_start) {
+                                        dst.push_back(seg_start);
+                                        dst.push_back(seg_end);
+                                    }
+                                    in_seg = false;
+                                }
+                            }
+                            if (in_seg && max_x > seg_start) {
+                                dst.push_back(seg_start);
+                                dst.push_back(max_x);
+                            }
+                        } else {
+                            const size_t num_pairs = intersects.size() / 2;
+                            if (num_pairs > 0) {
+                                auto& dst = ray_intervals[static_cast<size_t>(qz) * ny_q + qy];
+                                dst.reserve(num_pairs * 2);
+                                for (size_t m = 0; m < num_pairs; ++m) {
+                                    const float a = std::max(min_x, intersects[2 * m]);
+                                    const float b = std::min(max_x, intersects[2 * m + 1]);
+                                    if (b > a) {
+                                        dst.push_back(a);
+                                        dst.push_back(b);
+                                    }
                                 }
                             }
                         }
@@ -2512,34 +2554,33 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                         }
                     }
                 }
+                // Mark every cell within the ±2 Voronoi search stencil of any SEED_UPDATE_VORONOI seed
+                // so thin geometric cutouts (e.g., 20mm rebar) are never stepped over and vor_cnt never stays 0.
+                const size_t n_eval_cells = static_cast<size_t>(nx_b) * ny_b * nz_b;
+                std::vector<uint8_t> eval_cell(n_eval_cells, 0);
+                for (const auto& s : seeds) {
+                    if (!(s.flags & SEED_UPDATE_VORONOI)) continue;
+                    const int scx = std::clamp(static_cast<int>((s.x - min_x) / p_dx), 0, nx_b - 1);
+                    const int scy = std::clamp(static_cast<int>((s.y - min_y) / p_dy), 0, ny_b - 1);
+                    const int scz = std::clamp(static_cast<int>((s.z - min_z) / p_dz), 0, nz_b - 1);
+                    const int z_lo = std::max(0, scz - 2), z_hi = std::min(nz_b - 1, scz + 2);
+                    const int y_lo = std::max(0, scy - 2), y_hi = std::min(ny_b - 1, scy + 2);
+                    const int x_lo = std::max(0, scx - 2), x_hi = std::min(nx_b - 1, scx + 2);
+                    for (int cz = z_lo; cz <= z_hi; ++cz) {
+                        const size_t z_off = static_cast<size_t>(cz) * ny_b * nx_b;
+                        for (int cy = y_lo; cy <= y_hi; ++cy) {
+                            const size_t yz_off = z_off + static_cast<size_t>(cy) * nx_b;
+                            for (int cx = x_lo; cx <= x_hi; ++cx) {
+                                eval_cell[yz_off + static_cast<size_t>(cx)] = 1;
+                            }
+                        }
+                    }
+                }
                 refineVoronoiQuadrature3D(
                     seeds, min_x, min_y, min_z, p_dx, p_dy, p_dz, nx_b, ny_b, nz_b,
                     relax_bdy, relax_bdy ? 1.0f : 0.0f,
                     [&](int cx, int cy, int cz) {
-                        const size_t yz = static_cast<size_t>(cz) * ny_b + cy;
-                        const float x0 = min_x + static_cast<float>(cx) * p_dx;
-                        if (x0 + 2.0f * p_dx < yz_xmin[yz] || x0 - 1.0f * p_dx > yz_xmax[yz]) return false;
-                        const float ccx = x0 + 0.5f * p_dx;
-                        const float ccy = min_y + (static_cast<float>(cy) + 0.5f) * p_dy;
-                        const float ccz = min_z + (static_cast<float>(cz) + 0.5f) * p_dz;
-                        // Skip only deep interior cells (> 4.0 * p_d inside all surrounding intervals)
-                        const float mx = 4.0f * p_dx, my = 4.0f * p_dy, mz = 4.0f * p_dz;
-                        if (ccx - mx < min_x || ccx + mx > max_x || ccy - my < min_y || ccy + my > max_y || ccz - mz < min_z || ccz + mz > max_z) return true;
-                        for (int dz = -1; dz <= 1; ++dz) {
-                            for (int dy = -1; dy <= 1; ++dy) {
-                                const int qy = std::clamp(static_cast<int>((ccy + dy * my - min_y) / ray_dy), 0, ny_q - 1);
-                                const int qz = std::clamp(static_cast<int>((ccz + dz * mz - min_z) / ray_dz), 0, nz_q - 1);
-                                const size_t r = static_cast<size_t>(qz) * ny_q + qy;
-                                bool cov = false;
-                                for (int m = ray_offsets[r]; m + 1 < ray_offsets[r + 1]; m += 2) {
-                                    if (ccx - mx >= ray_pairs[static_cast<size_t>(m)] && ccx + mx <= ray_pairs[static_cast<size_t>(m + 1)]) {
-                                        cov = true; break;
-                                    }
-                                }
-                                if (!cov) return true;
-                            }
-                        }
-                        return false;
+                        return eval_cell[static_cast<size_t>(cz * ny_b + cy) * nx_b + cx] != 0;
                     },
                     insideSTL);
             } else {
@@ -2573,6 +2614,8 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
     }
 
     if (voxelization_method == "winding_number") {
+        WindingNumberBVH wn_bvh;
+        wn_bvh.build(triangles);
         int nz_steps = std::max(1, static_cast<int>(std::ceil((max_z - min_z) / p_dz)));
         int ny_steps = std::max(1, static_cast<int>(std::ceil((max_y - min_y) / p_dy)));
 
@@ -2597,13 +2640,7 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
 
                     int col_i = 0;
                     for (float x = min_x + 0.5f * p_dx + x_offset; x < max_x; x += p_dx, ++col_i) {
-                        Point3D P = { x, y, z };
-                        float sum_solid_angle = 0.0f;
-                        for (const auto& tri : triangles) {
-                            sum_solid_angle += signed_solid_angle(P, tri.v0, tri.v1, tri.v2);
-                        }
-                        float w = sum_solid_angle / (4.0f * static_cast<float>(M_PI));
-                        if (std::abs(w) > 0.5f) {
+                        if (wn_bvh.isInside(x, y, z)) {
                             local_particles.push_back(createParticle(x, y, z));
                         }
                     }
@@ -2647,10 +2684,19 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
         int ny_steps = std::max(1, static_cast<int>(std::ceil((max_y - min_y) / p_dy)));
 
         std::vector<MPMParticle3D> new_particles;
+        WindingNumberBVH wn_fallback;
+        std::atomic<bool> wn_fallback_built{false};
         #pragma omp parallel
         {
+            struct RayHit {
+                float x;
+                int dir;
+            };
             std::vector<MPMParticle3D> local_particles;
+            std::vector<RayHit> raw_hits;
             std::vector<float> intersects;
+            std::vector<float> alt_intersects;
+            std::vector<int> candidate_indices;
             #pragma omp for schedule(dynamic)
             for (int layer_k = 0; layer_k < nz_steps; ++layer_k) {
                 float z = min_z + (layer_k + 0.5f) * p_dz;
@@ -2670,7 +2716,7 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                     int by = std::clamp(static_cast<int>(std::floor((y - min_y) / bin_dy)), 0, ny_bins - 1);
                     int bz = std::clamp(static_cast<int>(std::floor((z - min_z) / bin_dz)), 0, nz_bins - 1);
 
-                    std::vector<int> candidate_indices;
+                    candidate_indices.clear();
                     for (int cbz = std::max(0, bz - 1); cbz <= std::min(nz_bins - 1, bz + 1); ++cbz) {
                         for (int cby = std::max(0, by - 1); cby <= std::min(ny_bins - 1, by + 1); ++cby) {
                             const auto& bin_tris = yz_bins[cby + cbz * ny_bins];
@@ -2684,25 +2730,29 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
 
                     auto traceRay = [&](float y_pos, float z_pos, std::vector<float>& out_intersects) {
                         out_intersects.clear();
+                        raw_hits.clear();
                         Point3D O = { stl_min_x - 1.0f * p_dx, y_pos, z_pos };
                         Point3D D = { 1.0f, 0.0f, 0.0f };
                         for (int idx : candidate_indices) {
                             const auto& tri = triangles[idx];
                             float t;
                             if (ray_triangle_intersect(O, D, tri.v0, tri.v1, tri.v2, t) && t >= 0.0f) {
-                                out_intersects.push_back(O.x + t);
+                                const int dir = (tri.normal.x >= 0.0f) ? 1 : -1;
+                                raw_hits.push_back({ O.x + t, dir });
                             }
                         }
-                        if (out_intersects.empty()) return;
-                        std::sort(out_intersects.begin(), out_intersects.end());
-                        std::vector<float> clustered;
-                        const float eps_merge = std::max(1e-3f * p_dx, 1e-5f);
-                        for (float xi : out_intersects) {
-                            if (clustered.empty() || (xi - clustered.back() > eps_merge)) {
-                                clustered.push_back(xi);
+                        if (raw_hits.empty()) return;
+                        std::sort(raw_hits.begin(), raw_hits.end(), [](const RayHit& a, const RayHit& b) {
+                            return a.x < b.x;
+                        });
+                        const float eps_merge = std::max(1.0e-5f * p_dx, 1.0e-6f);
+                        int last_dir = 0;
+                        for (const auto& h : raw_hits) {
+                            if (out_intersects.empty() || h.dir != last_dir || (h.x - out_intersects.back() > eps_merge)) {
+                                out_intersects.push_back(h.x);
+                                last_dir = h.dir;
                             }
                         }
-                        out_intersects = std::move(clustered);
                     };
 
                     traceRay(y + 1.234e-4f * p_dy, z + 5.678e-4f * p_dz, intersects);
@@ -2714,12 +2764,45 @@ void MPMSolver3D::addSTLObject(int obj_id, const std::string& stl_filepath,
                             {  0.06f * p_dy,  0.07f * p_dz }
                         };
                         for (int off_i = 0; off_i < 4; ++off_i) {
-                            std::vector<float> alt_intersects;
                             traceRay(y + perturb_offsets[off_i][0], z + perturb_offsets[off_i][1], alt_intersects);
                             if (!alt_intersects.empty() && alt_intersects.size() % 2 == 0) {
-                                intersects = std::move(alt_intersects);
+                                intersects = alt_intersects;
                                 break;
                             }
+                        }
+                    }
+
+                    if (intersects.size() % 2 != 0) {
+                        if (!wn_fallback_built.load(std::memory_order_acquire)) {
+                            #pragma omp critical(mpm_wn_fallback_cart)
+                            {
+                                if (!wn_fallback_built.load(std::memory_order_relaxed)) {
+                                    wn_fallback.build(triangles);
+                                    wn_fallback_built.store(true, std::memory_order_release);
+                                }
+                            }
+                        }
+                        intersects.clear();
+                        const float step_x = std::max(1.0e-5f, std::min(p_dx * 0.25f, (max_x - min_x) * 0.125f));
+                        bool in_seg = false;
+                        float seg_start = min_x;
+                        for (float sx = min_x + 0.5f * step_x; sx < max_x; sx += step_x) {
+                            const bool inside = wn_fallback.isInside(sx, y, z);
+                            if (inside && !in_seg) {
+                                seg_start = std::max(min_x, sx - 0.5f * step_x);
+                                in_seg = true;
+                            } else if (!inside && in_seg) {
+                                const float seg_end = std::min(max_x, sx - 0.5f * step_x);
+                                if (seg_end > seg_start) {
+                                    intersects.push_back(seg_start);
+                                    intersects.push_back(seg_end);
+                                }
+                                in_seg = false;
+                            }
+                        }
+                        if (in_seg && max_x > seg_start) {
+                            intersects.push_back(seg_start);
+                            intersects.push_back(max_x);
                         }
                     }
 

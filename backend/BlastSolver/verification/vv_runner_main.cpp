@@ -11,6 +11,7 @@
 #include "vv_fem_coupling_fixes.hpp"
 #include "vv_nested_submesh.hpp"
 #include "vv_mpm_gimp.hpp"
+#include "vv_sph_3d.hpp"
 #include <iostream>
 #include <vector>
 #include <iomanip>
@@ -100,6 +101,39 @@ int main(int argc, char** argv) {
         return (l3_fail == 0) ? 0 : 1;
     }
 
+    if (argc > 1 && std::string(argv[1]) == "--sph-reactive") {
+        int rb_fail = 0;
+        for (const auto& b : Blast::VV::run_sph_3d_reactive_benchmarks()) {
+            if (!b.pending && !b.passed) rb_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (rb_fail == 0) ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--sph-spin") {
+        const auto b = Blast::VV::run_sph3d_spinning_unbonded_assembly_benchmark();
+        std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        return b.passed ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--sph-contact") {
+        int sc_fail = 0;
+        for (const auto& b : Blast::VV::run_sph_3d_contact_benchmarks()) {
+            if (!b.pending && !b.passed) sc_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (sc_fail == 0) ? 0 : 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--sph-3d") {
+        int sph_fail = 0;
+        for (const auto& b : Blast::VV::run_sph_3d_benchmarks()) {
+            if (!b.pending && !b.passed) sph_fail++;
+            std::cout << b.id << " " << (b.pending ? "PENDING" : (b.passed ? "PASS" : "FAIL")) << " | " << b.summary << "\n" << b.details << "\n\n";
+        }
+        return (sph_fail == 0) ? 0 : 1;
+    }
+
     if (argc > 1 && (std::string(argv[1]) == "--nested-submesh" || std::string(argv[1]) == "--filter")) {
         std::string filt = "";
         if (std::string(argv[1]) == "--filter" && argc > 2) {
@@ -145,6 +179,11 @@ int main(int argc, char** argv) {
     std::cout << "[RUNNING] Level 2: MPM block-sparse vs dense grid parity...\n";
     auto l2_spr = Blast::VV::run_mpm_sparse_grid_benchmarks();
     all_results.insert(all_results.end(), l2_spr.begin(), l2_spr.end());
+
+    // Level 2/3 (3D Gamma-SPH ALE): Sod shock, >1000x JWL expansion, tensile/spall, Taylor impact, CPU/GPU parity
+    std::cout << "[RUNNING] Level 2/3: 3D Gamma-SPH ALE Suite (VV-SPH3D-01 .. VV-SPH3D-05)...\n";
+    auto l_sph = Blast::VV::run_sph_3d_benchmarks();
+    all_results.insert(all_results.end(), l_sph.begin(), l_sph.end());
 
     // Level 1/2 (Nested 3D Finite Volume Submeshes): VV-SUB-00 .. VV-SUB-10
     std::cout << "[RUNNING] Level 1/2: Static Nested 3D Finite Volume Submesh Benchmarks (VV-SUB)...\n";

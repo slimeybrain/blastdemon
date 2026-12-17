@@ -932,7 +932,7 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
         return;
     }
 
-    if (command == "INIT" || command == "START" || command == "INIT_2D" || command == "INIT_3D" || command == "INIT_MPM" || command == "INIT_2D_MPM" || command == "INIT_3D_MPM" || command == "INIT_MPM_3D" || command == "INIT_FSI_2D" || command == "INIT_FSI_3D" || command == "INIT_FSI" || command == "INIT_FEM_3D" || command == "INIT_FEM_FSI_3D" || command == "INIT_3D_FEM") {
+    if (command == "INIT" || command == "START" || command == "INIT_2D" || command == "INIT_3D" || command == "INIT_MPM" || command == "INIT_2D_MPM" || command == "INIT_3D_MPM" || command == "INIT_MPM_3D" || command == "INIT_SPH_3D" || command == "INIT_3D_SPH" || command == "INIT_FSI_2D" || command == "INIT_FSI_3D" || command == "INIT_FSI" || command == "INIT_FEM_3D" || command == "INIT_FEM_FSI_3D" || command == "INIT_3D_FEM") {
         broker_log("CMD", modelId, command + " received (payload: " + std::to_string(json_str.size() / 1024) + " KB)");
 
         // ── Per-model process isolation ─────────────────────────────────────────
@@ -1014,6 +1014,7 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
         std::vector<std::string> candidates = {
             "./build/BlastSolver",
             "./backend/build/BlastSolver",
+            "../backend/build/BlastSolver",
             "./BlastSolver"
         };
         std::filesystem::file_time_type newest_time{};
@@ -1241,14 +1242,16 @@ void process_json(const std::string& json_str, std::shared_ptr<ClientConnection>
     } else if (command == "STEP" || command == "TERMINATE" || command == "EXEC_ALL" || command == "EXEC_END" || command == "PAUSE" || command == "RESUME" ||
                command == "SET_DEVICE" || command == "REMAP" || command == "REMAP_2D" || command == "REMAP_3D" || command == "EXPORT_REMAP_3D" || command == "STEP_2D" || command == "EXEC_ALL_2D" || command == "PAUSE_2D" || command == "RESUME_2D" || command == "TERMINATE_2D" || command == "WRITE_VTK" || command == "CONTOUR_CONFIG" || command == "TELEMETRY_CONFIG" ||
                command == "STEP_3D" || command == "EXEC_ALL_3D" || command == "PAUSE_3D" || command == "RESUME_3D" || command == "TERMINATE_3D" || command == "VIEW3D_CONFIG" || command == "STEP_MPM" || command == "STEP_3D_MPM" || command == "STEP_MPM_3D" || command == "EXEC_ALL_MPM" || command == "EXEC_ALL_3D_MPM" || command == "EXEC_ALL_MPM_3D" || command == "PAUSE_MPM" || command == "PAUSE_3D_MPM" || command == "PAUSE_MPM_3D" || command == "RESUME_MPM" || command == "RESUME_3D_MPM" || command == "RESUME_MPM_3D" || command == "TERMINATE_MPM" || command == "TERMINATE_3D_MPM" || command == "TERMINATE_MPM_3D" ||
+               command == "STEP_SPH_3D" || command == "STEP_3D_SPH" || command == "EXEC_ALL_SPH_3D" || command == "EXEC_ALL_3D_SPH" || command == "PAUSE_SPH_3D" || command == "PAUSE_3D_SPH" || command == "RESUME_SPH_3D" || command == "RESUME_3D_SPH" || command == "TERMINATE_SPH_3D" || command == "TERMINATE_3D_SPH" ||
                command == "STEP_FSI_2D" || command == "STEP_FSI_3D" || command == "STEP_FSI" || command == "EXEC_ALL_FSI_2D" || command == "EXEC_ALL_FSI_3D" || command == "EXEC_ALL_FSI" || command == "PAUSE_FSI_2D" || command == "PAUSE_FSI_3D" || command == "PAUSE_FSI" || command == "RESUME_FSI_2D" || command == "RESUME_FSI_3D" || command == "RESUME_FSI" || command == "TERMINATE_FSI_2D" || command == "TERMINATE_FSI_3D" || command == "TERMINATE_FSI" ||
                command == "STEP_FEM_3D" || command == "EXEC_ALL_FEM_3D" || command == "PAUSE_FEM_3D" || command == "RESUME_FEM_3D" || command == "TERMINATE_FEM_3D" || command == "TERMINATE_3D_FEM" || command == "STEP_FEM_FSI_3D" || command == "EXEC_ALL_FEM_FSI_3D" || command == "PAUSE_FEM_FSI_3D" || command == "RESUME_FEM_FSI_3D" || command == "TERMINATE_FEM_FSI_3D" ||
                command == "UPDATE_ENDTIME" || command == "UPDATE_CFL" ||
                command == "REFRESH_STATE" || command == "REFRESH" || command == "POLL_STATE") {
-        if (command == "PAUSE" || command == "PAUSE_2D" || command == "PAUSE_3D" || command == "PAUSE_MPM" || command == "PAUSE_3D_MPM" || command == "PAUSE_MPM_3D" || command == "PAUSE_FSI_2D" || command == "PAUSE_FSI_3D" || command == "PAUSE_FSI" || command == "PAUSE_FEM_3D" || command == "PAUSE_FEM_FSI_3D") std::cout << "[DEBUG] PAUSE COMMAND RECEIVED for modelId " << modelId << "\n";
+        if (command == "PAUSE" || command == "PAUSE_2D" || command == "PAUSE_3D" || command == "PAUSE_MPM" || command == "PAUSE_3D_MPM" || command == "PAUSE_MPM_3D" || command == "PAUSE_SPH_3D" || command == "PAUSE_3D_SPH" || command == "PAUSE_FSI_2D" || command == "PAUSE_FSI_3D" || command == "PAUSE_FSI" || command == "PAUSE_FEM_3D" || command == "PAUSE_FEM_FSI_3D") std::cout << "[DEBUG] PAUSE COMMAND RECEIVED for modelId " << modelId << "\n";
 
         bool is_terminate = (command == "TERMINATE" || command == "TERMINATE_2D" || command == "TERMINATE_3D" ||
                              command == "TERMINATE_MPM" || command == "TERMINATE_3D_MPM" || command == "TERMINATE_MPM_3D" ||
+                             command == "TERMINATE_SPH_3D" || command == "TERMINATE_3D_SPH" ||
                              command == "TERMINATE_FSI_2D" || command == "TERMINATE_FSI_3D" || command == "TERMINATE_FSI" ||
                              command == "TERMINATE_FEM_3D" || command == "TERMINATE_FEM_FSI_3D" || command == "TERMINATE_3D_FEM");
 

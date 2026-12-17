@@ -5053,6 +5053,46 @@ const LEE_TARVER_SOURCES: Record<string, LLNLLeeTarverSource> = {
             + 'PARTIAL: the paper releases 70% of the chemical energy at the RDX rates and 30% at the slower TNT rate; this model has a single reaction progress variable, so the energy is released at the combined rate and the 70/30 split is NOT represented.',
         test_method: 'Embedded manganin gauges, wedge targets, 3.8-6.8 GPa',
         provenance: 'hybrid'
+    },
+    'PBX 9501 (LLNL Ignition & Growth, Low-Pressure <3 GPa, PARTIAL)': {
+        rho_gcc: 1.832,
+        // The extractable text of the low-pressure paper omits its JWL table; the EOS below are the PBX 9501 constants of UCRL-JC-141967 (same 95/2.5/2.5 HMX formulation).
+        unreactedJWL: { A: 7320.0, B: -0.052654, R1: 14.1, R2: 1.41, omega: 0.8867, Cv: 2.7806e-5, T0: 298.0 },
+        productJWL: { A: 16.689, B: 0.5969, R1: 5.9, R2: 2.1, omega: 0.45, E0: 0.095 },
+        rate: { I: 2.0e4, a: 0.0819, b: 0.667, x: 4.0, Fig: 0.02,
+                G1: 285.0, c: 0.667, d: 0.667, y: 2.0, FG1: 0.5,
+                G2: 320.0, e: 0.333, g: 1.0, z: 3.0, FG2: 0.5 },
+        shearModulusMbar: 0.0354, yieldStrengthMbar: 0.002, det_vel: 8800.0,
+        reference: 'Chidester, Thompson, Vandersall, Idar, Tarver, Garcia & Urtiew, UCRL-CONF-231820, Table 1 (rate constants, rho0 = 1.832, shear/yield); detonation velocity from LASL Explosive Property Data. '
+            + 'PARTIAL: unreacted/product JWL constants are NOT printed in the supplied paper text and are reused from UCRL-JC-141967 (same formulation).',
+        test_method: 'Embedded manganin gauges, 101 mm and 155 mm gas guns, 0.9-2.6 GPa input pressure',
+        provenance: 'hybrid'
+    },
+    'LX-17 (LANL Ignition & Growth, PARTIAL)': {
+        rho_gcc: 1.0 / 0.525,
+        unreactedJWL: { A: 632.07, B: -0.04472, R1: 11.3, R2: 1.13, omega: 0.8938, Cv: 2.487e-5, T0: 298.0 },
+        productJWL: { A: 13.454, B: 0.6727, R1: 6.2, R2: 2.2, omega: 0.5, E0: 0.069 },
+        rate: { I: 4.4e5, a: 0.22, b: 2.0 / 3.0, x: 7.0, Fig: 0.3,
+                G1: 0.6, c: 2.0 / 3.0, d: 0.11, y: 1.0, FG1: 0.5,
+                G2: 400.0, e: 1.0 / 3.0, g: 1.0, z: 3.0, FG2: 0.5 },
+        shearModulusMbar: 0.0354, yieldStrengthMbar: 0.002, det_vel: 7596.0,
+        reference: 'Gustavsen/Sheffield et al., LA-UR-01-3339 (embedded EM gauges, TATB), Tables 1-2 and Eq. 5 (EOS, I, G1, G2, a, x, z, exponents, D_CJ = 0.7596 cm/us). '
+            + 'PARTIAL: the paper does not publish F_ig_max / F_G1_max / F_G2_min (set to the PBX 9501 LLNL values), shear modulus and yield strength (PBX 9501 values reused), and uses V0 = 0.525 cm3/g.',
+        test_method: 'Embedded electromagnetic particle-velocity gauges, sustained-shock gas gun, 8-20 GPa',
+        provenance: 'hybrid'
+    },
+    'PBX 9502 (LANL Ignition & Growth, PARTIAL)': {
+        rho_gcc: 1.0 / 0.531,
+        unreactedJWL: { A: 632.07, B: -0.04472, R1: 11.3, R2: 1.13, omega: 0.8938, Cv: 2.487e-5, T0: 298.0 },
+        productJWL: { A: 13.454, B: 0.6727, R1: 6.2, R2: 2.2, omega: 0.5, E0: 0.069 },
+        rate: { I: 4.4e5, a: 0.214, b: 2.0 / 3.0, x: 7.0, Fig: 0.3,
+                G1: 0.6, c: 2.0 / 3.0, d: 0.11, y: 1.0, FG1: 0.5,
+                G2: 400.0, e: 1.0 / 3.0, g: 1.0, z: 3.0, FG2: 0.5 },
+        shearModulusMbar: 0.0354, yieldStrengthMbar: 0.002, det_vel: 7596.0,
+        reference: 'Gustavsen/Sheffield et al., LA-UR-01-3339 (embedded EM gauges, TATB), Tables 1-2 and Eq. 5 (EOS, I, G1, G2, a, x, z, exponents, D_CJ = 0.7596 cm/us). '
+            + 'PARTIAL: the paper does not publish F_ig_max / F_G1_max / F_G2_min (set to the PBX 9501 LLNL values), shear modulus and yield strength (PBX 9501 values reused), and uses V0 = 0.531 cm3/g.',
+        test_method: 'Embedded electromagnetic particle-velocity gauges, sustained-shock gas gun, 8-20 GPa',
+        provenance: 'hybrid'
     }
 };
 

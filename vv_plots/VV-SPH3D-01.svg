@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+    .title { font-size: 16px; font-weight: 600; fill: #f0f6fc; }
+    .axis-label { font-size: 12px; fill: #8b949e; }
+    .tick { font-size: 10px; fill: #8b949e; }
+    .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 4,4; }
+    .axis-line { stroke: #484f58; stroke-width: 1.5; }
+    .exact-curve { fill: none; stroke: #58a6ff; stroke-width: 2.5; }
+    .num-curve { fill: none; stroke: #f0883e; stroke-width: 2.0; stroke-dasharray: 6,3; }
+    .corridor-yellow { fill: rgba(210, 153, 34, 0.18); }
+    .corridor-green { fill: rgba(46, 160, 67, 0.30); }
+  </style>
+  <rect width="800" height="450" fill="#0d1117" rx="8"/>
+  <text x="400" y="30" text-anchor="middle" class="title">VV-SPH3D-01: 3D Gamma-SPH ALE Sod Shock Tube Density at t = 0.16 s (Np = 3600, dp = 0.01 m)</text>
+  <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
+  <text x="67" y="394" text-anchor="end" class="tick">0.037</text>
+  <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
+  <text x="67" y="326" text-anchor="end" class="tick">0.248</text>
+  <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
+  <text x="67" y="258" text-anchor="end" class="tick">0.459</text>
+  <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
+  <text x="67" y="190" text-anchor="end" class="tick">0.67</text>
+  <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
+  <text x="67" y="122" text-anchor="end" class="tick">0.881</text>
+  <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
+  <text x="67" y="54" text-anchor="end" class="tick">1.09</text>
+  <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
+  <text x="75" y="408" text-anchor="middle" class="tick">0.105</text>
+  <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
+  <text x="213" y="408" text-anchor="middle" class="tick">0.263</text>
+  <line x1="351" y1="50" x2="351" y2="390" class="grid"/>
+  <text x="351" y="408" text-anchor="middle" class="tick">0.421</text>
+  <line x1="489" y1="50" x2="489" y2="390" class="grid"/>
+  <text x="489" y="408" text-anchor="middle" class="tick">0.579</text>
+  <line x1="627" y1="50" x2="627" y2="390" class="grid"/>
+  <text x="627" y="408" text-anchor="middle" class="tick">0.737</text>
+  <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
+  <text x="765" y="408" text-anchor="middle" class="tick">0.895</text>
+  <path class="corridor-yellow" d="M 75 63.7 L 83.7 63.7 L 92.5 63.7 L 101 63.7 L 110 63.7 L 119 63.7 L 127 63.7 L 136 63.7 L 145 63.7 L 154 63.7 L 162 63.7 L 171 63.7 L 180 63.7 L 189 63.7 L 197 63.7 L 206 63.7 L 215 63.7 L 223 63.7 L 232 63.7 L 241 63.7 L 250 63.7 L 258 70 L 267 84.5 L 276 98.4 L 285 112 L 293 125 L 302 137 L 311 149 L 320 161 L 328 172 L 337 183 L 346 193 L 354 203 L 363 212 L 372 222 L 381 230 L 389 239 L 398 247 L 407 255 L 416 258 L 424 258 L 433 258 L 442 258 L 451 258 L 459 258 L 468 258 L 477 258 L 486 258 L 494 258 L 503 258 L 512 258 L 520 258 L 529 258 L 538 258 L 547 258 L 555 312 L 564 312 L 573 312 L 582 312 L 590 312 L 599 312 L 608 312 L 617 312 L 625 312 L 634 312 L 643 312 L 651 312 L 660 312 L 669 360 L 678 360 L 686 360 L 695 360 L 704 360 L 713 360 L 721 360 L 730 360 L 739 360 L 748 360 L 756 360 L 765 360 L 765 364 L 756 364 L 748 364 L 739 364 L 730 364 L 721 364 L 713 364 L 704 364 L 695 364 L 686 364 L 678 364 L 669 364 L 660 321 L 651 321 L 643 321 L 634 321 L 625 321 L 617 321 L 608 321 L 599 321 L 590 321 L 582 321 L 573 321 L 564 321 L 555 321 L 547 271 L 538 271 L 529 271 L 520 271 L 512 271 L 503 271 L 494 271 L 486 271 L 477 271 L 468 271 L 459 271 L 451 271 L 442 271 L 433 271 L 424 271 L 416 271 L 407 269 L 398 262 L 389 254 L 381 247 L 372 239 L 363 230 L 354 222 L 346 213 L 337 204 L 328 194 L 320 184 L 311 173 L 302 162 L 293 151 L 285 139 L 276 127 L 267 115 L 258 102 L 250 95.9 L 241 95.9 L 232 95.9 L 223 95.9 L 215 95.9 L 206 95.9 L 197 95.9 L 189 95.9 L 180 95.9 L 171 95.9 L 162 95.9 L 154 95.9 L 145 95.9 L 136 95.9 L 127 95.9 L 119 95.9 L 110 95.9 L 101 95.9 L 92.5 95.9 L 83.7 95.9 L 75 95.9 Z"/>
+  <path class="corridor-green" d="M 75 76.6 L 83.7 76.6 L 92.5 76.6 L 101 76.6 L 110 76.6 L 119 76.6 L 127 76.6 L 136 76.6 L 145 76.6 L 154 76.6 L 162 76.6 L 171 76.6 L 180 76.6 L 189 76.6 L 197 76.6 L 206 76.6 L 215 76.6 L 223 76.6 L 232 76.6 L 241 76.6 L 250 76.6 L 258 82.7 L 267 96.5 L 276 110 L 285 123 L 293 135 L 302 147 L 311 159 L 320 170 L 328 181 L 337 191 L 346 201 L 354 210 L 363 220 L 372 228 L 381 237 L 389 245 L 398 253 L 407 260 L 416 263 L 424 263 L 433 263 L 442 263 L 451 263 L 459 263 L 468 263 L 477 263 L 486 263 L 494 263 L 503 263 L 512 263 L 520 263 L 529 263 L 538 263 L 547 263 L 555 316 L 564 316 L 573 316 L 582 316 L 590 316 L 599 316 L 608 316 L 617 316 L 625 316 L 634 316 L 643 316 L 651 316 L 660 316 L 669 361 L 678 361 L 686 361 L 695 361 L 704 361 L 713 361 L 721 361 L 730 361 L 739 361 L 748 361 L 756 361 L 765 361 L 765 362 L 756 362 L 748 362 L 739 362 L 730 362 L 721 362 L 713 362 L 704 362 L 695 362 L 686 362 L 678 362 L 669 362 L 660 317 L 651 317 L 643 317 L 634 317 L 625 317 L 617 317 L 608 317 L 599 317 L 590 317 L 582 317 L 573 317 L 564 317 L 555 317 L 547 266 L 538 266 L 529 266 L 520 266 L 512 266 L 503 266 L 494 266 L 486 266 L 477 266 L 468 266 L 459 266 L 451 266 L 442 266 L 433 266 L 424 266 L 416 266 L 407 263 L 398 256 L 389 248 L 381 240 L 372 232 L 363 223 L 354 214 L 346 205 L 337 195 L 328 185 L 320 175 L 311 164 L 302 152 L 293 141 L 285 128 L 276 116 L 267 103 L 258 89 L 250 83 L 241 83 L 232 83 L 223 83 L 215 83 L 206 83 L 197 83 L 189 83 L 180 83 L 171 83 L 162 83 L 154 83 L 145 83 L 136 83 L 127 83 L 119 83 L 110 83 L 101 83 L 92.5 83 L 83.7 83 L 75 83 Z"/>
+  <path class="exact-curve" d="M 75 79.8 L 83.7 79.8 L 92.5 79.8 L 101 79.8 L 110 79.8 L 119 79.8 L 127 79.8 L 136 79.8 L 145 79.8 L 154 79.8 L 162 79.8 L 171 79.8 L 180 79.8 L 189 79.8 L 197 79.8 L 206 79.8 L 215 79.8 L 223 79.8 L 232 79.8 L 241 79.8 L 250 79.8 L 258 85.8 L 267 99.6 L 276 113 L 285 126 L 293 138 L 302 150 L 311 161 L 320 172 L 328 183 L 337 193 L 346 203 L 354 212 L 363 221 L 372 230 L 381 239 L 389 247 L 398 254 L 407 262 L 416 265 L 424 265 L 433 265 L 442 265 L 451 265 L 459 265 L 468 265 L 477 265 L 486 265 L 494 265 L 503 265 L 512 265 L 520 265 L 529 265 L 538 265 L 547 265 L 555 316 L 564 316 L 573 316 L 582 316 L 590 316 L 599 316 L 608 316 L 617 316 L 625 316 L 634 316 L 643 316 L 651 316 L 660 316 L 669 362 L 678 362 L 686 362 L 695 362 L 704 362 L 713 362 L 721 362 L 730 362 L 739 362 L 748 362 L 756 362 L 765 362 "/>
+  <path class="num-curve" d="M 75 79.8 L 83.7 79.8 L 92.5 79.8 L 101 79.8 L 110 79.8 L 119 79.8 L 127 79.8 L 136 79.8 L 145 79.8 L 154 79.8 L 162 79.8 L 171 79.8 L 180 79.7 L 189 79.5 L 197 79 L 206 78.5 L 215 78.3 L 223 78.6 L 232 80.1 L 241 84.4 L 250 92.1 L 258 102 L 267 113 L 276 124 L 285 135 L 293 141 L 302 148 L 311 163 L 320 183 L 328 191 L 337 203 L 346 214 L 354 220 L 363 229 L 372 231 L 381 237 L 389 238 L 398 241 L 407 241 L 416 243 L 424 243 L 433 243 L 442 243 L 451 242 L 459 241 L 468 249 L 477 250 L 486 257 L 494 256 L 503 254 L 512 253 L 520 253 L 529 253 L 538 294 L 547 308 L 555 319 L 564 324 L 573 323 L 582 321 L 590 321 L 599 321 L 608 321 L 617 321 L 625 321 L 634 321 L 643 322 L 651 322 L 660 326 L 669 334 L 678 352 L 686 359 L 695 361 L 704 362 L 713 362 L 721 362 L 730 362 L 739 362 L 748 362 L 756 362 L 765 362 "/>
+  <circle cx="75" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="83.7" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="92.5" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="101" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="110" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="119" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="127" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="136" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="145" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="154" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="162" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="171" cy="79.8" r="3.5" fill="#f0883e"/>
+  <circle cx="180" cy="79.7" r="3.5" fill="#f0883e"/>
+  <circle cx="189" cy="79.5" r="3.5" fill="#f0883e"/>
+  <circle cx="197" cy="79" r="3.5" fill="#f0883e"/>
+  <circle cx="206" cy="78.5" r="3.5" fill="#f0883e"/>
+  <circle cx="215" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="223" cy="78.6" r="3.5" fill="#f0883e"/>
+  <circle cx="232" cy="80.1" r="3.5" fill="#f0883e"/>
+  <circle cx="241" cy="84.4" r="3.5" fill="#f0883e"/>
+  <circle cx="250" cy="92.1" r="3.5" fill="#f0883e"/>
+  <circle cx="258" cy="102" r="3.5" fill="#f0883e"/>
+  <circle cx="267" cy="113" r="3.5" fill="#f0883e"/>
+  <circle cx="276" cy="124" r="3.5" fill="#f0883e"/>
+  <circle cx="285" cy="135" r="3.5" fill="#f0883e"/>
+  <circle cx="293" cy="141" r="3.5" fill="#f0883e"/>
+  <circle cx="302" cy="148" r="3.5" fill="#f0883e"/>
+  <circle cx="311" cy="163" r="3.5" fill="#f0883e"/>
+  <circle cx="320" cy="183" r="3.5" fill="#f0883e"/>
+  <circle cx="328" cy="191" r="3.5" fill="#f0883e"/>
+  <circle cx="337" cy="203" r="3.5" fill="#f0883e"/>
+  <circle cx="346" cy="214" r="3.5" fill="#f0883e"/>
+  <circle cx="354" cy="220" r="3.5" fill="#f0883e"/>
+  <circle cx="363" cy="229" r="3.5" fill="#f0883e"/>
+  <circle cx="372" cy="231" r="3.5" fill="#f0883e"/>
+  <circle cx="381" cy="237" r="3.5" fill="#f0883e"/>
+  <circle cx="389" cy="238" r="3.5" fill="#f0883e"/>
+  <circle cx="398" cy="241" r="3.5" fill="#f0883e"/>
+  <circle cx="407" cy="241" r="3.5" fill="#f0883e"/>
+  <circle cx="416" cy="243" r="3.5" fill="#f0883e"/>
+  <circle cx="424" cy="243" r="3.5" fill="#f0883e"/>
+  <circle cx="433" cy="243" r="3.5" fill="#f0883e"/>
+  <circle cx="442" cy="243" r="3.5" fill="#f0883e"/>
+  <circle cx="451" cy="242" r="3.5" fill="#f0883e"/>
+  <circle cx="459" cy="241" r="3.5" fill="#f0883e"/>
+  <circle cx="468" cy="249" r="3.5" fill="#f0883e"/>
+  <circle cx="477" cy="250" r="3.5" fill="#f0883e"/>
+  <circle cx="486" cy="257" r="3.5" fill="#f0883e"/>
+  <circle cx="494" cy="256" r="3.5" fill="#f0883e"/>
+  <circle cx="503" cy="254" r="3.5" fill="#f0883e"/>
+  <circle cx="512" cy="253" r="3.5" fill="#f0883e"/>
+  <circle cx="520" cy="253" r="3.5" fill="#f0883e"/>
+  <circle cx="529" cy="253" r="3.5" fill="#f0883e"/>
+  <circle cx="538" cy="294" r="3.5" fill="#f0883e"/>
+  <circle cx="547" cy="308" r="3.5" fill="#f0883e"/>
+  <circle cx="555" cy="319" r="3.5" fill="#f0883e"/>
+  <circle cx="564" cy="324" r="3.5" fill="#f0883e"/>
+  <circle cx="573" cy="323" r="3.5" fill="#f0883e"/>
+  <circle cx="582" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="590" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="599" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="608" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="617" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="625" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="634" cy="321" r="3.5" fill="#f0883e"/>
+  <circle cx="643" cy="322" r="3.5" fill="#f0883e"/>
+  <circle cx="651" cy="322" r="3.5" fill="#f0883e"/>
+  <circle cx="660" cy="326" r="3.5" fill="#f0883e"/>
+  <circle cx="669" cy="334" r="3.5" fill="#f0883e"/>
+  <circle cx="678" cy="352" r="3.5" fill="#f0883e"/>
+  <circle cx="686" cy="359" r="3.5" fill="#f0883e"/>
+  <circle cx="695" cy="361" r="3.5" fill="#f0883e"/>
+  <circle cx="704" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="713" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="721" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="730" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="739" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="748" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="756" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="362" r="3.5" fill="#f0883e"/>
+  <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
+  <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
+  <text x="400" y="435" text-anchor="middle" class="axis-label">Axial Coordinate x (m)</text>
+  <text x="20" y="225" text-anchor="middle" transform="rotate(-90 20 225)" class="axis-label">Density rho (kg/m^3)</text>
+  <rect x="570" y="55" width="195" height="85" fill="#161b22" stroke="#30363d" rx="4"/>
+  <line x1="580" y1="73" x2="605" y2="73" stroke="#58a6ff" stroke-width="2.5"/>
+  <text x="612" y="77" font-size="11">Analytical / Exact</text>
+  <line x1="580" y1="93" x2="605" y2="93" stroke="#f0883e" stroke-width="2.0" stroke-dasharray="4,2"/>
+  <circle cx="592" cy="93" r="3" fill="#f0883e"/>
+  <text x="612" y="97" font-size="11">Numerical Result</text>
+  <rect x="580" y="107" width="25" height="10" fill="rgba(46,160,67,0.5)"/>
+  <text x="612" y="116" font-size="10">Acceptance Corridor ±1%</text>
+  <rect x="580" y="123" width="25" height="10" fill="rgba(210,153,34,0.3)"/>
+  <text x="612" y="132" font-size="10">Tolerance Corridor ±5%</text>
+</svg>

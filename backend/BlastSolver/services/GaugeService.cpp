@@ -907,6 +907,50 @@ void record_gauges_fem_3d(double t) {
     }
 }
 
+void record_gauges_sph_3d(double t) {
+    std::lock_guard<std::mutex> lock(global_gauges_mutex);
+    if (!global_solver_sph_3d || global_gauges.empty() || global_gauges_history.empty()) return;
+
+    const double prev_t = global_gauge_times.empty() ? 0.0 : global_gauge_times.back();
+    const double dt = std::max(0.0, t - prev_t);
+    global_gauge_times.push_back(t);
+
+    const size_t n_g = std::min(global_gauges.size(), global_gauges_history.size());
+    for (size_t h_idx = 0; h_idx < n_g; ++h_idx) {
+        const auto& g = global_gauges[h_idx];
+        const double gx = g.is_3d ? g.x : g.r;
+        const double gy = g.is_3d ? g.y : 0.0;
+        const double gz = g.z;
+
+        const Blast::SPHGaugeSample3D s = global_solver_sph_3d->sampleGauge3D(gx, gy, gz);
+        const double p_val   = s.valid ? s.pressure : 0.0;
+        const double rho_val = s.valid ? s.density : 0.0;
+        const double v_val   = s.valid ? std::sqrt(s.vx*s.vx + s.vy*s.vy + s.vz*s.vz) : 0.0;
+        const double vm_val  = s.valid ? s.von_mises : 0.0;
+        const double ep_val  = s.valid ? s.plastic_strain : 0.0;
+        const double dmg_val = s.valid ? s.damage : 0.0;
+
+        auto& hist = global_gauges_history[h_idx];
+        if (hist.channel_values.size() < 9) hist.channel_values.resize(9);
+        hist.channel_values[0].push_back(static_cast<float>(p_val));
+        hist.channel_values[1].push_back(static_cast<float>(rho_val));
+        hist.channel_values[2].push_back(static_cast<float>(v_val));
+        hist.channel_values[3].push_back(static_cast<float>(vm_val));
+        hist.channel_values[4].push_back(static_cast<float>(ep_val));
+        hist.channel_values[5].push_back(static_cast<float>(dmg_val));
+        hist.channel_values[6].push_back(static_cast<float>(s.valid ? s.temperature : 293.0));
+        hist.channel_values[7].push_back(static_cast<float>(p_val));
+
+        double impulse = 0.0;
+        if (!hist.channel_values[8].empty() && hist.channel_values[7].size() >= 2) {
+            const double prev_imp = hist.channel_values[8].back();
+            const double prev_op  = hist.channel_values[7][hist.channel_values[7].size() - 2];
+            impulse = prev_imp + 0.5 * (prev_op + p_val) * dt;
+        }
+        hist.channel_values[8].push_back(static_cast<float>(impulse));
+    }
+}
+
 void flush_solver_gauges_locked() {
     if (global_gauges.empty()) return;
 

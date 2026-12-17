@@ -309,7 +309,7 @@ export function showModelErrorModal(stateManager: StateManager, modelIds: string
     };
     leftActions.appendChild(copyBtn);
 
-    const solverTypes = new Set(['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain', 'MPMDomain3D', 'MPMDomain2D', 'FEMDomain3D']);
+    const solverTypes = new Set(['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain', 'MPMDomain3D', 'SPHDomain3D', 'MPMDomain2D', 'FEMDomain3D']);
     const latestErrors = effectiveIds.map(id => stateManager.getLatestModelError(id)).filter((e): e is NonNullable<typeof e> => !!e);
     const hasGpuError = latestErrors.some(e => e.errorCode === 'ERR_CUDA_ILLEGAL_ACCESS' || e.errorCode === 'ERR_CUDA_OOM' || e.device === 'cuda');
     const hasStabilityOrGpuError = latestErrors.some(e => e.errorCode === 'ERR_NUMERICAL_INSTABILITY' || e.errorCode === 'ERR_CUDA_ILLEGAL_ACCESS');

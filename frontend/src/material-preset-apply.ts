@@ -26,7 +26,7 @@ import { MPM_MATERIAL_PRESETS } from './mpm-presets.js';
 export const PRESET_NON_PHYSICS_KEYS: ReadonlySet<string> = new Set([
     'reference', 'category', 'provenance', 'test_method', 'description', 'notes', 'tags',
     'material_model', 'material_type', 'preset', 'base_preset', 'composition', 'name', 'color',
-    'transfer_scheme',
+    'transfer_scheme', 'ale_mode_override', 'is_rigid', 'is_fixed',
     'solid_model', 'burn_model', 'product_model',
     'afterburn_provenance',
     'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target',
@@ -99,7 +99,7 @@ export function applyPresetPhysicsToParameters(
     }
 
     for (const [k, v] of Object.entries(presetData)) {
-        if (k === 'reference' || k === 'category' || k === 'transfer_scheme') continue;
+        if (k === 'reference' || k === 'category' || k === 'transfer_scheme' || k === 'ale_mode_override') continue;
         if (PRESET_NON_PHYSICS_KEYS.has(k)) parameters[k] = v;
     }
     return true;
@@ -127,10 +127,37 @@ export function applyNonSolidPresetPhysicsToParameters(
     }
 
     for (const [k, v] of Object.entries(presetData)) {
-        if (k === 'reference' || k === 'category' || k === 'transfer_scheme') continue;
+        if (k === 'reference' || k === 'category' || k === 'transfer_scheme' || k === 'ale_mode_override') continue;
         if (PRESET_NON_PHYSICS_KEYS.has(k)) parameters[k] = v;
     }
     return true;
+}
+
+/** Returns true for 2D/3D particle object node types (MPMObject3D, SPHObject3D, MPMObject2D) that share constitutive presets. */
+export function isParticleObjectPresetTarget(nodeType?: string | null): boolean {
+    return nodeType === 'MPMObject3D' || nodeType === 'SPHObject3D' || nodeType === 'MPMObject2D';
+}
+
+/**
+ * Applies any preset from mpm-presets.ts to a Material, MPMObject3D, SPHObject3D, or MPMObject2D parameter dictionary,
+ * treating SPHObject3D identically to MPMObject3D while preserving per-object geometry and kinematic overrides.
+ */
+export function applyPresetToParticleOrMaterialParameters(
+    nodeType: string,
+    parameters: Record<string, any>,
+    presetName: string,
+    materialBaseline: Readonly<Record<string, any>>
+): boolean {
+    if (nodeType !== 'Material' && !isParticleObjectPresetTarget(nodeType)) {
+        return false;
+    }
+    const presetData = MPM_MATERIAL_PRESETS[presetName] as Record<string, any> | undefined;
+    if (!presetData) return false;
+    const matModel = String(presetData.material_model || parameters['material_model'] || '');
+    if (matModel === 'JWL Detonation Gas' || matModel === 'Ideal Gas' || matModel === 'Ideal Gas Charge') {
+        return applyNonSolidPresetPhysicsToParameters(parameters, presetName);
+    }
+    return applyPresetPhysicsToParameters(parameters, presetName, materialBaseline);
 }
 
 /** Physics keys whose current value differs between two parameter dictionaries (used by tests and the audit tool). */

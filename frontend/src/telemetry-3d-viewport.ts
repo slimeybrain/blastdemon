@@ -1,5 +1,6 @@
-import { STAGE_THEMES, type Node, type Model, type PanelType, type StageThemeId, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { STAGE_THEMES, type Node, type Model, type PanelType, type StageThemeId, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode, isModelSphContext } from './types.js';
 import { StateManager, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, resolveResourcePath, getSliceAxisLabel, getLSDynaDeckMeta, resolveMPMCounts } from './state-manager.js';
+import { computeSPHAutoFitBounds3D, resolveSPHPreviewCellSize, resolveParticlePpc, resolveParticleDistribution } from './particle-seeding.js';
 import {
     COLORMAP_OPTIONS,
     CONTOUR_BAND_PRESETS,
@@ -54,6 +55,7 @@ export class Telemetry3DViewport {
     private stlGeometryHashes: Map<string, string> = new Map();
     /** Signature of the last STL transform set pushed to the worker (forces re-push when live state differs). */
     private lastSTLTransformsSig: string = '';
+    private hadSTLGeometry: boolean = false;
     /** Last seen model status; used to drop cached STL meshes whenever the model is (re)initialized so edited files on disk are re-read. */
     private lastSTLStatusSeen: string = '';
     private lastTelemetryGridKey: string = '';
@@ -165,6 +167,7 @@ export class Telemetry3DViewport {
                 }
             });
         }
+        this.applyColorbarContainerPosition(this.getViewportNode()?.parameters);
     };
 
     private getElId(base: string): string {
@@ -401,7 +404,7 @@ export class Telemetry3DViewport {
                         const zm0 = Number(dm?.parameters?.zmin ?? dm?.parameters?.z_min ?? 0.0);
                         const zm1 = Number(dm?.parameters?.zmax ?? dm?.parameters?.z_max ?? 1.0);
                         workerData.charge = this.resolveRemap3DChargeParams(targetModel, xm0, xm1, ym0, ym1, zm0, zm1);
-                    } else if (['MPMObject3D', 'MPMObject2D', 'MPMDomain3D', 'MPMDomain2D', 'MarineHarbourDomain'].includes(changedNode.type)) {
+                    } else if (['MPMObject3D', 'SPHObject3D', 'MPMObject2D', 'MPMDomain3D', 'SPHDomain3D', 'MPMDomain2D', 'MarineHarbourDomain'].includes(changedNode.type)) {
                         workerData.mpmObjects = this.getDiscoveredMPMObjects(targetModel);
                         const geomNode = (changedNode.parameters?.stl_file || changedNode.parameters?.file_path) ? changedNode : this.getGeometryNode(changedNode.id);
                         if (geomNode) {
@@ -1110,7 +1113,7 @@ export class Telemetry3DViewport {
             const badge = this.container.querySelector('[data-viewport-mpm-badge="true"]');
             const st = this.getTargetModel();
             if (badge && st) {
-                const mpmDomain = st.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                const mpmDomain = st.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'MPMDomain2D');
                 if (mpmDomain) {
                     const mc = resolveMPMCounts(mpmDomain, st as any);
                     const live = mc.liveStats;
@@ -1127,6 +1130,7 @@ export class Telemetry3DViewport {
             if (status === 'UNINITIALIZED' || status === 'INCOMPLETE') {
                 this.resetSimulationData(modelId);
                 this.dispatchFEMObjectsToWorker();
+                this.dispatchMPMObjectsToWorker();
                 this.syncControls(false);
             } else if (status === 'PAUSED' || status === 'INITIALIZED' || status === 'TERMINATED') {
                 if (this.workerTimer) {
@@ -1403,7 +1407,7 @@ export class Telemetry3DViewport {
                                           (objectId !== undefined && !isNaN(Number(objectId)) ? femObjNodes[Math.round(Number(objectId))] : null) ||
                                           femObjNodes[0] ||
                                           targetModel.nodes.find((n: any) => n.type === 'FEMDomain3D') || null;
-                        } else if (objectType === 'MPMObject3D' || objectType === 'MPMObject2D') {
+                        } else if (objectType === 'MPMObject3D' || objectType === 'SPHObject3D' || objectType === 'MPMObject2D') {
                             const discovered = this.getDiscoveredMPMObjects(targetModel);
                             const matchedDisc = discovered.find((d: any) => d.id === objectId) ||
                                                 (objectId !== undefined && !isNaN(Number(objectId)) ? discovered[Math.round(Number(objectId))] : null);
@@ -1412,13 +1416,13 @@ export class Telemetry3DViewport {
                                 matchedChildId = matchedDisc.child_id;
                                 if (matchedDisc.name) pickedLabel = matchedDisc.name;
                             } else {
-                                const mpmObjNodes = targetModel.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                                const mpmObjNodes = targetModel.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                                 matchedNode = targetModel.nodes.find((n: any) => n.id === objectId) ||
                                               (objectId !== undefined && !isNaN(Number(objectId)) ? mpmObjNodes[Math.round(Number(objectId))] : null) ||
-                                              targetModel.nodes.find((n: any) => (n.type === 'MPMObject3D' || n.type === 'MPMObject2D') && String(n.parameters?.object_id) === String(objectId)) ||
+                                              targetModel.nodes.find((n: any) => (isParticleObject3DNode(n.type) || n.type === 'MPMObject2D') && String(n.parameters?.object_id) === String(objectId)) ||
                                               mpmObjNodes[0] ||
                                               targetModel.nodes.find((n: any) => n.type === 'MarineHarbourDomain') ||
-                                              targetModel.nodes.find((n: any) => n.type === 'MPMDomain3D') || null;
+                                              targetModel.nodes.find((n: any) => isParticleDomain3DNode(n.type)) || null;
                             }
                         } else if (objectType === 'STLGeometry') {
                             matchedNode = targetModel.nodes.find((n: any) => n.id === objectId) ||
@@ -1535,13 +1539,13 @@ export class Telemetry3DViewport {
                                   (objectId !== undefined && !isNaN(Number(objectId)) ? femObjNodes[Math.round(Number(objectId))] : null) ||
                                   femObjNodes[0] ||
                                   targetModel.nodes.find((n: any) => n.type === 'FEMDomain3D') || null;
-                } else if (objectType === 'MPMObject3D') {
-                    const mpmObjNodes = targetModel.nodes.filter((n: any) => n.type === 'MPMObject3D');
+                } else if (objectType === 'MPMObject3D' || objectType === 'SPHObject3D') {
+                    const mpmObjNodes = targetModel.nodes.filter((n: any) => isParticleObject3DNode(n.type));
                     matchedNode = targetModel.nodes.find((n: any) => n.id === objectId) ||
                                   (objectId !== undefined && !isNaN(Number(objectId)) ? mpmObjNodes[Math.round(Number(objectId))] : null) ||
-                                  targetModel.nodes.find((n: any) => n.type === 'MPMObject3D' && String(n.parameters?.object_id) === String(objectId)) ||
+                                  targetModel.nodes.find((n: any) => isParticleObject3DNode(n.type) && String(n.parameters?.object_id) === String(objectId)) ||
                                   mpmObjNodes[0] ||
-                                  targetModel.nodes.find((n: any) => n.type === 'MPMDomain3D') || null;
+                                  targetModel.nodes.find((n: any) => isParticleDomain3DNode(n.type)) || null;
                 }
                 else if (objectType === 'STLGeometry') matchedNode = targetModel.nodes.find((n: any) => n.type === 'STLGeometry') || null;
                 else if (objectType === 'PrimitiveGeometry3D' || objectType === 'Obstacle' || objectType === 'Obstacles' || objectType === 'Obstacle3D') {
@@ -2098,7 +2102,7 @@ export class Telemetry3DViewport {
         }, 10);
     }
 
-    private showQuantityPopover(targetEl: HTMLElement, currentQty: string, context: 'cfd' | 'mpm' | 'fem' | 'beam', onSelect: (qty: string) => void) {
+    private getQuantityOptionsForContext(context: 'cfd' | 'mpm' | 'fem' | 'beam'): Array<{ id: string; label: string }> {
         const cfdQuantities = [
             { id: 'pressure', label: '📊 Pressure' },
             { id: 'density', label: '⚖️ Density' },
@@ -2115,6 +2119,7 @@ export class Telemetry3DViewport {
             { id: 'vonMises', label: '🛡️ Von Mises' },
             { id: 'plastic_strain', label: '🔨 Plastic Strain' },
             { id: 'damage', label: '💥 Damage' },
+            { id: 'temperature', label: '🌡️ Temperature' },
             { id: 'cluster_id', label: '🧩 Fragments' },
             { id: 'density', label: '⚖️ Density' },
             { id: 'pressure', label: '📊 Pressure' },
@@ -2139,10 +2144,14 @@ export class Telemetry3DViewport {
             { id: 'damage', label: '💥 Failure / Erosion' }
         ];
 
-        let quantities = cfdQuantities;
-        if (context === 'mpm') quantities = mpmQuantities;
-        else if (context === 'fem') quantities = femQuantities;
-        else if (context === 'beam') quantities = beamQuantities;
+        if (context === 'mpm') return mpmQuantities;
+        if (context === 'fem') return femQuantities;
+        if (context === 'beam') return beamQuantities;
+        return cfdQuantities;
+    }
+
+    private showQuantityPopover(targetEl: HTMLElement, currentQty: string, context: 'cfd' | 'mpm' | 'fem' | 'beam', onSelect: (qty: string) => void) {
+        const quantities = this.getQuantityOptionsForContext(context);
 
         this.showPopover(targetEl, (popover) => {
             const title = document.createElement('div');
@@ -2727,8 +2736,9 @@ export class Telemetry3DViewport {
             sphereRow.style.fontSize = '9px';
             sphereRow.style.color = '#ccc';
 
+            const particlePrefix = isModelSphContext(this.getTargetModel()?.nodes) ? 'γ-SPH' : 'MPM';
             const sphereLabel = document.createElement('span');
-            sphereLabel.textContent = 'MPM Sphere Impostor AO:';
+            sphereLabel.textContent = `${particlePrefix} Sphere Impostor AO:`;
             const sphereCb = document.createElement('input');
             sphereCb.type = 'checkbox';
             sphereCb.checked = curSphereAO;
@@ -2742,7 +2752,7 @@ export class Telemetry3DViewport {
             sphereRow.appendChild(sphereCb);
             popover.appendChild(sphereRow);
 
-            // MPM Particle Render Mode Dropdown
+            // Particle Render Mode Dropdown
             const curRenderMode = p.mpmParticleRenderMode || 'auto';
             const modeRow = document.createElement('div');
             modeRow.style.display = 'flex';
@@ -2751,7 +2761,7 @@ export class Telemetry3DViewport {
             modeRow.style.marginTop = '6px';
 
             const modeLabel = document.createElement('span');
-            modeLabel.textContent = 'MPM Render Mode:';
+            modeLabel.textContent = `${particlePrefix} Render Mode:`;
             modeLabel.style.fontSize = '9px';
             modeLabel.style.color = '#ccc';
 
@@ -4458,21 +4468,120 @@ export class Telemetry3DViewport {
         this.syncControls(true);
     }
 
+    private applyColorbarContainerPosition(params?: Record<string, any> | null, resetDraggedCards: boolean = false) {
+        if (!this.colorbarContainer) return;
+        const rawPos = String(params?.color_bar_position || 'left-top');
+        // Legacy default 'left-center' migrates to 'left-top' so colour bar always sits at top-left unless user explicitly picks another corner
+        const pos = rawPos === 'left-center' ? 'left-top' : rawPos;
+
+        this.colorbarContainer.style.position = 'absolute';
+        this.colorbarContainer.style.zIndex = '12';
+        this.colorbarContainer.style.pointerEvents = 'none';
+        this.colorbarContainer.style.flexWrap = 'wrap';
+        this.colorbarContainer.style.gap = '8px';
+
+        if (resetDraggedCards) {
+            Array.from(this.colorbarContainer.children).forEach((el) => {
+                const c = el as HTMLElement;
+                c.style.position = 'relative';
+                c.style.left = '';
+                c.style.top = '';
+            });
+        }
+
+        const topBarClearance = (this.topControlsBar && this.topControlsBar.offsetHeight > 0)
+            ? (this.topControlsBar.offsetTop + this.topControlsBar.offsetHeight + 10)
+            : 52;
+        const drawerClearance = this.isOpen ? '496px' : '12px';
+
+        if (pos === 'left-middle') {
+            this.colorbarContainer.style.top = '50%';
+            this.colorbarContainer.style.left = '12px';
+            this.colorbarContainer.style.bottom = 'auto';
+            this.colorbarContainer.style.right = 'auto';
+            this.colorbarContainer.style.transform = 'translateY(-50%)';
+            this.colorbarContainer.style.flexDirection = 'column';
+        } else if (pos === 'left-bottom') {
+            this.colorbarContainer.style.bottom = '16px';
+            this.colorbarContainer.style.left = '12px';
+            this.colorbarContainer.style.top = 'auto';
+            this.colorbarContainer.style.right = drawerClearance;
+            this.colorbarContainer.style.transform = 'none';
+            this.colorbarContainer.style.flexDirection = 'row';
+        } else if (pos === 'right-bottom') {
+            this.colorbarContainer.style.bottom = '16px';
+            this.colorbarContainer.style.right = drawerClearance;
+            this.colorbarContainer.style.top = 'auto';
+            this.colorbarContainer.style.left = 'auto';
+            this.colorbarContainer.style.transform = 'none';
+            this.colorbarContainer.style.flexDirection = 'row';
+        } else {
+            // left-top (default): strictly below topControlsBar (Model badge + drawer buttons) and away from right drawer
+            this.colorbarContainer.style.top = `${Math.max(50, topBarClearance)}px`;
+            this.colorbarContainer.style.left = '12px';
+            this.colorbarContainer.style.right = drawerClearance;
+            this.colorbarContainer.style.bottom = 'auto';
+            this.colorbarContainer.style.transform = 'none';
+            this.colorbarContainer.style.flexDirection = 'row';
+        }
+    }
+
+    private isLayerColorbarVisible(params: Record<string, any> | undefined | null, layerKey: string, qty: string): boolean {
+        const p = params || {};
+        const layerMap = p.colorbar_layer_visible;
+        if (layerMap && typeof layerMap === 'object' && layerMap[layerKey] !== undefined) {
+            return Boolean(layerMap[layerKey]);
+        }
+        if (layerKey === 'mpm' && p.mpmParticleShowColorbar !== undefined) {
+            // Legacy default in state-manager was false even when showColorbar on quantity style was true;
+            // only treat explicit layerMap as hiding unless user explicitly toggled it via setLayerColorbarVisible.
+        }
+        if (layerKey === 'fem' && p.femShowColorbar !== undefined && layerMap) return Boolean(p.femShowColorbar);
+        if (layerKey === 'beam' && p.beamShowColorbar !== undefined && layerMap) return Boolean(p.beamShowColorbar);
+        if (layerKey === 'stl' && p.stl_show_colorbar !== undefined && layerMap) return Boolean(p.stl_show_colorbar);
+        if (layerKey === 'obstacles' && p.obstacles_show_colorbar !== undefined && layerMap) return Boolean(p.obstacles_show_colorbar);
+        const style = getQuantityStyle(p, qty);
+        return style.showColorbar !== false;
+    }
+
+    private setLayerColorbarVisible(layerKey: string, visible: boolean): void {
+        const vp = this.getViewportNode();
+        if (!vp) return;
+        const p = vp.parameters || {};
+        const nextLayerMap: Record<string, boolean> = {
+            ...(p.colorbar_layer_visible && typeof p.colorbar_layer_visible === 'object' ? p.colorbar_layer_visible : {}),
+            [layerKey]: visible
+        };
+        const updates: Record<string, any> = {
+            colorbar_layer_visible: nextLayerMap
+        };
+        if (layerKey === 'mpm') updates.mpmParticleShowColorbar = visible;
+        else if (layerKey === 'fem') updates.femShowColorbar = visible;
+        else if (layerKey === 'beam') updates.beamShowColorbar = visible;
+        else if (layerKey === 'stl') updates.stl_show_colorbar = visible;
+        else if (layerKey === 'obstacles') updates.obstacles_show_colorbar = visible;
+        else if (layerKey.startsWith('slice-')) {
+            const idx = parseInt(layerKey.slice('slice-'.length), 10);
+            if (!isNaN(idx) && Array.isArray(p.slices) && p.slices[idx]) {
+                const nextSlices = [...p.slices];
+                nextSlices[idx] = { ...nextSlices[idx], show_colorbar: visible };
+                updates.slices = nextSlices;
+            }
+        }
+        this.stateManager.updateNodeParametersInPlace(vp.id, updates);
+        const updatedVp = this.getViewportNode() || vp;
+        this.syncColorbarOverlay(updatedVp);
+        this.scheduleSyncControls(false);
+    }
+
     private buildColorbarContainer() {
         if (this.colorbarContainer) return;
         const container = document.createElement('div');
         container.id = this.getElId('viewport-colorbars-container');
         container.className = 'viewport-colorbars-container';
-        container.style.position = 'absolute';
-        container.style.top = '36px';
-        container.style.left = '10px';
-        container.style.zIndex = '1000';
         container.style.display = 'flex';
-        container.style.flexDirection = 'row';
-        container.style.flexWrap = 'wrap';
-        container.style.gap = '8px';
-        container.style.pointerEvents = 'none';
         this.colorbarContainer = container;
+        this.applyColorbarContainerPosition(this.getViewportNode()?.parameters);
         this.container.appendChild(container);
     }
 
@@ -4626,6 +4735,7 @@ export class Telemetry3DViewport {
 
     private showColorbarSettingsPopover(targetEl: HTMLElement, spec: {
         quantity: string;
+        domain?: 'cfd' | 'mpm' | 'fem' | 'beam';
         colormap: string;
         autoScale: boolean;
         logScale: boolean;
@@ -4635,6 +4745,8 @@ export class Telemetry3DViewport {
         onToggleAuto: () => void;
         onToggleLog: () => void;
         onSelectColormap: (cmap: string) => void;
+        onSelectQuantityValue?: (qty: string) => void;
+        onSetPosition?: (pos: string) => void;
         onSetContourLevels?: (levels: number) => void;
         onToggleSmooth?: (smooth: boolean) => void;
         onToggleInterpolate?: (interpolate: boolean) => void;
@@ -4642,7 +4754,90 @@ export class Telemetry3DViewport {
         const normCurrent = normalizeColormapId(spec.colormap);
 
         this.showPopover(targetEl, (popover) => {
-            popover.style.minWidth = '165px';
+            popover.style.minWidth = '175px';
+
+            if (spec.onSelectQuantityValue) {
+                const qtyRow = document.createElement('div');
+                qtyRow.style.display = 'flex';
+                qtyRow.style.flexDirection = 'column';
+                qtyRow.style.gap = '3px';
+                qtyRow.style.marginBottom = '6px';
+                qtyRow.style.paddingBottom = '6px';
+                qtyRow.style.borderBottom = '1px solid rgba(255,255,255,0.1)';
+
+                const qtyHdr = document.createElement('div');
+                qtyHdr.textContent = 'Plotting Variable';
+                qtyHdr.style.fontWeight = 'bold';
+                qtyHdr.style.color = '#00adff';
+                qtyHdr.style.fontSize = '8.5px';
+                qtyHdr.style.textTransform = 'uppercase';
+                qtyRow.appendChild(qtyHdr);
+
+                const qtySel = document.createElement('select');
+                this.applySelectStyle(qtySel);
+                qtySel.style.width = '100%';
+                qtySel.style.fontSize = '9.5px';
+                const opts = this.getQuantityOptionsForContext(spec.domain || 'cfd');
+                const curCanon = canonicalizeQuantity(spec.quantity);
+                opts.forEach(o => {
+                    const opt = document.createElement('option');
+                    opt.value = o.id;
+                    opt.textContent = o.label;
+                    if (canonicalizeQuantity(o.id) === curCanon) opt.selected = true;
+                    qtySel.appendChild(opt);
+                });
+                qtySel.onchange = (e) => {
+                    e.stopPropagation();
+                    spec.onSelectQuantityValue!(qtySel.value);
+                    this.closePopover();
+                };
+                qtyRow.appendChild(qtySel);
+                popover.appendChild(qtyRow);
+            }
+
+            if (spec.onSetPosition) {
+                const posRow = document.createElement('div');
+                posRow.style.display = 'flex';
+                posRow.style.alignItems = 'center';
+                posRow.style.justifyContent = 'space-between';
+                posRow.style.gap = '6px';
+                posRow.style.marginBottom = '6px';
+                posRow.style.paddingBottom = '6px';
+                posRow.style.borderBottom = '1px solid rgba(255,255,255,0.1)';
+
+                const posLbl = document.createElement('span');
+                posLbl.textContent = 'Position:';
+                posLbl.style.fontSize = '8.5px';
+                posLbl.style.color = '#94a3b8';
+                posLbl.style.fontWeight = 'bold';
+                posRow.appendChild(posLbl);
+
+                const posSel = document.createElement('select');
+                this.applySelectStyle(posSel);
+                posSel.style.fontSize = '8.5px';
+                posSel.style.width = '98px';
+                const rawCurPos = String(this.getViewportNode()?.parameters?.color_bar_position || 'left-top');
+                const curPos = rawCurPos === 'left-center' ? 'left-top' : rawCurPos;
+                [
+                    { id: 'left-top', label: 'Top Left' },
+                    { id: 'left-middle', label: 'Left Middle' },
+                    { id: 'left-bottom', label: 'Bottom Left' },
+                    { id: 'right-bottom', label: 'Bottom Right' }
+                ].forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.label;
+                    if (p.id === curPos) opt.selected = true;
+                    posSel.appendChild(opt);
+                });
+                posSel.onchange = (e) => {
+                    e.stopPropagation();
+                    spec.onSetPosition!(posSel.value);
+                    this.closePopover();
+                };
+                posRow.appendChild(posSel);
+                popover.appendChild(posRow);
+            }
 
             const togglesGrid = document.createElement('div');
             togglesGrid.style.display = 'grid';
@@ -4770,6 +4965,7 @@ export class Telemetry3DViewport {
         title: string;
         tooltip?: string;
         quantity: string;
+        domain?: 'cfd' | 'mpm' | 'fem' | 'beam';
         colormap: string;
         autoScale: boolean;
         logScale: boolean;
@@ -4784,6 +4980,8 @@ export class Telemetry3DViewport {
         onSelectColormap: (cmap: string) => void;
         onSetMinMax: (min: number, max: number) => void;
         onSelectQuantity: (anchorEl: HTMLElement) => void;
+        onSelectQuantityValue?: (qty: string) => void;
+        onSetPosition?: (pos: string) => void;
         onSetContourLevels?: (levels: number) => void;
         onToggleSmooth?: (smooth: boolean) => void;
         onToggleInterpolate?: (interpolate: boolean) => void;
@@ -4838,8 +5036,12 @@ export class Telemetry3DViewport {
         titleSpan.style.fontSize = '8.5px';
         titleSpan.style.letterSpacing = '0.2px';
         titleSpan.style.whiteSpace = 'nowrap';
-        titleSpan.textContent = spec.title;
+        titleSpan.style.padding = '1px 3px';
+        titleSpan.style.borderRadius = '3px';
+        titleSpan.textContent = `${spec.title} ▾`;
         titleSpan.title = spec.tooltip || `${spec.title} (Click to change quantity)`;
+        titleSpan.onmouseenter = () => { titleSpan.style.background = 'rgba(56, 189, 248, 0.16)'; };
+        titleSpan.onmouseleave = () => { titleSpan.style.background = 'transparent'; };
         titleSpan.onclick = (e) => {
             e.stopPropagation();
             spec.onSelectQuantity(titleSpan);
@@ -4945,6 +5147,7 @@ export class Telemetry3DViewport {
         title: string;
         tooltip?: string;
         quantity: string;
+        domain?: 'cfd' | 'mpm' | 'fem' | 'beam';
         colormap: string;
         autoScale: boolean;
         logScale: boolean;
@@ -4959,13 +5162,15 @@ export class Telemetry3DViewport {
         onSelectColormap: (cmap: string) => void;
         onSetMinMax: (min: number, max: number) => void;
         onSelectQuantity: (anchorEl: HTMLElement) => void;
+        onSelectQuantityValue?: (qty: string) => void;
+        onSetPosition?: (pos: string) => void;
         onSetContourLevels?: (levels: number) => void;
         onToggleSmooth?: (smooth: boolean) => void;
         onToggleInterpolate?: (interpolate: boolean) => void;
     }) {
         const titleSpan = card.querySelector('.viewport-colorbar-title') as HTMLElement;
         if (titleSpan) {
-            titleSpan.textContent = spec.title;
+            titleSpan.textContent = `${spec.title} ▾`;
             titleSpan.title = spec.tooltip || `${spec.title} (Click to change quantity)`;
             titleSpan.onclick = (e) => {
                 e.stopPropagation();
@@ -5151,29 +5356,35 @@ export class Telemetry3DViewport {
             return `${label}${unit}`;
         };
 
+        this.applyColorbarContainerPosition(params);
+
         interface QtyGroup {
+            key: string;
             qty: string;
             rawQty: string;
             domain: 'cfd' | 'mpm' | 'fem' | 'beam';
-            sources: Array<{ type: 'slice' | 'obstacles' | 'stl' | 'mpm' | 'fem' | 'beam'; sliceIdx?: number; label: string }>;
+            sources: Array<{ type: 'slice' | 'obstacles' | 'stl' | 'mpm' | 'fem' | 'beam'; layerKey: string; sliceIdx?: number; label: string }>;
             style: QuantityContourStyle;
             hasEmpiricalRange: boolean;
             empiricalMin: number;
             empiricalMax: number;
         }
 
-        const groupsByQty = new Map<string, QtyGroup>();
+        const groupsByKey = new Map<string, QtyGroup>();
 
         const addSourceToGroup = (
             rawQty: string,
             domain: 'cfd' | 'mpm' | 'fem' | 'beam',
-            source: { type: 'slice' | 'obstacles' | 'stl' | 'mpm' | 'fem' | 'beam'; sliceIdx?: number; label: string },
+            source: { type: 'slice' | 'obstacles' | 'stl' | 'mpm' | 'fem' | 'beam'; layerKey: string; sliceIdx?: number; label: string },
             empiricalRange?: { min: number; max: number } | null
         ) => {
             const qty = canonicalizeQuantity(rawQty);
-            let grp = groupsByQty.get(qty);
+            if (!this.isLayerColorbarVisible(params, source.layerKey, qty)) return;
+            const groupKey = `${domain}:${qty}`;
+            let grp = groupsByKey.get(groupKey);
             if (!grp) {
                 grp = {
+                    key: groupKey,
                     qty,
                     rawQty,
                     domain,
@@ -5183,7 +5394,7 @@ export class Telemetry3DViewport {
                     empiricalMin: Infinity,
                     empiricalMax: -Infinity
                 };
-                groupsByQty.set(qty, grp);
+                groupsByKey.set(groupKey, grp);
             }
             grp.sources.push(source);
             if (empiricalRange && isFinite(empiricalRange.min) && isFinite(empiricalRange.max) && empiricalRange.max > empiricalRange.min) {
@@ -5196,9 +5407,7 @@ export class Telemetry3DViewport {
         const activeModel = this.getTargetModel() || this.stateManager.getActiveModel();
         const modelNodes = activeModel?.nodes || [];
         const hasCFD = modelNodes.some((n: any) =>
-            ['CFDSolver3D', 'CFDSolver2D', 'MarineHarbourDomain'].includes(n.type) ||
-            isDomainMesh3DNode(n.type) ||
-            n.type === 'DomainMesh'
+            ['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain'].includes(n.type)
         );
         const hasObstacles = modelNodes.some((n: any) =>
             ['ObstacleDomain3D', 'CSGObstacle3D', 'ObstacleBox3D', 'ObstacleCylinder3D', 'ObstacleSphere3D', 'Obstacle3D', 'ImmersedObstacle', 'Obstacle'].includes(n.type) &&
@@ -5206,53 +5415,54 @@ export class Telemetry3DViewport {
         ) || Boolean(this.latestObstaclesRange);
         const hasSTL = this.getAllSTLGeometryNodes(activeModel).some(e => e.transform?.visible !== false) || Boolean(this.latestSTLRange);
         const hasMPM = Boolean(
-            modelNodes.some((n: any) => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n))) ||
+            modelNodes.some((n: any) => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n))) ||
             this.latestMPMRange
         );
         const discoveredFEM = this.getDiscoveredFEMParts();
         const hasSolidFEM = discoveredFEM.some(p => !p.isLine && p.visible !== false) || Boolean(this.latestFEMRange);
         const hasBeamFEM = discoveredFEM.some(p => p.isLine && p.visible !== false) || Boolean(this.latestBeamRange);
 
-        // 1. Visible Slices
+        // 1. Visible CFD Slices (only when a CFD solver is present)
         const slices = params.slices || [];
-        if (params.show_slices !== false && (hasCFD || slices.length > 0)) {
+        if (hasCFD && params.show_slices !== false && slices.length > 0) {
             slices.forEach((slice: any, idx: number) => {
                 if (slice.enabled !== false) {
                     const rawQty = slice.quantities?.[0] || 'pressure';
                     const emp = (this.latestSliceRanges && this.latestSliceRanges[idx]) ? this.latestSliceRanges[idx] : this.latestEmpiricalRange;
-                    addSourceToGroup(rawQty, 'cfd', { type: 'slice', sliceIdx: idx, label: `Slice #${idx + 1}` }, emp);
+                    addSourceToGroup(rawQty, 'cfd', { type: 'slice', layerKey: `slice-${idx}`, sliceIdx: idx, label: `Slice #${idx + 1}` }, emp);
                 }
             });
         }
 
-        // 2. Visible Obstacles
-        if (hasObstacles && params.show_obstacles !== false && params.obstacles_solid !== false) {
+        // 2. Visible CFD Obstacles (only when a CFD solver is present)
+        if (hasCFD && hasObstacles && params.show_obstacles !== false && params.obstacles_solid !== false) {
             const rawQty = params.obstacles_quantity || 'pressure';
-            addSourceToGroup(rawQty, 'cfd', { type: 'obstacles', label: 'Obstacles' }, this.latestObstaclesRange);
+            addSourceToGroup(rawQty, 'cfd', { type: 'obstacles', layerKey: 'obstacles', label: 'Obstacles' }, this.latestObstaclesRange);
         }
 
-        // 3. Visible STL Mesh Results
-        if (hasSTL && params.show_stl !== false && params.stl_show_results !== false) {
+        // 3. Visible CFD STL Mesh Results (only when a CFD solver is present)
+        if (hasCFD && hasSTL && params.show_stl !== false && params.stl_show_results !== false) {
             const rawQty = params.stl_quantity || 'pressure';
-            addSourceToGroup(rawQty, 'cfd', { type: 'stl', label: 'STL' }, this.latestSTLRange);
+            addSourceToGroup(rawQty, 'cfd', { type: 'stl', layerKey: 'stl', label: 'STL' }, this.latestSTLRange);
         }
 
-        // 4. Visible MPM Particles
+        // 4. Visible MPM / γ-SPH Particles
         if (hasMPM && params.showMPMParticles !== false) {
             const rawQty = params.mpmParticleQuantity || 'vonMises';
-            addSourceToGroup(rawQty, 'mpm', { type: 'mpm', label: 'MPM' }, this.latestMPMRange);
+            const pLabel = isModelSphContext(modelNodes) ? 'γ-SPH' : 'MPM';
+            addSourceToGroup(rawQty, 'mpm', { type: 'mpm', layerKey: 'mpm', label: pLabel }, this.latestMPMRange);
         }
 
         // 5. Visible Solid FEM Mesh Results
         if (hasSolidFEM && params.showFEMMesh !== false && params.femResults !== false) {
             const rawQty = params.femQuantity || 'vonMises';
-            addSourceToGroup(rawQty, 'fem', { type: 'fem', label: 'FEM' }, this.latestFEMRange);
+            addSourceToGroup(rawQty, 'fem', { type: 'fem', layerKey: 'fem', label: 'FEM' }, this.latestFEMRange);
         }
 
         // 6. Visible Beams / 1D Elements
         if (hasBeamFEM && params.showBeams !== false && params.showRebar !== false && params.femResults !== false) {
             const rawQty = params.beamQuantity || 'plasticStrain';
-            addSourceToGroup(rawQty, 'beam', { type: 'beam', label: 'Beams (1D)' }, this.latestBeamRange);
+            addSourceToGroup(rawQty, 'beam', { type: 'beam', layerKey: 'beam', label: 'Beams (1D)' }, this.latestBeamRange);
         }
 
         const specs: Array<{
@@ -5260,6 +5470,7 @@ export class Telemetry3DViewport {
             title: string;
             tooltip: string;
             quantity: string;
+            domain: 'cfd' | 'mpm' | 'fem' | 'beam';
             colormap: string;
             autoScale: boolean;
             logScale: boolean;
@@ -5274,15 +5485,16 @@ export class Telemetry3DViewport {
             onSelectColormap: (cmap: string) => void;
             onSetMinMax: (min: number, max: number) => void;
             onSelectQuantity: (anchorEl: HTMLElement) => void;
+            onSelectQuantityValue: (newQ: string) => void;
+            onSetPosition: (pos: string) => void;
             onSetContourLevels?: (levels: number) => void;
             onToggleSmooth?: (smooth: boolean) => void;
             onToggleInterpolate?: (interpolate: boolean) => void;
         }> = [];
 
-        groupsByQty.forEach((grp) => {
+        groupsByKey.forEach((grp) => {
             const qty = grp.qty;
             const style = grp.style;
-            if (style.showColorbar === false) return;
 
             let minVal = style.minVal;
             let maxVal = style.maxVal;
@@ -5302,13 +5514,65 @@ export class Telemetry3DViewport {
 
             const title = formatUnifiedCbTitle(qty);
             const activeLabels = grp.sources.map(s => s.label).join(', ');
-            const tooltip = `${title} — Active on: ${activeLabels} (Click to switch quantity)`;
+            const tooltip = `${title} — Active on: ${activeLabels} (Click to switch variable)`;
+
+            const applySelectedQuantity = (newQ: string) => {
+                const cNewQ = canonicalizeQuantity(newQ);
+                const currentSlices = params.slices ? [...params.slices] : [];
+                let slicesChanged = false;
+                const vpUpdates: any = {};
+                const workerUpdates: any = {};
+
+                for (const src of grp.sources) {
+                    if (src.type === 'slice' && src.sliceIdx !== undefined && currentSlices[src.sliceIdx]) {
+                        currentSlices[src.sliceIdx] = {
+                            ...currentSlices[src.sliceIdx],
+                            quantities: [cNewQ]
+                        };
+                        slicesChanged = true;
+                    } else if (src.type === 'obstacles') {
+                        vpUpdates.obstacles_quantity = cNewQ;
+                        workerUpdates.obstaclesQuantity = cNewQ;
+                    } else if (src.type === 'stl') {
+                        vpUpdates.stl_quantity = cNewQ;
+                        workerUpdates.stlQuantity = cNewQ;
+                    } else if (src.type === 'mpm') {
+                        vpUpdates.mpmParticleQuantity = cNewQ;
+                        workerUpdates.mpmParticleQuantity = cNewQ;
+                    } else if (src.type === 'fem') {
+                        const femQ = cNewQ === 'plastic_strain' ? 'plasticStrain' : cNewQ;
+                        vpUpdates.femQuantity = femQ;
+                        workerUpdates.femQuantity = femQ;
+                    } else if (src.type === 'beam') {
+                        const beamQ = cNewQ === 'plastic_strain' ? 'plasticStrain' : cNewQ;
+                        vpUpdates.beamQuantity = beamQ;
+                        workerUpdates.beamQuantity = beamQ;
+                    }
+                }
+
+                if (slicesChanged) {
+                    vpUpdates.slices = currentSlices;
+                    this.updateSlices(currentSlices);
+                }
+                if (Object.keys(vpUpdates).length > 0 && vpNode?.id) {
+                    this.stateManager.updateNodeParametersInPlace(vpNode.id, vpUpdates);
+                }
+                for (const src of grp.sources) {
+                    this.setLayerColorbarVisible(src.layerKey, true);
+                }
+                const updatedVp = this.getViewportNode();
+                workerUpdates.quantityStyles = buildAllQuantityStylesMap(updatedVp?.parameters || { ...params, ...vpUpdates });
+                this.worker.postMessage({ type: 'setConfig', data: workerUpdates });
+                this.sendView3DConfig();
+                this.syncControls(false);
+            };
 
             specs.push({
-                id: `qty-${qty}`,
+                id: `qty-${grp.domain}-${qty}`,
                 title,
                 tooltip,
                 quantity: qty,
+                domain: grp.domain,
                 colormap: style.colormap,
                 autoScale: style.autoScale,
                 logScale: style.logScale,
@@ -5318,7 +5582,9 @@ export class Telemetry3DViewport {
                 smoothContours: style.smoothContours,
                 interpolate: style.interpolate,
                 onToggleOff: () => {
-                    this.setQuantityShowColorbar(qty, false);
+                    for (const src of grp.sources) {
+                        this.setLayerColorbarVisible(src.layerKey, false);
+                    }
                 },
                 onToggleAuto: () => {
                     this.setQuantityAutoScale(qty, !style.autoScale);
@@ -5342,53 +5608,16 @@ export class Telemetry3DViewport {
                     this.setQuantityInterpolate(qty, interp);
                 },
                 onSelectQuantity: (anchorEl: HTMLElement) => {
-                    this.showQuantityPopover(anchorEl, qty, grp.domain, (newQ) => {
-                        const cNewQ = canonicalizeQuantity(newQ);
-                        const currentSlices = params.slices ? [...params.slices] : [];
-                        let slicesChanged = false;
-                        const vpUpdates: any = {};
-                        const workerUpdates: any = {};
-
-                        for (const src of grp.sources) {
-                            if (src.type === 'slice' && src.sliceIdx !== undefined && currentSlices[src.sliceIdx]) {
-                                currentSlices[src.sliceIdx] = {
-                                    ...currentSlices[src.sliceIdx],
-                                    quantities: [cNewQ]
-                                };
-                                slicesChanged = true;
-                            } else if (src.type === 'obstacles') {
-                                vpUpdates.obstacles_quantity = cNewQ;
-                                workerUpdates.obstaclesQuantity = cNewQ;
-                            } else if (src.type === 'stl') {
-                                vpUpdates.stl_quantity = cNewQ;
-                                workerUpdates.stlQuantity = cNewQ;
-                            } else if (src.type === 'mpm') {
-                                vpUpdates.mpmParticleQuantity = cNewQ;
-                                workerUpdates.mpmParticleQuantity = cNewQ;
-                            } else if (src.type === 'fem') {
-                                vpUpdates.femQuantity = cNewQ;
-                                workerUpdates.femQuantity = cNewQ;
-                            } else if (src.type === 'beam') {
-                                vpUpdates.beamQuantity = cNewQ;
-                                workerUpdates.beamQuantity = cNewQ;
-                            }
-                        }
-
-                        if (slicesChanged) {
-                            vpUpdates.slices = currentSlices;
-                            this.updateSlices(currentSlices);
-                        }
-                        if (Object.keys(vpUpdates).length > 0) {
-                            this.stateManager.updateNodeParametersInPlace(vpNode.id, vpUpdates);
-                        }
-                        // Ensure the newly selected quantity's Colour Bar is visible without altering its range/colormap
-                        this.setQuantityShowColorbar(cNewQ, true);
-                        const updatedVp = this.getViewportNode();
-                        workerUpdates.quantityStyles = buildAllQuantityStylesMap(updatedVp?.parameters || { ...params, ...vpUpdates });
-                        this.worker.postMessage({ type: 'setConfig', data: workerUpdates });
-                        this.sendView3DConfig();
-                        this.syncControls(false);
-                    });
+                    this.showQuantityPopover(anchorEl, qty, grp.domain, applySelectedQuantity);
+                },
+                onSelectQuantityValue: applySelectedQuantity,
+                onSetPosition: (newPos: string) => {
+                    if (vpNode?.id) {
+                        this.stateManager.updateNodeParametersInPlace(vpNode.id, { color_bar_position: newPos });
+                    }
+                    const updatedVp = this.getViewportNode();
+                    this.applyColorbarContainerPosition(updatedVp?.parameters || { ...params, color_bar_position: newPos }, true);
+                    this.syncColorbarOverlay(updatedVp || { parameters: { ...params, color_bar_position: newPos } });
                 }
             });
         });
@@ -5426,8 +5655,25 @@ export class Telemetry3DViewport {
         }
         const state = this.getTargetModel();
         if (state) {
+            const sphDomain = state.nodes.find(n => n.type === 'SPHDomain3D');
             const mpmMesh = state.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
-            const mpmDomain = state.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain');
+            const mpmDomain = state.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'MarineHarbourDomain');
+            const mpmObjects = state.nodes.filter(n => isParticleObject3DNode(n.type));
+            let maxPpc = Number(mpmDomain?.parameters['nearfield_ppc'] ?? mpmDomain?.parameters['ppc'] ?? mpmMesh?.parameters['ppc'] ?? 8);
+            for (const obj of mpmObjects) {
+                if (obj.parameters['ppc'] != null && Number(obj.parameters['ppc']) > 0) {
+                    maxPpc = Math.max(maxPpc, Number(obj.parameters['ppc']));
+                }
+            }
+            if (sphDomain && !mpmMesh) {
+                const dpExplicit = Number(sphDomain.parameters?.['particle_spacing'] ?? 0);
+                if (Number.isFinite(dpExplicit) && dpExplicit > 0) {
+                    return dpExplicit * 0.8;
+                }
+                const cellDx = resolveSPHPreviewCellSize(sphDomain.parameters, maxPpc);
+                const pPerDimSph = Math.max(1, Math.round(Math.cbrt(maxPpc)));
+                return (cellDx / pPerDimSph) * 0.8;
+            }
             const xmin = Number(mpmMesh?.parameters['xmin'] ?? mpmMesh?.parameters['x_min'] ?? 0);
             const xmax = Number(mpmMesh?.parameters['xmax'] ?? mpmMesh?.parameters['x_max'] ?? 1);
             const nx = Number(mpmMesh?.parameters['nx'] ?? 0);
@@ -5437,17 +5683,34 @@ export class Telemetry3DViewport {
             } else {
                 cellSize = Number(mpmMesh?.parameters['cell_size'] ?? mpmMesh?.parameters['dx'] ?? 0.001);
             }
-            const mpmObjects = state.nodes.filter(n => n.type === 'MPMObject3D');
-            let maxPpc = Number(mpmDomain?.parameters['nearfield_ppc'] ?? mpmDomain?.parameters['ppc'] ?? mpmMesh?.parameters['ppc'] ?? 8);
-            for (const obj of mpmObjects) {
-                if (obj.parameters['ppc'] != null) {
-                    maxPpc = Math.max(maxPpc, Number(obj.parameters['ppc']));
-                }
+            if (sphDomain && Number(sphDomain.parameters?.['particle_spacing'] ?? 0) > 0) {
+                return Number(sphDomain.parameters['particle_spacing']) * 0.8;
             }
             const pPerDim = Math.max(1, Math.round(Math.cbrt(maxPpc)));
             return (cellSize / pPerDim) * 0.8;
         }
         return 0.0005;
+    }
+
+    private buildParticleLayerLabelHtml(): string {
+        const state = this.getTargetModel();
+        let particleCountText = '';
+        const isSphSolver = isModelSphContext(state?.nodes);
+        if (state) {
+            const mpmDomain = state.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'MPMDomain2D');
+            if (mpmDomain) {
+                const mc = resolveMPMCounts(mpmDomain, state as any);
+                const live = mc.liveStats;
+                const totalPts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
+                const vramMB = (live && live.vramTotalMB > 0) ? live.vramTotalMB : (mc.estTotalVramMB ?? mc.totalVramMB ?? 0);
+                if ((mc.objCount ?? 0) > 0 || totalPts > 0) {
+                    const vramStr = vramMB >= 1024 ? `${(vramMB / 1024).toFixed(2)}GB` : `${vramMB.toFixed(1)}MB`;
+                    const tag = (live && live.activeParticles > 0) ? 'LIVE' : 'est';
+                    particleCountText = `<span data-viewport-mpm-badge="true" style="font-size: 8px; color: #4ec9b0; font-weight: normal; margin-left: 4px;">(${totalPts.toLocaleString()} pts ${tag} | ${vramStr} VRAM)</span>`;
+                }
+            }
+        }
+        return `🔮 <b>${isSphSolver ? 'γ-SPH Particles' : 'MPM Particles'}</b>${particleCountText}`;
     }
 
     private buildMPMParticlesTableRow(parent: HTMLElement) {
@@ -5476,26 +5739,11 @@ export class Telemetry3DViewport {
         tdVis.appendChild(showCb);
         tr.appendChild(tdVis);
 
-        // Col 2: Layer Title
+        // Col 2: Layer Title (dynamically refreshed in syncControls)
         const tdLayer = document.createElement('td');
+        tdLayer.id = this.getElId('viewport-mpm-particles-label');
         tdLayer.style.padding = '3px 4px';
-        const state = this.getTargetModel();
-        let particleCountText = '';
-        if (state) {
-            const mpmDomain = state.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
-            if (mpmDomain) {
-                const mc = resolveMPMCounts(mpmDomain, state as any);
-                const live = mc.liveStats;
-                const totalPts = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
-                const vramMB = (live && live.vramTotalMB > 0) ? live.vramTotalMB : (mc.estTotalVramMB ?? mc.totalVramMB ?? 0);
-                if ((mc.objCount ?? 0) > 0 || totalPts > 0) {
-                    const vramStr = vramMB >= 1024 ? `${(vramMB / 1024).toFixed(2)}GB` : `${vramMB.toFixed(1)}MB`;
-                    const tag = (live && live.activeParticles > 0) ? 'LIVE' : 'est';
-                    particleCountText = `<span data-viewport-mpm-badge="true" style="font-size: 8px; color: #4ec9b0; font-weight: normal; margin-left: 4px;">(${totalPts.toLocaleString()} pts ${tag} | ${vramStr} VRAM)</span>`;
-                }
-            }
-        }
-        tdLayer.innerHTML = `🔮 <b>MPM Particles</b>${particleCountText}`;
+        tdLayer.innerHTML = this.buildParticleLayerLabelHtml();
         tr.appendChild(tdLayer);
 
         // Col 3, 4: Empty SOL / LINES
@@ -6220,7 +6468,7 @@ export class Telemetry3DViewport {
             if (!node && targetModel) {
                 const has3D = targetModel.nodes.some(n => 
                     isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || 
-                    n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || 
+                    isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || 
                     n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || 
                     n.type === 'STLGeometry'
                 );
@@ -6255,7 +6503,7 @@ export class Telemetry3DViewport {
         const state = this.stateManager.getCurrentState();
         const nodes = state?.nodes || [];
         const hasFEM = nodes.some(n => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMFSICoupler3D' || n.type === 'MarineHarbourDomain');
-        const hasMPM = nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
+        const hasMPM = nodes.some(n => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
         const hasCFD = nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D' || n.type === 'MarineHarbourDomain');
         const slices = vpNode?.parameters?.slices || [];
         const anySliceEnabled = slices.some((s: any) => s.enabled !== false);
@@ -6598,7 +6846,7 @@ export class Telemetry3DViewport {
         if (!targetModel) return null;
 
         const solverNode = this.getSolverNode();
-        if (solverNode && (solverNode.type === 'CFDSolver3D' || solverNode.type === 'MPMDomain3D' || solverNode.type === 'FEMDomain3D' || solverNode.type === 'MarineHarbourDomain')) {
+        if (solverNode && (solverNode.type === 'CFDSolver3D' || isParticleDomain3DNode(solverNode.type) || solverNode.type === 'FEMDomain3D' || solverNode.type === 'MarineHarbourDomain')) {
             const connToSolver = targetModel.connections.find((c: any) => c.toNode === solverNode.id && c.toPort === 'mesh');
             if (connToSolver) {
                 const currNode = targetModel.nodes.find((n: any) => n.id === connToSolver.fromNode);
@@ -6615,7 +6863,7 @@ export class Telemetry3DViewport {
         if (explicitMesh) return explicitMesh;
 
         // Fallback: check if domain node has explicit spatial parameters
-        const mpmDomain = targetModel.nodes.find((n: any) => n.type === 'MPMDomain3D');
+        const mpmDomain = targetModel.nodes.find((n: any) => isParticleDomain3DNode(n.type));
         if (mpmDomain && mpmDomain.parameters?.xmin !== undefined && mpmDomain.parameters?.xmax !== undefined) return mpmDomain;
         const femDomain = targetModel.nodes.find((n: any) => n.type === 'FEMDomain3D');
         if (femDomain && femDomain.parameters?.xmin !== undefined && femDomain.parameters?.xmax !== undefined) return femDomain;
@@ -6677,7 +6925,7 @@ export class Telemetry3DViewport {
                 }
             }
         }
-        return targetModel.nodes.find((n: any) => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D' || n.type === 'MarineHarbourDomain') || null;
+        return targetModel.nodes.find((n: any) => n.type === 'CFDSolver3D' || isParticleDomain3DNode(n.type) || n.type === 'FEMDomain3D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D' || n.type === 'MarineHarbourDomain') || null;
     }
 
     private addSlice() {
@@ -6962,7 +7210,12 @@ export class Telemetry3DViewport {
         if (showGaugesCb && document.activeElement !== showGaugesCb) showGaugesCb.checked = showGauges;
         this.syncToggleBtnState(document.getElementById(this.getElId('viewport-gauge-solid-btn')), gaugeSolid);
 
-        // MPM Particles Table Row Sync
+        // MPM / γ-SPH Particles Table Row Sync
+        const mpmLabelTd = document.getElementById(this.getElId('viewport-mpm-particles-label'));
+        if (mpmLabelTd) {
+            const nextHtml = this.buildParticleLayerLabelHtml();
+            if (mpmLabelTd.innerHTML !== nextHtml) mpmLabelTd.innerHTML = nextHtml;
+        }
         const mpmShowCb = document.getElementById(this.getElId('viewport-mpm-particles-cb')) as HTMLInputElement;
         if (mpmShowCb && document.activeElement !== mpmShowCb) mpmShowCb.checked = vpNode.parameters.showMPMParticles !== false;
         this.syncToggleBtnState(document.getElementById(this.getElId('viewport-mpm-cb-btn')), mpmStyle.showColorbar);
@@ -7027,9 +7280,12 @@ export class Telemetry3DViewport {
             // Use model-scoped solver/domain nodes to avoid bleeding from other models
             const solverNode3D = this.getSolverNode();
             const domainMesh3DNode = this.getMeshNode();
-            let domainMesh3D: any = (domainMesh3DNode && (isDomainMesh3DNode(domainMesh3DNode.type) || domainMesh3DNode.type === 'MarineHarbourDomain' || domainMesh3DNode.type === 'MPMDomain3D' || domainMesh3DNode.type === 'FEMDomain3D')) ? domainMesh3DNode : null;
-            if (!domainMesh3D && solverNode3D && (solverNode3D.type === 'MarineHarbourDomain' || solverNode3D.type === 'MPMDomain3D' || solverNode3D.type === 'FEMDomain3D')) {
-                domainMesh3D = solverNode3D;
+            const sphDomainNode = modelState?.nodes.find((n: any) => n.type === 'SPHDomain3D') || null;
+            let domainMesh3D: any = (domainMesh3DNode && (isDomainMesh3DNode(domainMesh3DNode.type) || domainMesh3DNode.type === 'MarineHarbourDomain' || isParticleDomain3DNode(domainMesh3DNode.type) || domainMesh3DNode.type === 'FEMDomain3D')) ? domainMesh3DNode : null;
+            if (!domainMesh3D && solverNode3D && (solverNode3D.type === 'MarineHarbourDomain' || isParticleDomain3DNode(solverNode3D.type) || solverNode3D.type === 'FEMDomain3D')) {
+                if (solverNode3D.parameters?.xmin !== undefined && solverNode3D.parameters?.xmax !== undefined) {
+                    domainMesh3D = solverNode3D;
+                }
             }
             let xmin = Number(domainMesh3D?.parameters.xmin ?? domainMesh3D?.parameters.x_min ?? 0.0);
             let xmax = Number(domainMesh3D?.parameters.xmax ?? domainMesh3D?.parameters.x_max ?? 1.0);
@@ -7038,6 +7294,14 @@ export class Telemetry3DViewport {
             let zmin = Number(domainMesh3D?.parameters.zmin ?? domainMesh3D?.parameters.z_min ?? 0.0);
             let zmax = Number(domainMesh3D?.parameters.zmax ?? domainMesh3D?.parameters.z_max ?? 1.0);
             let cellSize = Number(domainMesh3D?.parameters.cell_size ?? domainMesh3D?.parameters.dx ?? 0.01);
+            if (!domainMesh3D && sphDomainNode && modelState) {
+                const sphObjs = modelState.nodes.filter((n: any) => isParticleObject3DNode(n.type));
+                const autoSph = computeSPHAutoFitBounds3D(sphDomainNode.parameters, sphObjs);
+                xmin = autoSph.xmin; xmax = autoSph.xmax;
+                ymin = autoSph.ymin; ymax = autoSph.ymax;
+                zmin = autoSph.zmin; zmax = autoSph.zmax;
+                cellSize = autoSph.dx;
+            }
             let nx = Number(domainMesh3D?.parameters.nx ?? Math.max(1, Math.round((xmax - xmin) / cellSize)));
             let ny = Number(domainMesh3D?.parameters.ny ?? Math.max(1, Math.round((ymax - ymin) / cellSize)));
             let nz = Number(domainMesh3D?.parameters.nz ?? Math.max(1, Math.round((zmax - zmin) / cellSize)));
@@ -7252,9 +7516,9 @@ export class Telemetry3DViewport {
                     stlTransforms: allStlEntries.map(e => e.transform),
                     submeshes: submeshes,
                     ppc: (() => {
-                        const objPpc = Number(modelState?.nodes.find((n: any) => n.type === 'MPMObject3D')?.parameters['ppc'] ?? 0);
+                        const objPpc = Number(modelState?.nodes.find((n: any) => isParticleObject3DNode(n.type))?.parameters['ppc'] ?? 0);
                         if (Number.isFinite(objPpc) && objPpc >= 1) return objPpc;
-                        const domNode = modelState?.nodes.find((n: any) => n.type === 'MPMDomain3D' || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain');
+                        const domNode = modelState?.nodes.find((n: any) => isParticleDomain3DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain');
                         return Number(domNode?.parameters['nearfield_ppc'] ?? domNode?.parameters['ppc'] ?? 8);
                     })(),
                     showMPMParticles: vpNode.parameters.showMPMParticles !== false,
@@ -7367,6 +7631,13 @@ export class Telemetry3DViewport {
             }
         }
         if (allStlEntries.length > 0) {
+            this.hadSTLGeometry = true;
+            const activeIdSet = new Set(allStlEntries.map(e => e.node.id));
+            for (const oldId of Array.from(this.stlGeometryHashes.keys())) {
+                if (!activeIdSet.has(oldId)) {
+                    this.stlGeometryHashes.delete(oldId);
+                }
+            }
             for (const entry of allStlEntries) {
                 const resolvedPath = resolveResourcePath(entry.filePath, curModel?.filename);
                 const entryHash = entry.node.id + '_' + resolvedPath + '_' + (entry.node.parameters.geometry_hash || '');
@@ -7391,18 +7662,22 @@ export class Telemetry3DViewport {
                     }
                 }
             }
-            // Always reconcile worker transforms with the live state (position/scale/rotation),
-            // independent of which edit path changed them.
+            // Always reconcile worker transforms and active node IDs with the live state
             const liveTransforms = allStlEntries.map(e => e.transform);
-            const tSig = JSON.stringify(liveTransforms);
+            const activeIds = allStlEntries.map(e => e.node.id);
+            const tSig = JSON.stringify({ liveTransforms, activeIds });
             if (tSig !== this.lastSTLTransformsSig) {
                 this.lastSTLTransformsSig = tSig;
-                this.queueWorkerConfig({ stlTransforms: liveTransforms });
+                this.queueWorkerConfig({ stlTransforms: liveTransforms, activeSTLNodeIds: activeIds });
             }
         } else if (!geomNode || geomNode.type !== 'PrimitiveGeometry3D') {
-            if (this.currentGeometryHash !== '') {
+            if (this.hadSTLGeometry || this.currentGeometryHash !== '' || this.stlGeometryHashes.size > 0) {
+                this.hadSTLGeometry = false;
                 this.currentGeometryHash = '';
+                this.stlGeometryHashes.clear();
+                this.lastSTLTransformsSig = '';
                 this.worker.postMessage({ type: 'setSTLGeometry', data: { vertices: null } });
+                this.queueWorkerConfig({ activeSTLNodeIds: [] });
             }
         }
         // Re-render static component rows below slices so popovers and buttons update instantly
@@ -7741,8 +8016,9 @@ export class Telemetry3DViewport {
             const targetModel = this.getCurrentModel();
             if (targetModel) {
                 const femObjNodes = targetModel.nodes.filter((n: any) => n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D');
-                const mpmObjNodes = targetModel.nodes.filter((n: any) => n.type === 'MPMObject3D');
-                const mpmDomain = targetModel.nodes.find((n: any) => n.type === 'MPMDomain3D');
+                const mpmObjNodes = targetModel.nodes.filter((n: any) => isParticleObject3DNode(n.type));
+                const mpmDomain = targetModel.nodes.find((n: any) => isParticleDomain3DNode(n.type));
+                const sphDomain = targetModel.nodes.find((n: any) => n.type === 'SPHDomain3D');
                 const marineDomain = targetModel.nodes.find((n: any) => n.type === 'MarineHarbourDomain');
                 if (marineDomain) {
                     if (marineDomain.parameters?.cell_size) cellSize = Number(marineDomain.parameters.cell_size);
@@ -7757,10 +8033,19 @@ export class Telemetry3DViewport {
                         dimY = ymax - ymin;
                         dimZ = zmax - zmin;
                     }
+                } else if (sphDomain && !mpmDomain?.parameters?.cell_size) {
+                    const autoSph = computeSPHAutoFitBounds3D(sphDomain.parameters, mpmObjNodes);
+                    cellSize = autoSph.dx;
+                    xmin = autoSph.xmin; xmax = autoSph.xmax;
+                    ymin = autoSph.ymin; ymax = autoSph.ymax;
+                    zmin = autoSph.zmin; zmax = autoSph.zmax;
+                    dimX = xmax - xmin;
+                    dimY = ymax - ymin;
+                    dimZ = zmax - zmin;
                 } else if (mpmDomain && mpmDomain.parameters?.cell_size) {
                     cellSize = Number(mpmDomain.parameters.cell_size);
                 }
-                if (!marineDomain && mpmDomain && mpmDomain.parameters?.xmin !== undefined && mpmDomain.parameters?.xmax !== undefined) {
+                if (!marineDomain && !sphDomain && mpmDomain && mpmDomain.parameters?.xmin !== undefined && mpmDomain.parameters?.xmax !== undefined) {
                     xmin = Number(mpmDomain.parameters.xmin);
                     xmax = Number(mpmDomain.parameters.xmax);
                     ymin = Number(mpmDomain.parameters.ymin ?? 0.0);
@@ -7770,7 +8055,7 @@ export class Telemetry3DViewport {
                     dimX = xmax - xmin;
                     dimY = ymax - ymin;
                     dimZ = zmax - zmin;
-                } else if (femObjNodes.length > 0 || mpmObjNodes.length > 0) {
+                } else if (!sphDomain && (femObjNodes.length > 0 || mpmObjNodes.length > 0)) {
                     let minX = Infinity, maxX = -Infinity;
                     let minY = Infinity, maxY = -Infinity;
                     let minZ = Infinity, maxZ = -Infinity;
@@ -7986,7 +8271,7 @@ export class Telemetry3DViewport {
         if (model) {
             const hasFEM = model.nodes.some((n: any) => n.type === 'FEMDomain3D');
             const hasCFD = model.nodes.some((n: any) => n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
-            const hasMPM = model.nodes.some((n: any) => n.type === 'MPMDomain3D' || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
+            const hasMPM = model.nodes.some((n: any) => isParticleDomain3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
             return hasFEM && !hasCFD && !hasMPM;
         }
         return false;
@@ -8445,7 +8730,7 @@ export class Telemetry3DViewport {
             const t = n.type as string;
             return (
                 isDedicatedSTLNode(n) ||
-                ((t === 'MPMObject3D' || t === 'MPMObject2D') && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file || n.parameters?.file_path)) ||
+                ((isParticleObject3DNode(t) || t === 'MPMObject2D') && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file || n.parameters?.file_path)) ||
                 ((t === 'FEMObject3D' || t === 'LSDynaImporter3D' || t === 'FEMDomain3D') && (n.parameters?.shape_type === 'STL' || n.parameters?.mesh_source === 'STL Tetrahedral Mesher' || n.parameters?.stl_file || n.parameters?.file_path)) ||
                 (t === 'Obstacle3D' && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file))
             );
@@ -8508,9 +8793,9 @@ export class Telemetry3DViewport {
                 node_id: n.id,
                 stl_file: filePath,
                 origin_mode: n.parameters.origin_mode || 'CAD Origin',
-                scale_x: Number(n.parameters.scale_x ?? 1.0),
-                scale_y: Number(n.parameters.scale_y ?? 1.0),
-                scale_z: Number(n.parameters.scale_z ?? 1.0),
+                scale_x: Number(n.parameters.scale_x ?? n.parameters.scale_factor ?? 1.0),
+                scale_y: Number(n.parameters.scale_y ?? n.parameters.scale_factor ?? 1.0),
+                scale_z: Number(n.parameters.scale_z ?? n.parameters.scale_factor ?? 1.0),
                 pos_x: Number(n.parameters.pos_x ?? n.parameters.x ?? 0.0),
                 pos_y: Number(n.parameters.pos_y ?? n.parameters.y ?? 0.0),
                 pos_z: Number(n.parameters.pos_z ?? n.parameters.z ?? 0.0),
@@ -8572,7 +8857,7 @@ export class Telemetry3DViewport {
                 t === 'CADImporter3D' ||
                 t === 'CADDomain3D' ||
                 t === 'PrimitiveGeometry3D' ||
-                ((t === 'MPMObject3D' || t === 'MPMObject2D') && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file || n.parameters?.file_path)) ||
+                ((isParticleObject3DNode(t) || t === 'MPMObject2D') && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file || n.parameters?.file_path)) ||
                 ((t === 'FEMObject3D' || t === 'LSDynaImporter3D' || t === 'FEMDomain3D') && (n.parameters?.shape_type === 'STL' || n.parameters?.mesh_source === 'STL Tetrahedral Mesher' || n.parameters?.stl_file || n.parameters?.file_path)) ||
                 (t === 'Obstacle3D' && (n.parameters?.shape_type === 'STL' || n.parameters?.stl_file))
             );
@@ -8885,7 +9170,8 @@ export class Telemetry3DViewport {
             if (myModelId && myModelId !== modelId) return;
         }
         if (meshId && meshId !== 'default') {
-            this.cachedSTLs.set(meshId, { vertices });
+            const prev = this.cachedSTLs.get(meshId);
+            this.cachedSTLs.set(meshId, { vertices, flags: prev?.flags ?? null });
         }
         this.cachedSTL = { vertices, meshId };
         if (this.debugOverlay) {
@@ -9288,15 +9574,16 @@ export class Telemetry3DViewport {
     public getDiscoveredMPMObjects(targetModel?: any): any[] {
         const model = targetModel || this.getTargetModel();
         if (!model) return [];
-        const allMpmNodes = model.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D') || [];
-        const mpmDomain = model.nodes.find((n: any) => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+        const allMpmNodes = model.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D') || [];
+        const mpmDomain = model.nodes.find((n: any) => isParticleDomain3DNode(n.type) || n.type === 'MPMDomain2D');
+        const linkedMesh = model.nodes.find((n: any) => isDomainMesh3DNode(n.type));
         const isDomainVis = !mpmDomain || (mpmDomain.parameters?.visible !== false && !mpmDomain.parameters?.hidden && mpmDomain.parameters?.showMPMParticles !== false);
         let orderedMpmNodes: any[] = [];
         if (mpmDomain && Array.isArray(model.connections)) {
             const connected = model.connections
-                .filter((c: any) => c.toNode === mpmDomain.id && (c.toPort === 'objects' || c.toPort === 'mpm_objects' || c.toPort === 'in'))
+                .filter((c: any) => c.toNode === mpmDomain.id && (c.toPort === 'objects' || c.toPort === 'mpm_objects' || c.toPort === 'sph_objects' || c.toPort === 'parts' || c.toPort === 'in'))
                 .map((c: any) => model.nodes.find((n: any) => n.id === c.fromNode))
-                .filter((n: any) => n && (n.type === 'MPMObject3D' || n.type === 'MPMObject2D'));
+                .filter((n: any) => n && (isParticleObject3DNode(n.type) || n.type === 'MPMObject2D'));
             const seen = new Set<string>();
             for (const n of connected) {
                 if (!seen.has(n.id)) {
@@ -9315,37 +9602,82 @@ export class Telemetry3DViewport {
         }
         const mpmObjects: any[] = orderedMpmNodes.map((n: any, idx: number) => {
             const geom = this.extractObjectGeometryData(n);
-            const isSTL = (geom?.shape_type === 'STL' || n.parameters?.shape_type === 'STL');
-            const isCADOrigin = (geom?.origin_mode === 'CAD Origin' || n.parameters?.origin_mode === 'CAD Origin' || !n.parameters?.origin_mode);
-            const defPos = (isSTL && isCADOrigin) ? 0.0 : 0.5;
+            const stlConn = (model.connections || []).find((c: any) =>
+                (c.toNode === n.id && (c.toPort === 'stl' || c.toPort === 'geometry' || c.toPort === 'cad')) ||
+                (c.fromNode === n.id && (c.fromPort === 'stl' || c.fromPort === 'geometry' || c.fromPort === 'cad'))
+            );
+            const connectedStlNode = stlConn
+                ? model.nodes.find((other: any) => other.id === (stlConn.toNode === n.id ? stlConn.fromNode : stlConn.toNode) &&
+                    ['STLGeometry', 'STLGeometry3D', 'CADImporter3D', 'CADDomain3D'].includes(other.type))
+                : null;
+            const stlP = connectedStlNode?.parameters;
+            const isSTL = Boolean(connectedStlNode) || (geom?.shape_type === 'STL' || n.parameters?.shape_type === 'STL');
+            const effOriginMode = stlP?.origin_mode || geom?.origin_mode || n.parameters?.origin_mode || 'CAD Origin';
+            const isCADOrigin = (effOriginMode === 'CAD Origin');
+            const defPos = (isSTL && isCADOrigin) ? 0.0 : (n.type === 'SPHObject3D' ? 0.0 : 0.5);
+            const effPosX = stlP ? Number(stlP.pos_x ?? stlP.x ?? defPos) : (geom?.pos_x ?? defPos);
+            const effPosY = stlP ? Number(stlP.pos_y ?? stlP.y ?? defPos) : (geom?.pos_y ?? defPos);
+            const effPosZ = stlP ? Number(stlP.pos_z ?? stlP.z ?? defPos) : (geom?.pos_z ?? defPos);
+            const effScaleX = stlP ? Number(stlP.scale_x ?? stlP.scale_factor ?? 1.0) : (geom?.scale_x ?? 1.0);
+            const effScaleY = stlP ? Number(stlP.scale_y ?? stlP.scale_factor ?? 1.0) : (geom?.scale_y ?? 1.0);
+            const effScaleZ = stlP ? Number(stlP.scale_z ?? stlP.scale_factor ?? 1.0) : (geom?.scale_z ?? 1.0);
+            const effRotX = stlP ? Number(stlP.rot_x ?? 0.0) : (geom?.rot_x ?? 0.0);
+            const effRotY = stlP ? Number(stlP.rot_y ?? 0.0) : (geom?.rot_y ?? 0.0);
+            const effRotZ = stlP ? Number(stlP.rot_z ?? 0.0) : (geom?.rot_z ?? 0.0);
+            const effStlFile = stlP ? (stlP.stl_file || stlP.file_path || '') : (geom?.stl_file || n.parameters?.stl_file || '');
             const isVisible = isDomainVis && (n.parameters?.visible !== false && !n.parameters?.hidden) && (n.parameters?.showMPMParticles !== false);
             const isStlVis = (n.parameters?.visible !== false && !n.parameters?.hidden) && (n.parameters?.show_stl !== false);
+            const effPpc = resolveParticlePpc(n.parameters?.ppc, mpmDomain?.parameters?.ppc, n.type === 'MPMObject2D').ppc;
+            let effDist = 'Cartesian';
+            try {
+                effDist = resolveParticleDistribution(n.parameters?.particle_distribution, mpmDomain?.parameters?.particle_distribution).distribution;
+            } catch {
+                effDist = 'Cartesian';
+            }
+            let objParticleSpacing = 0;
+            if (mpmDomain?.type === 'SPHDomain3D') {
+                if (linkedMesh && Number(linkedMesh.parameters?.cell_size) > 0) {
+                    objParticleSpacing = Number(linkedMesh.parameters.cell_size) / Math.cbrt(Math.max(1, effPpc));
+                } else {
+                    const domDp = Number(mpmDomain.parameters?.particle_spacing ?? 0);
+                    const previewCellDx = resolveSPHPreviewCellSize(mpmDomain.parameters, effPpc);
+                    objParticleSpacing = (Number.isFinite(domDp) && domDp > 0) ? domDp : (previewCellDx / Math.cbrt(Math.max(1, effPpc)));
+                }
+            }
             return {
                 id: n.id,
                 node_id: n.id,
+                stl_node_id: connectedStlNode?.id || undefined,
+                node_type: n.type,
+                solver_type: mpmDomain?.type || '',
+                name: n.parameters?.name || n.id,
                 object_id: idx + 1,
-                shape: geom?.shape || (isSTL ? 'STL' : 'Box'),
-                shape_type: geom?.shape_type || (isSTL ? 'STL' : 'Box'),
-                pos_x: geom?.pos_x ?? defPos,
-                pos_y: geom?.pos_y ?? defPos,
-                pos_z: geom?.pos_z ?? defPos,
-                x: geom?.pos_x ?? defPos,
-                y: geom?.pos_y ?? defPos,
-                z: geom?.pos_z ?? defPos,
+                ppc: effPpc,
+                particle_spacing: objParticleSpacing,
+                particle_distribution: effDist,
+                preview_particles: mpmDomain?.type === 'SPHDomain3D' || n.type === 'SPHObject3D',
+                shape: connectedStlNode ? 'STL' : (geom?.shape || (isSTL ? 'STL' : 'Box')),
+                shape_type: connectedStlNode ? 'STL' : (geom?.shape_type || (isSTL ? 'STL' : 'Box')),
+                pos_x: effPosX,
+                pos_y: effPosY,
+                pos_z: effPosZ,
+                x: effPosX,
+                y: effPosY,
+                z: effPosZ,
                 size_x: geom?.size_x ?? 0.2,
                 size_y: geom?.size_y ?? 0.2,
                 size_z: geom?.size_z ?? 0.2,
                 radius: geom?.radius ?? 0.1,
                 inner_radius: geom?.inner_radius ?? 0.0,
                 height: geom?.height ?? 0.2,
-                scale_x: geom?.scale_x ?? 1.0,
-                scale_y: geom?.scale_y ?? 1.0,
-                scale_z: geom?.scale_z ?? 1.0,
-                rot_x: geom?.rot_x ?? 0.0,
-                rot_y: geom?.rot_y ?? 0.0,
-                rot_z: geom?.rot_z ?? 0.0,
-                origin_mode: geom?.origin_mode || n.parameters?.origin_mode || 'CAD Origin',
-                stl_file: geom?.stl_file || n.parameters?.stl_file || '',
+                scale_x: effScaleX,
+                scale_y: effScaleY,
+                scale_z: effScaleZ,
+                rot_x: effRotX,
+                rot_y: effRotY,
+                rot_z: effRotZ,
+                origin_mode: effOriginMode,
+                stl_file: effStlFile,
                 show_stl: isStlVis,
                 visible: isVisible,
                 hidden: !isVisible
@@ -9821,6 +10153,7 @@ export class Telemetry3DViewport {
                 btn.classList.toggle('is-active', this.isOpen && this.activeDrawerTab === m.tab);
             }
         });
+        this.applyColorbarContainerPosition(this.getViewportNode()?.parameters);
     }
 
     public toggleDrawerTab(tab: 'parts' | 'matrix' | 'colorbars' | 'view') {
@@ -10290,19 +10623,52 @@ export class Telemetry3DViewport {
         };
         actionsRow.appendChild(hideAllBtn);
 
+        const posSel = document.createElement('select');
+        this.applySelectStyle(posSel);
+        posSel.style.fontSize = '8.5px';
+        posSel.style.padding = '1px 4px';
+        posSel.title = 'Colour bar dock position in 3D viewport';
+        const rawCurPos = String(params.color_bar_position || 'left-top');
+        const curPos = rawCurPos === 'left-center' ? 'left-top' : rawCurPos;
+        [
+            { id: 'left-top', label: 'Pos: Top Left' },
+            { id: 'left-middle', label: 'Pos: Left Middle' },
+            { id: 'left-bottom', label: 'Pos: Bottom Left' },
+            { id: 'right-bottom', label: 'Pos: Bottom Right' }
+        ].forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = p.label;
+            if (p.id === curPos) opt.selected = true;
+            posSel.appendChild(opt);
+        });
+        posSel.onchange = () => {
+            this.stateManager.updateNodeParametersInPlace(vpNode.id, { color_bar_position: posSel.value });
+            const updatedVp = this.getViewportNode() || vpNode;
+            this.applyColorbarContainerPosition(updatedVp.parameters, true);
+            this.syncColorbarOverlay(updatedVp);
+        };
+        actionsRow.appendChild(posSel);
+
         headerCard.appendChild(actionsRow);
         parent.appendChild(headerCard);
 
-        // 2. Individual Colorbar Rows
+        // 2. Individual Colorbar Rows (strictly filtered to layers present in active model, independent per-layer visibility)
         const list = document.createElement('div');
         list.style.display = 'flex';
         list.style.flexDirection = 'column';
         list.style.gap = '6px';
 
-        const renderItem = (name: string, rawQty: string, onSelectQty?: (q: string) => void) => {
+        const renderItem = (
+            layerKey: string,
+            name: string,
+            rawQty: string,
+            domain: 'cfd' | 'mpm' | 'fem' | 'beam',
+            onSelectQty: (q: string) => void
+        ) => {
             const qty = canonicalizeQuantity(rawQty);
             const style = getQuantityStyle(params, qty);
-            const isShown = style.showColorbar !== false;
+            const isShown = this.isLayerColorbarVisible(params, layerKey, qty);
             const cmap = style.colormap;
             const autoScale = style.autoScale;
             const logScale = style.logScale;
@@ -10322,7 +10688,7 @@ export class Telemetry3DViewport {
             card.style.flexDirection = 'column';
             card.style.gap = '5px';
 
-            // Row 1: Checkbox, Name, Badges (Auto, Log, Cont/Banded, Smooth/Cell)
+            // Row 1: Checkbox (per-layer, no cross-linking), Name, Badges (Auto, Log, Cont/Banded, Smooth/Cell)
             const r1 = document.createElement('div');
             r1.style.display = 'flex';
             r1.style.alignItems = 'center';
@@ -10338,7 +10704,7 @@ export class Telemetry3DViewport {
             cb.checked = isShown;
             cb.style.cursor = 'pointer';
             cb.onchange = () => {
-                this.setQuantityShowColorbar(qty, cb.checked);
+                this.setLayerColorbarVisible(layerKey, cb.checked);
                 this.renderDrawerContent();
             };
             left.appendChild(cb);
@@ -10421,17 +10787,35 @@ export class Telemetry3DViewport {
             r1.appendChild(badges);
             card.appendChild(r1);
 
-            // Row 2: Colormap Selector & Min / Max inputs
+            // Row 2: Variable Selector, Colormap Selector & Min / Max inputs
             const r2 = document.createElement('div');
             r2.style.display = 'flex';
             r2.style.alignItems = 'center';
             r2.style.justifyContent = 'space-between';
-            r2.style.gap = '6px';
+            r2.style.gap = '4px';
+
+            const qtySelect = document.createElement('select');
+            this.applySelectStyle(qtySelect);
+            qtySelect.style.width = '102px';
+            qtySelect.style.fontSize = '8.5px';
+            qtySelect.title = 'Plotting variable for this layer';
+            this.getQuantityOptionsForContext(domain).forEach(optDef => {
+                const opt = document.createElement('option');
+                opt.value = optDef.id;
+                opt.textContent = optDef.label;
+                if (canonicalizeQuantity(optDef.id) === qty) opt.selected = true;
+                qtySelect.appendChild(opt);
+            });
+            qtySelect.onchange = () => {
+                onSelectQty(qtySelect.value);
+                this.renderDrawerContent();
+            };
+            r2.appendChild(qtySelect);
 
             const cmapSelect = document.createElement('select');
             this.applySelectStyle(cmapSelect);
-            cmapSelect.style.width = '90px';
-            cmapSelect.style.fontSize = '9px';
+            cmapSelect.style.width = '78px';
+            cmapSelect.style.fontSize = '8.5px';
             COLORMAP_OPTIONS.forEach(optDef => {
                 const opt = document.createElement('option');
                 opt.value = optDef.id;
@@ -10448,13 +10832,13 @@ export class Telemetry3DViewport {
             const minMaxGroup = document.createElement('div');
             minMaxGroup.style.display = 'flex';
             minMaxGroup.style.alignItems = 'center';
-            minMaxGroup.style.gap = '3px';
+            minMaxGroup.style.gap = '2px';
 
             const minIn = document.createElement('input');
             minIn.type = 'text';
             minIn.value = this.formatRangeValue(minVal, Math.abs(maxVal - minVal));
-            minIn.style.width = '54px';
-            minIn.style.fontSize = '8.5px';
+            minIn.style.width = '46px';
+            minIn.style.fontSize = '8px';
             minIn.style.background = 'rgba(0,0,0,0.4)';
             minIn.style.border = '1px solid rgba(255,255,255,0.15)';
             minIn.style.borderRadius = '2px';
@@ -10473,15 +10857,15 @@ export class Telemetry3DViewport {
 
             const toSpan = document.createElement('span');
             toSpan.style.color = '#64748b';
-            toSpan.style.fontSize = '8.5px';
+            toSpan.style.fontSize = '8px';
             toSpan.textContent = '→';
             minMaxGroup.appendChild(toSpan);
 
             const maxIn = document.createElement('input');
             maxIn.type = 'text';
             maxIn.value = this.formatRangeValue(maxVal, Math.abs(maxVal - minVal));
-            maxIn.style.width = '54px';
-            maxIn.style.fontSize = '8.5px';
+            maxIn.style.width = '46px';
+            maxIn.style.fontSize = '8px';
             maxIn.style.background = 'rgba(0,0,0,0.4)';
             maxIn.style.border = '1px solid rgba(255,255,255,0.15)';
             maxIn.style.borderRadius = '2px';
@@ -10504,34 +10888,85 @@ export class Telemetry3DViewport {
             list.appendChild(card);
         };
 
-        // Render CFD Slices
-        const slices = params.slices || [];
-        slices.forEach((s: any, idx: number) => {
-            const qty = canonicalizeQuantity(s.quantities?.[0] || 'pressure');
-            renderItem(`🥞 Slice #${idx + 1} (${qty})`, qty, (q) => {
-                this.updateSliceProperty(idx, { quantities: [q] });
+        const activeModel = this.getTargetModel() || this.stateManager.getActiveModel();
+        const modelNodes = activeModel?.nodes || [];
+        const hasCFD = modelNodes.some((n: any) =>
+            ['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MarineHarbourDomain'].includes(n.type)
+        );
+        const hasMPM = Boolean(
+            modelNodes.some((n: any) => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n))) ||
+            this.latestMPMRange
+        );
+        const discoveredFEM = this.getDiscoveredFEMParts();
+        const hasSolidFEM = discoveredFEM.some(p => !p.isLine && p.visible !== false) || Boolean(this.latestFEMRange);
+        const hasBeamFEM = discoveredFEM.some(p => p.isLine && p.visible !== false) || Boolean(this.latestBeamRange);
+        const hasObstacles = modelNodes.some((n: any) =>
+            ['ObstacleDomain3D', 'CSGObstacle3D', 'ObstacleBox3D', 'ObstacleCylinder3D', 'ObstacleSphere3D', 'Obstacle3D', 'ImmersedObstacle', 'Obstacle'].includes(n.type) &&
+            n.parameters?.visible !== false && !n.parameters?.hidden
+        ) || Boolean(this.latestObstaclesRange);
+        const hasSTL = this.getAllSTLGeometryNodes(activeModel).some(e => e.transform?.visible !== false) || Boolean(this.latestSTLRange);
+
+        // Render CFD Slices (only when CFD solver exists)
+        if (hasCFD) {
+            const slices = params.slices || [];
+            slices.forEach((s: any, idx: number) => {
+                const qty = canonicalizeQuantity(s.quantities?.[0] || 'pressure');
+                renderItem(`slice-${idx}`, `🥞 Slice #${idx + 1}`, qty, 'cfd', (q) => {
+                    this.updateSliceProperty(idx, { quantities: [canonicalizeQuantity(q)] });
+                });
             });
-        });
+        }
 
-        // Render FEM Mesh
-        const femQty = canonicalizeQuantity(params.femQuantity || 'vonMises');
-        renderItem(`🏗️ FEM Solid Mesh (${femQty})`, femQty);
+        // Render MPM / γ-SPH Particles (only when particle solver/objects exist)
+        if (hasMPM) {
+            const mpmQty = canonicalizeQuantity(params.mpmParticleQuantity || 'vonMises');
+            const isSphColorbar = isModelSphContext(modelNodes);
+            renderItem('mpm', `${isSphColorbar ? '💧 γ-SPH' : '✨ MPM'} Particles`, mpmQty, 'mpm', (q) => {
+                this.setQuantity(q, 'mpm');
+            });
+        }
 
-        // Render 1D Beams
-        const beamQty = canonicalizeQuantity(params.beamQuantity || params.femQuantity || 'vonMises');
-        renderItem(`📏 1D Beams & Rebar (${beamQty})`, beamQty);
+        // Render FEM Solid Mesh (only when FEM exists)
+        if (hasSolidFEM) {
+            const femQty = canonicalizeQuantity(params.femQuantity || 'vonMises');
+            renderItem('fem', '🏗️ FEM Solid Mesh', femQty, 'fem', (q) => {
+                this.setQuantity(q, 'fem');
+            });
+        }
 
-        // Render MPM Particles
-        const mpmQty = canonicalizeQuantity(params.mpmParticleQuantity || 'velocity');
-        renderItem(`✨ MPM Particles (${mpmQty})`, mpmQty);
+        // Render 1D Beams (only when 1D beams exist)
+        if (hasBeamFEM) {
+            const beamQty = canonicalizeQuantity(params.beamQuantity || params.femQuantity || 'plasticStrain');
+            renderItem('beam', '📏 1D Beams & Rebar', beamQty, 'beam', (q) => {
+                this.setQuantity(q, 'beams');
+            });
+        }
 
-        // Render CAD / STL Mesh
-        const stlQty = canonicalizeQuantity(params.stl_quantity || 'pressure');
-        renderItem(`📐 CAD / STL Mesh (${stlQty})`, stlQty);
+        // Render CAD / STL CFD Results (only when CFD + STL exist)
+        if (hasCFD && hasSTL) {
+            const stlQty = canonicalizeQuantity(params.stl_quantity || 'pressure');
+            renderItem('stl', '📐 CAD / STL Mesh', stlQty, 'cfd', (q) => {
+                this.setQuantity(q, 'stl');
+            });
+        }
 
-        // Render Obstacles Mesh
-        const obsQty = canonicalizeQuantity(params.obstacles_quantity || 'pressure');
-        renderItem(`🧱 Obstacles Mesh (${obsQty})`, obsQty);
+        // Render Obstacles CFD Results (only when CFD + Obstacles exist)
+        if (hasCFD && hasObstacles) {
+            const obsQty = canonicalizeQuantity(params.obstacles_quantity || 'pressure');
+            renderItem('obstacles', '🧱 Obstacles Mesh', obsQty, 'cfd', (q) => {
+                this.setQuantity(q, 'obstacles');
+            });
+        }
+
+        if (list.children.length === 0) {
+            const emptyMsg = document.createElement('div');
+            emptyMsg.style.color = '#64748b';
+            emptyMsg.style.fontSize = '10px';
+            emptyMsg.style.padding = '8px';
+            emptyMsg.style.textAlign = 'center';
+            emptyMsg.textContent = 'No active contour layers in this model.';
+            list.appendChild(emptyMsg);
+        }
 
         parent.appendChild(list);
     }
@@ -10767,7 +11202,7 @@ export class Telemetry3DViewport {
         const activeModel = this.getTargetModel() || this.stateManager.getActiveModel();
         const hasCFD = activeModel?.nodes.some((n: any) => n.type === 'CFDSolver3D' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'MarineHarbourDomain');
         const hasFEM = activeModel?.nodes.some((n: any) => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'MarineHarbourDomain');
-        const hasMPM = activeModel?.nodes.some((n: any) => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
+        const hasMPM = activeModel?.nodes.some((n: any) => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
 
         let target = targetLayer;
         if (!target) {
@@ -10807,7 +11242,7 @@ export class Telemetry3DViewport {
             targetQty = canonicalizeQuantity(vp.parameters.mpmParticleQuantity || 'velocity');
             if (activeModel) {
                 activeModel.nodes
-                    .filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMDomain3D')
+                    .filter((n: any) => isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type))
                     .forEach((n: any) => {
                         const nodeUp: any = { colormap: cmap, mpmParticleColormap: cmap };
                         if (min !== undefined && max !== undefined) {
@@ -10877,7 +11312,7 @@ export class Telemetry3DViewport {
         const activeModel = this.getTargetModel() || this.stateManager.getActiveModel();
         const hasCFD = activeModel?.nodes.some((n: any) => n.type === 'CFDSolver3D' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver' || n.type === 'MarineHarbourDomain');
         const hasFEM = activeModel?.nodes.some((n: any) => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'MarineHarbourDomain');
-        const hasMPM = activeModel?.nodes.some((n: any) => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
+        const hasMPM = activeModel?.nodes.some((n: any) => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || (n.type === 'MarineHarbourDomain' && isMarineHarbourMPMActive(n)));
 
         let target = targetLayer;
         if (!target) {
@@ -10907,7 +11342,7 @@ export class Telemetry3DViewport {
             workerData.mpmParticleQuantity = mpmQ;
             if (activeModel) {
                 activeModel.nodes
-                    .filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMDomain3D')
+                    .filter((n: any) => isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type))
                     .forEach((n: any) => {
                         this.stateManager.updateNodeParametersInPlace(n.id, { quantity: mpmQ, mpmParticleQuantity: mpmQ });
                     });
@@ -11076,7 +11511,7 @@ export class Telemetry3DViewport {
             workerData.showMPMParticles = active;
             if (activeModel) {
                 activeModel.nodes
-                    .filter((n: any) => n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain')
+                    .filter((n: any) => isParticleDomain3DNode(n.type) || n.type === 'MarineHarbourDomain')
                     .forEach((n: any) => {
                         if (n.type === 'MarineHarbourDomain') {
                             this.stateManager.updateNodeParametersInPlace(n.id, {
@@ -11087,7 +11522,7 @@ export class Telemetry3DViewport {
                             this.stateManager.updateNodeParametersInPlace(n.id, { visible: active, hidden: !active, showMPMParticles: active });
                         }
                     });
-                const mpmObjs = activeModel.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                const mpmObjs = activeModel.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                 mpmObjs.forEach((n: any) => {
                     const hasSTL = !!n.parameters?.stl_file || n.parameters?.shape_type === 'STL';
                     const stlVis = hasSTL && n.parameters?.show_stl !== false;
@@ -11109,7 +11544,7 @@ export class Telemetry3DViewport {
                     this.stateManager.updateNodeParametersInPlace(n.id, { visible: active, hidden: !active, show_stl: active });
                 });
                 const inlineStlObjs = activeModel.nodes.filter((n: any) =>
-                    ((n.type === 'MPMObject3D' || n.type === 'MPMObject2D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMDomain3D' || n.type === 'Obstacle3D') &&
+                    ((isParticleObject3DNode(n.type) || n.type === 'MPMObject2D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' || n.type === 'FEMDomain3D' || n.type === 'Obstacle3D') &&
                      (n.parameters?.shape_type === 'STL' || n.parameters?.mesh_source === 'STL Tetrahedral Mesher' || !!n.parameters?.stl_file || !!n.parameters?.file_path))
                 );
                 inlineStlObjs.forEach((n: any) => {
@@ -11117,7 +11552,7 @@ export class Telemetry3DViewport {
                     if (active) {
                         nodeUpd.visible = true;
                         nodeUpd.hidden = false;
-                    } else if (n.type === 'MPMObject3D' || n.type === 'MPMObject2D') {
+                    } else if (isParticleObject3DNode(n.type) || n.type === 'MPMObject2D') {
                         if (n.parameters?.showMPMParticles === false) {
                             nodeUpd.visible = false;
                             nodeUpd.hidden = true;
@@ -11273,8 +11708,21 @@ export class Telemetry3DViewport {
             Object.keys(params.quantity_styles).forEach(q => activeQuantities.add(canonicalizeQuantity(q)));
         }
 
+        const nextLayerMap: Record<string, boolean> = {
+            ...(params.colorbar_layer_visible && typeof params.colorbar_layer_visible === 'object' ? params.colorbar_layer_visible : {}),
+            mpm: visible,
+            fem: visible,
+            beam: visible,
+            stl: visible,
+            obstacles: visible
+        };
+        currentSlices.forEach((_: any, idx: number) => {
+            nextLayerMap[`slice-${idx}`] = visible;
+        });
+
         const combinedUpdates: Record<string, any> = {
             slices,
+            colorbar_layer_visible: nextLayerMap,
             show_colorbar: visible,
             femShowColorbar: visible,
             mpmParticleShowColorbar: visible,

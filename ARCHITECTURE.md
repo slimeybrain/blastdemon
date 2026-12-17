@@ -65,6 +65,8 @@ blastdemon/
 │       ├── mpm_solver_2d.hpp/.cpp            # 2D Lagrangian Material Point Method (MPM) Solver
 │       ├── mpm_solver_3d.hpp/.cpp            # 3D Lagrangian MPM CPU Solver (PIC/FLIP, APIC, GIMP, B-Spline)
 │       ├── mpm_solver_3d_cuda.hpp/.cu        # 3D Lagrangian MPM CUDA GPU Solver
+│       ├── sph_solver_3d.hpp/.cpp            # 3D Gamma-SPH ALE Meshless CPU Solver (Godunov/Riemann HLLC, 3-level hash)
+│       ├── sph_solver_3d_cuda.hpp/.cu        # 3D Gamma-SPH ALE Meshless CUDA GPU Solver (FP32/FP64 gather-only SoA)
 │       ├── fem_solver_3d.hpp/.cpp            # 3D Hexahedral Solid FEM Solver (1-pt reduced + Hourglass control)
 │       ├── fem_solver_3d_cuda.hpp/.cu        # 3D Hexahedral Solid FEM CUDA GPU Solver
 │       ├── ls_dyna_reader_3d.hpp/.cpp        # LS-DYNA (*.k, *.key) Keyword deck parser & mesh importer
@@ -274,6 +276,7 @@ The Worker reads double-newline terminated JSON commands (`"{...}\n\n"`) from `s
 - **3D CFD Gas Dynamics:** `INIT_3D`, `STEP_3D`, `EXEC_ALL_3D`, `PAUSE_3D`, `RESUME_3D`, `TERMINATE_3D`.
 - **2D Lagrangian MPM:** `INIT_MPM`, `STEP_MPM`, `EXEC_ALL_MPM`, `PAUSE_MPM`, `RESUME_MPM`, `TERMINATE_MPM`.
 - **3D Lagrangian MPM:** `INIT_MPM_3D`, `STEP_MPM_3D`, `EXEC_ALL_MPM_3D`, `PAUSE_MPM_3D`, `RESUME_MPM_3D`, `TERMINATE_MPM_3D`.
+- **3D Gamma-SPH ALE:** `INIT_SPH_3D`, `STEP_SPH_3D`, `EXEC_ALL_SPH_3D`, `PAUSE_SPH_3D`, `RESUME_SPH_3D`, `TERMINATE_SPH_3D`.
 - **3D Hexahedral FEM:** `INIT_FEM_3D`, `STEP_FEM_3D`, `EXEC_ALL_FEM_3D`, `PAUSE_FEM_3D`, `RESUME_FEM_3D`, `TERMINATE_FEM_3D`.
 - **Fluid-Structure Interaction (FSI):**
   - `INIT_FSI_2D`, `STEP_FSI_2D`, `EXEC_ALL_FSI_2D`, `PAUSE_FSI_2D`, `TERMINATE_FSI_2D` (CFD + 2D MPM).
@@ -443,6 +446,18 @@ The 3D MPM solver enforces rigorous continuum realizability and thermodynamic st
 - **CFL-Bounded DEM Contact Impulses:** Pairwise discrete element contact impulses are constrained to `min(|v_rel|, 0.5 * (dx / dt))` to prevent artificial kinetic energy generation in multi-particle clusters.
 - **Unbiased APIC Momentum Gradients:** Affine velocity tensors (`B_p`) and velocity gradients (`L_p`) in G2P strictly omit inverse weight scaling, preserving exact momentum conservation and preventing boundary particle yielding.
 - **Eulerian-Lagrangian Plastic Strain Regularization:** Grid-smoothed plastic strain fields are transferred to particles during G2P via non-local relaxation (`0.75 * ep_bar + 0.25 * ep_smoothed`), eliminating discrete sub-cell particle jitter.
+
+### 7.5 3D Gamma-SPH ALE Meshless Solver Library (`sph_solver_3d.hpp/.cpp`, `sph_solver_3d_cuda.hpp/.cu`)
+
+The framework provides a 1-to-1 drop-in meshless alternative to 3D MPM (`SPHDomain3D` + `SPHObject3D`, accepting `MPMObject3D` nodes directly and convertible in 1 click via the Pipeline Browser) based on Godunov/Riemann Arbitrary Lagrangian-Eulerian Smoothed Particle Hydrodynamics (Vila 1999, Lanson & Vila 2008, Collé / Limido Gamma-SPH):
+
+- **Zero Volumetric Grid Memory (`O(N_particles)` Footprint):** Allocates **0 bytes** for background grids (`~188 B/particle` in FP32, `~328 B/particle` in FP64 across pre-allocated SoA buffers). `DomainMesh3D` / `SparseDomainMesh3D` is strictly optional and queried solely for initial seeding spacing `dp = dx / cbrt(ppc)`.
+- **3-Level Unbounded Compact Spatial Hash & 64-Bit Morton Z-Order Sort:** Particles are bucketed into 3 adaptive smoothing-length tiers (`[h_base, 2*h_base)`, `[2*h_base, 8*h_base)`, `[8*h_base, h_max]`) hashed via prime XOR mixing with periodic 64-bit Morton Z-order radix sorting (`morton_sort_interval`) and gather-only 27-cell GPU warp / OpenMP traversal (zero Verlet neighbor-list memory and zero `atomicAdd` force contention).
+- **Reynolds-Transport ALE Unification (`ALEShift`, `Lagrangian`, `Eulerian`, `TotalLagrangianSolid`):**
+  - Antisymmetric volume-weighted area vector `A_ij = V_i * V_j * ((1 / Ω_i) * ∇_i W_i + (1 / Ω_j) * ∇_j W_j)` (`A_ij = -A_ji`) guarantees machine-precision linear momentum and total energy conservation.
+  - Impedance-weighted 2nd-order MUSCL-minmod Gamma-Riemann HLLC / elastic-shear wave star states (`Z = ρ * c`) with `3×3` Randles-Libersky gradient renormalization `B_i` handle `6500:1` solid/gas density jumps and suppress tensile clumping without artificial tuning parameters.
+  - Adaptive variable smoothing length `h_i = h_0 * cbrt(V_i / V_0)` with Springel-Hernquist `Ω_i` grad-`h` factor and optional conservation-exact octant gas particle splitting (`enable_gas_splitting`) supports `> 4,000×` volumetric explosive gas expansion into free space.
+- **Full 22-Model Constitutive & Ecosystem Parity:** Shares `Blast::MaterialTable3D` (all 22 solid/fluid/explosive constitutive laws and 80+ presets), `DetonatorLocation3D`, `VirtualGauges3D`, `Slice3D`, `BIN_FRAME_MPM_3D` 3D viewport streaming, and `BlastPost`-compatible `.vtu` / XDMF+HDF5 disk snapshots across `SPHSolver3D<float/double>` (OpenMP CPU) and `SPHSolver3DCUDA<float/double>` (CUDA GPU).
 
 ---
 
@@ -629,6 +644,7 @@ Modal file browser communicating with the Broker via `HOST_FILE_LIST` and `HOST_
 | **2D Axisymmetric CFD** | `DomainMesh2D`, `Charge2D`, `DetonatorLocation`, `CFDSolver2D` | 2D Axisymmetric `(r, z)` blast simulation, ground reflection, and Mach stem formation. |
 | **3D Multi-Material CFD** | `DomainMesh3D`, `Charge3D`, `CFDSolver3D` | 3D Cartesian uniform multi-material blast dynamics with JWL and Ideal Gas EOS. |
 | **Lagrangian Solid MPM** | `MPMDomain2D`, `MPMObject2D`, `MPMDomain3D`, `MPMObject3D` | 2D/3D Material Point Method for extreme deformation, fracture, and fragmentation. |
+| **Meshless Gamma-SPH ALE** | `SPHDomain3D`, `SPHObject3D` | 3D Godunov/Riemann Gamma-SPH ALE drop-in meshless solver (`0 B` background grid, `>4000×` gas expansion). |
 | **Lagrangian Solid FEM** | `FEMDomain3D`, `FEMObject3D`, `LSDynaImporter3D` | 3D Hexahedral solid structural dynamics with embedded rebar and LS-DYNA import. |
 | **Fluid-Structure Interaction**| `FSICoupler2D`, `FSICoupler3D`, `FEMFSICoupler3D` | Two-way dynamic coupling between Eulerian CFD and Lagrangian MPM / FEM solids. |
 | **Material & EOS Models** | `Material` | Universal material node (Elastic, Johnson-Cook, Concrete, CREST, Ideal Gas, JWL). |

@@ -44,6 +44,7 @@ MemoryEstimate estimateNestedCFD3DMemory(const NestedHierarchyPlan3D& plan, bool
 MemoryEstimate estimateCFD2DMemory(int nr, int nz, bool is_cuda, bool is_double, bool is_multimat);
 MemoryEstimate estimateMPM3DMemory(int nx, int ny, int nz, size_t particle_count, bool is_cuda, bool is_sparse = false);
 MemoryEstimate estimateFEM3DMemory(size_t element_count, size_t node_count, bool is_cuda);
+MemoryEstimate estimateSPH3DMemory(size_t particle_count, bool is_cuda, bool is_double = false, float split_capacity_factor = 1.0f);
 
 /**
  * Validates requested memory allocation against available system resources.

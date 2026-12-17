@@ -6,7 +6,7 @@
  */
 
 import { StateManager, NODE_DEFAULT_PARAMETERS, getMeshDisplayHTML, getMPMDisplayHTML, getFEMDisplayHTML, getGeometryDisplayHTML, getCouplerDisplayHTML, getTelemetryDisplayHTML, getEntityStatsHTML, resolveMeshCounts, resolveMPMCounts, resolveFEMCounts, resolveFEMObjectVoxelAndTopology, resolveLinkedFEMVoxelMesh, resolveGeometryCounts, resolveCouplerCounts, resolveTelemetryCounts, syncMPMMaterialParameters, getMaterialPresetDiff, formatMaterialSummary, MaterialPresetDiffItem, NON_PHYSICAL_NODE_TYPES, DISPLAY_ONLY_KEYS, getCompatibleMaterialsForNode, resolveSliceDomainBounds, canonicalizeQuantity, getSliceAxisLabel, resolveResourcePath, getLSDynaDeckMeta, parseParamBool } from './state-manager.js';
-import { Node, NodeType, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Node, NodeType, SimulationState, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode, isModelSphContext, resolveParticleSolverMode } from './types.js';
 import { HostFileBrowserModal, FileFilterPreset, showRecentFoldersQuickMenu, recordRecentFolder } from './host-file-browser.js';
 import { GaugeManagerModal } from './gauge-manager-modal.js';
 import { FEMSetupModal } from './fem-setup-modal.js';
@@ -15,10 +15,12 @@ import { MPM_MATERIAL_PRESET_NAMES, MPM_MATERIAL_PRESETS, getExplosiveCompositio
 import { getParameterInfo, getNodeDefinition, getNodeDescription as getMasterNodeDescription, showParameterPopover, showNodeDetailsModal, getSolverBadgeHTML, getSolverScope, shouldSkipNodeParameter, PARAMETER_DEFINITIONS, resolveModelContext } from './parameter-definitions.js';
 import { TRANSFER_SCHEME_OPTIONS_INHERITING, TRANSFER_SCHEME_OPTIONS_EXPLICIT } from './transfer-scheme.js';
 import { PARTICLE_DISTRIBUTION_OPTIONS_INHERITING, PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT, BOUNDARY_FILLING_OPTIONS_INHERITING, BOUNDARY_FILLING_OPTIONS_EXPLICIT, resolveParticleDistribution, resolveBoundaryFilling, resolveParticlePpc } from './particle-seeding.js';
+import { NUMERIC_KEYS as SCHEMA_NUMERIC_KEYS, SPH_DISCRETE_OPTIONS } from './param-schema.js';
 
 export const EXPLOSIVE_PRESETS: Record<string, Record<string, number>> = getExplosiveCompositionTable();
 
 const NUMERIC_KEYS = new Set([
+    ...SCHEMA_NUMERIC_KEYS,
     'domain_radius', 'cell_size', 'atm_pressure', 'atm_temperature', 'initial_temperature',
     'water_temperature', 'soil_temperature', 'air_temperature',
     'charge_mass', 'rho', 'detonation_energy', 'jwl_A', 'jwl_B',
@@ -2662,7 +2664,7 @@ export class PropertyGrid {
 
         if (node.type === 'Telemetry3DViewport') {
             this.renderViewportDisplay(container, node);
-        } else if (node.type === 'MPMObject3D' || node.type === 'MPMDomain3D' || node.type === 'MPMObject2D' || node.type === 'MPMDomain2D') {
+        } else if (node.type === 'MPMObject3D' || node.type === 'MPMDomain3D' || node.type === 'MPMObject2D' || node.type === 'MPMDomain2D' || node.type === 'SPHObject3D' || node.type === 'SPHDomain3D') {
             this.renderMPMDisplay(container, node);
         } else if (node.type === 'FEMObject3D' || node.type === 'FEMDomain3D' || node.type === 'LSDynaImporter3D') {
             this.renderFEMDisplay(container, node);
@@ -2798,7 +2800,7 @@ export class PropertyGrid {
         this.renderSlicesOverviewSection(container, node);
 
         const owningModel = this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel();
-        const hasMPM = owningModel?.nodes.some((n: any) => n.type.startsWith('MPM')) || node.parameters.showMPMParticles !== undefined || node.parameters.mpmParticleDiameter !== undefined;
+        const hasMPM = owningModel?.nodes.some((n: any) => n.type.startsWith('MPM') || n.type.startsWith('SPH')) || node.parameters.showMPMParticles !== undefined || node.parameters.mpmParticleDiameter !== undefined;
         if (hasMPM) {
             this.renderMPMDisplay(container, node);
         }
@@ -2814,7 +2816,10 @@ export class PropertyGrid {
         const owningModel = node ? (this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel()) : this.stateManager.getActiveModel();
         const nodes = owningModel ? owningModel.nodes : state.nodes;
         const mpmMesh = nodes.find((n: any) => isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
-        const mpmDomain = nodes.find((n: any) => n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain');
+        const mpmDomain = nodes.find((n: any) => n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'MarineHarbourDomain');
+        if (mpmDomain?.type === 'SPHDomain3D' && Number(mpmDomain.parameters['particle_spacing'] ?? 0) > 0) {
+            return Number(mpmDomain.parameters['particle_spacing']) * 0.8;
+        }
         const xmin = Number(mpmMesh?.parameters['xmin'] ?? mpmMesh?.parameters['x_min'] ?? 0);
         const xmax = Number(mpmMesh?.parameters['xmax'] ?? mpmMesh?.parameters['x_max'] ?? 1);
         const nx = Number(mpmMesh?.parameters['nx'] ?? 0);
@@ -2822,9 +2827,9 @@ export class PropertyGrid {
         if (nx > 0 && xmax > xmin) {
             cellSize = (xmax - xmin) / nx;
         } else {
-            cellSize = Number(mpmMesh?.parameters['cell_size'] ?? mpmMesh?.parameters['dx'] ?? 0.001);
+            cellSize = Number(mpmMesh?.parameters['cell_size'] ?? mpmMesh?.parameters['dx'] ?? (mpmDomain?.type === 'SPHDomain3D' ? 0.02 : 0.001));
         }
-        const mpmObjects = nodes.filter((n: any) => n.type === 'MPMObject3D');
+        const mpmObjects = nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'SPHObject3D');
         let maxPpc = Number(mpmDomain?.parameters['nearfield_ppc'] ?? mpmDomain?.parameters['ppc'] ?? mpmMesh?.parameters['ppc'] ?? 8);
         for (const obj of mpmObjects) {
             if (obj.parameters['ppc'] != null) {
@@ -2846,18 +2851,19 @@ export class PropertyGrid {
     private renderMPMDisplay(container: HTMLElement, node: Node): void {
         const vpNode = this.getActiveViewportNode(node);
         const p = { ...vpNode?.parameters, ...node.parameters };
+        const isSphNode = node.type === 'SPHDomain3D' || node.type === 'SPHObject3D';
 
         // Accordion 1: Visual Representation
-        const { accordion: visAcc, content: visContent } = this.buildAccordion(`mpm_vis_${node.id}`, 'MPM Particle Point Cloud Visuals');
+        const { accordion: visAcc, content: visContent } = this.buildAccordion(`mpm_vis_${node.id}`, isSphNode ? 'γ-SPH Particle Point Cloud Visuals' : 'MPM Particle Point Cloud Visuals');
         if (visContent) {
             const table = document.createElement('table');
             table.className = 'property-table';
 
-            const isDomain = (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D');
+            const isDomain = (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D' || node.type === 'SPHDomain3D');
             const isVisible = isDomain
                 ? (p.showMPMParticles !== false)
                 : (node.parameters.visible !== false && !node.parameters.hidden);
-            table.appendChild(this.createTableRow(isDomain ? 'All MPM Particles Layer' : 'Active in Viewport', this.createCheckbox(isVisible, (val) => {
+            table.appendChild(this.createTableRow(isDomain ? (isSphNode ? 'All SPH Particles Layer' : 'All MPM Particles Layer') : 'Active in Viewport', this.createCheckbox(isVisible, (val) => {
                 this.stateManager.updateNodeParametersInPlace(node.id, { visible: val, hidden: !val });
                 this.updateDisplayParam(node, 'showMPMParticles', val);
             })));
@@ -3579,7 +3585,7 @@ export class PropertyGrid {
         const vpNode = this.getActiveViewportNode(node);
         const p = { ...vpNode?.parameters, ...node.parameters };
         const activeModel = this.stateManager.getActiveModel();
-        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
+        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
         const modelHas2D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D'));
         const is1D = node.type === 'Charge1D' || (!modelHas3D && !modelHas2D && Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver')));
         const is3D = node.type === 'Charge3D' || modelHas3D;
@@ -3638,7 +3644,7 @@ export class PropertyGrid {
         const vpNode = this.getActiveViewportNode(node);
         const p = { ...vpNode?.parameters, ...node.parameters };
         const activeModel = this.stateManager.getActiveModel();
-        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
+        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
         const modelHas2D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D'));
         const is1D = !node.type.endsWith('3D') && !modelHas3D && !modelHas2D && Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver'));
         const is3D = node.type.endsWith('3D') || modelHas3D;
@@ -3742,7 +3748,7 @@ export class PropertyGrid {
         const vpNode = this.getActiveViewportNode(node);
         const p = { ...vpNode?.parameters, ...node.parameters };
         const activeModel = this.stateManager.getActiveModel();
-        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
+        const modelHas3D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'));
         const modelHas2D = Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D'));
         const is1D = node.type !== 'VirtualGauges3D' && !modelHas3D && !modelHas2D && Boolean(activeModel?.nodes.some(n => n.type === 'CFDSolver'));
         const is3D = node.type === 'VirtualGauges3D' || modelHas3D;
@@ -3894,7 +3900,7 @@ export class PropertyGrid {
                     table.appendChild(t);
                 } else if (meshCounts.dimension === '3D') {
                     const femDomain = state?.nodes.find(n => n.type === 'FEMDomain3D');
-                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D');
+                    const mpmDomain = state?.nodes.find(n => isParticleDomain3DNode(n.type));
                     const isFEMVoxel = Boolean(femDomain && !state?.nodes.some(n => n.type === 'CFDSolver3D') && !mpmDomain);
                     const g = this.createStatRow(isFEMVoxel ? 'Voxel Lattice Grid' : 'Calculated 3D Grid', `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells`, '#38bdf8');
                     g.dataset.meshStat = 'grid';
@@ -3913,7 +3919,8 @@ export class PropertyGrid {
                         const live = mCounts.liveStats;
                         const pts = (live && live.activeParticles > 0) ? live.activeParticles : (mCounts.connectedParticles ?? 0);
                         const liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
-                        const pRow = this.createStatRow('Discretized MPM Particles', `${pts.toLocaleString()} particles${liveTag} (${mCounts.objCount} bodies)`, '#c084fc');
+                        const particleKind = mpmDomain.type === 'SPHDomain3D' ? 'γ-SPH' : 'MPM';
+                        const pRow = this.createStatRow(`Discretized ${particleKind} Particles`, `${pts.toLocaleString()} particles${liveTag} (${mCounts.objCount} bodies)`, '#c084fc');
                         pRow.dataset.meshStat = 'mpm_particles';
                         table.appendChild(pRow);
                     }
@@ -3953,7 +3960,8 @@ export class PropertyGrid {
                 const fmtMB = (mb: number) => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
                 const dispPts = (live && live.activeParticles > 0) ? live.activeParticles : (mpmCounts.connectedParticles ?? 0);
                 const ptsSuffix = (live && live.activeParticles > 0) ? ' particles (LIVE)' : ' particles (est.)';
-                const bRow = this.createStatRow('Connected MPM Bodies', `${mpmCounts.objCount} objects`, '#c084fc');
+                const bodyKind = node.type === 'SPHDomain3D' ? 'γ-SPH' : 'MPM';
+                const bRow = this.createStatRow(`Connected ${bodyKind} Bodies`, `${mpmCounts.objCount} objects`, '#c084fc');
                 bRow.dataset.mpmDomainStat = 'bodies';
                 table.appendChild(bRow);
                 const pRow = this.createStatRow('Total Active Particles', `${dispPts.toLocaleString()}${ptsSuffix}`, '#c084fc');
@@ -4048,7 +4056,7 @@ export class PropertyGrid {
                 const tCounts = resolveTelemetryCounts(node, state ?? undefined);
                 table.appendChild(this.createStatRow('Active Export Domains', `${(tCounts.exportDomains ?? []).join(', ') || 'None'}`, '#fb923c'));
             } else if (groupId === 'vp_mpm') {
-                const mpmDom = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                const mpmDom = state?.nodes.find(n => isParticleDomain3DNode(n.type) || n.type === 'MPMDomain2D');
                 let totalMpm = 0;
                 let liveTag = '';
                 if (mpmDom) {
@@ -4057,12 +4065,13 @@ export class PropertyGrid {
                     totalMpm = (live && live.activeParticles > 0) ? live.activeParticles : (mc.connectedParticles ?? 0);
                     liveTag = (live && live.activeParticles > 0) ? ' LIVE' : '';
                 } else {
-                    state?.nodes.filter(n => n.type === 'MPMObject3D' || n.type === 'MPMObject2D').forEach(n => {
+                    state?.nodes.filter(n => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D').forEach(n => {
                         const m = resolveMPMCounts(n, state);
                         totalMpm += m.estParticles ?? 0;
                     });
                 }
-                const pRow = this.createStatRow('Discretized MPM Particles', `${totalMpm.toLocaleString()} particles${liveTag}`, '#c084fc');
+                const particleKind = isModelSphContext(state?.nodes) ? 'γ-SPH' : 'MPM';
+                const pRow = this.createStatRow(`Discretized ${particleKind} Particles`, `${totalMpm.toLocaleString()} particles${liveTag}`, '#c084fc');
                 pRow.dataset.vpStat = 'mpm_particles';
                 table.appendChild(pRow);
             } else if (groupId === 'vp_fem') {
@@ -4102,7 +4111,7 @@ export class PropertyGrid {
                     }
                 }
                 const widget = this.createWidgetForParam(node, param.key, displayValue);
-                const info = getParameterInfo(param.key, node.type);
+                const info = getParameterInfo(param.key, node.type, isModelSphContext(state?.nodes));
                 let labelText = info?.label || param.label || this.formatKeyToLabel(param.key);
                 if (isHarbourModel) {
                     if (param.key === 'bc_z_min') labelText = 'Z-Min Face Boundary [Deep Bedrock Base]';
@@ -4281,7 +4290,7 @@ export class PropertyGrid {
             popoverBtn.title = 'Parameter definition & physics help';
             popoverBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                showParameterPopover(popoverBtn, paramKey, nodeType, e);
+                showParameterPopover(popoverBtn, paramKey, nodeType, e, isModelSphContext(this.stateManager.getActiveModel()?.nodes));
             });
             labelCell.appendChild(popoverBtn);
         }
@@ -4459,7 +4468,7 @@ export class PropertyGrid {
             return select;
         }
 
-        if (key === 'connected_detonators' && ['MPMDomain3D', 'CFDSolver3D', 'MPMDomain2D', 'CFDSolver2D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(node.type)) {
+        if (key === 'connected_detonators' && ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'MPMDomain2D', 'CFDSolver2D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(node.type)) {
             const select = document.createElement('select');
             select.className = 'property-select';
             select.id = `param-input-${node.id}-${key}`;
@@ -4472,7 +4481,7 @@ export class PropertyGrid {
             const state = this.stateManager.getCurrentState();
             const owningModel = this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel();
             const candidateNodes = owningModel ? owningModel.nodes : (state ? state.nodes : []);
-            const is3D = node.type === 'MPMDomain3D' || node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'FEMDomain3D';
+            const is3D = node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'FEMDomain3D';
             const detNodes = candidateNodes.filter(n => is3D 
                 ? (n.type === 'DetonatorLocation3D' || n.type === 'TriggerLocation3D') 
                 : (n.type === 'DetonatorLocation' || n.type === 'TriggerLocation'));
@@ -4531,7 +4540,7 @@ export class PropertyGrid {
                 if (node.type === 'Charge2D') return n.type === 'CFDSolver2D';
                 if (node.type === 'Charge3D') return n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain';
                 const is3D = node.type === 'DetonatorLocation3D' || node.type === 'TriggerLocation3D';
-                return is3D ? ['MPMDomain3D', 'CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(n.type) : ['MPMDomain2D', 'CFDSolver2D', 'CFDSolver'].includes(n.type);
+                return is3D ? ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D'].includes(n.type) : ['MPMDomain2D', 'CFDSolver2D', 'CFDSolver'].includes(n.type);
             });
 
             const targetPort = isCharge ? 'charge' : 'detonator';
@@ -4584,7 +4593,7 @@ export class PropertyGrid {
             return select;
         }
 
-        if (key === 'target_domain' && (node.type === 'MPMObject3D' || node.type === 'MPMObject2D' || node.type === 'MPMContactCoupler3D' || node.type === 'FEMObject3D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D')) {
+        if (key === 'target_domain' && (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D' || node.type === 'MPMContactCoupler3D' || node.type === 'FEMObject3D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D')) {
             const select = document.createElement('select');
             select.className = 'property-select';
             select.id = `param-input-${node.id}-${key}`;
@@ -4597,10 +4606,10 @@ export class PropertyGrid {
             const state = this.stateManager.getCurrentState();
             const owningModel = this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel();
             const candidateNodes = owningModel ? owningModel.nodes : (state ? state.nodes : []);
-            const isMPM3D = node.type === 'MPMObject3D';
+            const isMPM3D = node.type === 'MPMObject3D' || node.type === 'SPHObject3D';
             const isMPM2D = node.type === 'MPMObject2D';
             const isCoupler3D = node.type === 'MPMContactCoupler3D';
-            const targetDomains = candidateNodes.filter(n => isCoupler3D ? (n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain') : (isMPM3D ? (n.type === 'MPMDomain3D' || n.type === 'MPMContactCoupler3D' || n.type === 'MarineHarbourDomain') : (isMPM2D ? n.type === 'MPMDomain2D' : (n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'))));
+            const targetDomains = candidateNodes.filter(n => isCoupler3D ? (n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'MarineHarbourDomain') : (isMPM3D ? (n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'MPMContactCoupler3D' || n.type === 'MarineHarbourDomain') : (isMPM2D ? n.type === 'MPMDomain2D' : (n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain'))));
 
             let currentDomId = node.parameters['target_domain'] || '';
             if (!currentDomId && state) {
@@ -5196,17 +5205,22 @@ export class PropertyGrid {
             'z_max_bc': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'left_bc': node.type === 'DomainMesh' ? ['Reflecting'] : ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'right_bc': node.type === 'DomainMesh' ? ['Transmitting', 'Reflecting', 'Terminate'] : ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_x_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_x_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_y_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_y_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_x_min': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_x_max': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_y_min': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_y_max': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'bc_r_min': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'bc_r_max': ['Reflecting', 'Transmitting', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_z_min': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
-            'bc_z_max': ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_z_min': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
+            'bc_z_max': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.boundary_condition] : ['Infinite', 'Reflecting', 'Transmitting', 'RigidWall', 'Terminate', 'Periodic', 'Inflow', 'Lysmer', 'Sticky', 'FreeSlip'],
             'coordinate_system': ['Axisymmetric', 'Cartesian'],
-            'device': ['cuda', 'cpu'],
-            'precision': ['single', 'double'],
+            'device': (node.type === 'SPHDomain3D' || node.type === 'MPMDomain3D') ? ['gpu', 'cpu'] : ['cuda', 'cpu'],
+            'precision': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.precision] : ['single', 'double'],
+            'kernel_type': [...SPH_DISCRETE_OPTIONS.kernel_type],
+            'gradient_correction': [...SPH_DISCRETE_OPTIONS.gradient_correction],
+            'time_integrator': [...SPH_DISCRETE_OPTIONS.time_integrator],
+            'ale_mode': [...SPH_DISCRETE_OPTIONS.ale_mode],
+            'ale_mode_override': [...SPH_DISCRETE_OPTIONS.ale_mode_override],
             'integration_scheme': ['OnePointFB', 'OnePointKF', 'FullGauss8', 'SelectiveReduced'],
             'hourglass_model': ['FlanaganBelytschkoStiffness', 'FlanaganBelytschkoViscous', 'KosloffFrazier'],
             'erosion_source': ['Inherit Material', 'Override Object'],
@@ -5216,7 +5230,7 @@ export class PropertyGrid {
             'init_mode': node.type === 'CFDSolver'
                 ? ['Multi-Material JWL', 'Ideal Gas']
                 : ((node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain') ? ['From1D', 'From2D', 'From3D', 'Multi-Material JWL', 'Ideal Gas', 'Hydrostatic_Stratified_3D'] : ['From1D', 'Multi-Material JWL', 'Ideal Gas']),
-            'flux_scheme': ['AUSM+', 'Rusanov'],
+            'flux_scheme': node.type === 'SPHDomain3D' ? [...SPH_DISCRETE_OPTIONS.flux_scheme] : ['AUSM+', 'Rusanov'],
             'spatial_order': ['1', '2', '3', '5'],
             'temporal_order': ['2', '3', '4'],
             'plot_stride': ['1', '2', '5', '10', '20', '50', '100'],
@@ -5235,31 +5249,32 @@ export class PropertyGrid {
             'compression_level': ['1', '3', '6', '9'],
             'float_precision': ['12-bit Mantissa (~4 sig. digits)', '16-bit Mantissa (~5 sig. digits)', 'Full 23-bit Float32 (Lossless)'],
             'mpm_topology': ['Individual Vertices', 'Single PolyVertex', 'Zero-Cell Point Cloud'],
-            'voxelization_method': node.type === 'MPMObject3D' ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
+            'voxelization_method': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D') ? ['watertight_raycast', 'winding_number'] : ['watertight_floodfill', 'watertight_raycast', 'thin_shell', 'winding_number'],
             'origin_mode': node.type === 'FEMObject3D' ? ['Center', 'CAD Origin'] : ['CAD Origin', 'Center'],
             'colorbar_source': ['slice', 'mpm', 'obstacles', 'stl'],
             'transfer_scheme': (node.type === 'Material') ? [...TRANSFER_SCHEME_OPTIONS_INHERITING] : [...TRANSFER_SCHEME_OPTIONS_EXPLICIT],
-            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
-            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
+            'particle_distribution': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D') ? [...PARTICLE_DISTRIBUTION_OPTIONS_INHERITING] : [...PARTICLE_DISTRIBUTION_OPTIONS_EXPLICIT],
+            'boundary_filling': (node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D') ? [...BOUNDARY_FILLING_OPTIONS_INHERITING] : [...BOUNDARY_FILLING_OPTIONS_EXPLICIT],
             'velocity_scheme': ['APIC', 'PIC', 'FLIP'],
-            'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : ['Enabled', 'Disabled'],
+            'smooth_plastic_strain': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : (node.type === 'SPHDomain3D' ? undefined as any : ['Enabled', 'Disabled']),
             'contact_method': ['Single-Velocity', 'Discrete Element (DEM)', 'Multi-Velocity (Bardenhagen)'],
             'bardenhagen_grouping_policy': ['Per-Object Independent', 'By Material Node'],
             'velocity_group': ['Independent (Auto)', 'Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
             'coupler_mode': ['Bonded (Single-Velocity)', 'Independent (Bardenhagen)'],
             'coupler_group_tag': ['Bonded Group A', 'Bonded Group B', 'Bonded Group C', 'Bonded Group D', 'Bonded Group E', 'Bonded Group F'],
-            'enable_impact_welding': ['Disabled', 'Enabled'],
+            'enable_impact_welding': node.type === 'SPHDomain3D' ? undefined as any : ['Disabled', 'Enabled'],
             'enable_crack_splitting': (node.type === 'Material') ? ['Default', 'Disabled', 'Enabled'] : ['Disabled', 'Enabled'],
+            'enable_gas_splitting': (node.type === 'Material') ? ['Default', 'Enabled', 'Disabled'] : undefined as any,
             'mpm_formulation': (node.type === 'Material')
                 ? ['Default', 'Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)']
                 : ['Updated Lagrangian (ULMPM)', 'Total Lagrangian (TLMPM)'],
-            'enable_frictional_heating': ['Disabled', 'Enabled'],
-            'enable_thermal_conduction': ['Disabled', 'Enabled'],
+            'enable_frictional_heating': node.type === 'SPHDomain3D' ? undefined as any : ['Disabled', 'Enabled'],
+            'enable_thermal_conduction': node.type === 'SPHDomain3D' ? undefined as any : ['Disabled', 'Enabled'],
             'bardenhagen_initial_tie': ['Disabled', 'Enabled'],
             'enable_dem_contact': ['Disabled', 'Enabled'],
             'dem_contact_mode': ['Gas-Solid Only', 'Ballistic Impacts & Gas', 'All Dynamic Contacts'],
             'boundary_condition': ['Free', 'Fixed Base', 'Fixed Entire'],
-            'shape_type': node.type === 'FEMObject3D' ? ['Box', 'Cylinder', 'Plate', 'STL', 'LS-DYNA File'] : (node.type === 'MPMObject3D' ? ['Box', 'Sphere', 'Cylinder', 'STL'] : ['Rectangle', 'Circle']),
+            'shape_type': node.type === 'FEMObject3D' ? ['Box', 'Cylinder', 'Plate', 'STL', 'LS-DYNA File'] : ((node.type === 'MPMObject3D' || node.type === 'SPHObject3D') ? ['Box', 'Sphere', 'Cylinder', 'STL'] : ['Rectangle', 'Circle']),
             'anisotropy_axis': ['X', 'Y', 'Z', 'Custom'],
             'mesh_source': ['Box Generator', 'Cylinder Generator', 'Plate Generator', 'STL File', 'LS-DYNA Keyword File'],
             'element_topology': node.type === 'FEMDomain3D'
@@ -5438,10 +5453,12 @@ export class PropertyGrid {
             input.addEventListener('blur', commit);
 
             if (key === 'ppc') {
-                const isMpmObj = node.type === 'MPMObject3D' || node.type === 'MPMObject2D';
+                const isMpmObj = isParticleObject3DNode(node.type) || node.type === 'MPMObject2D';
+                const curState = this.stateManager.getCurrentState();
+                const ppcDomLabel = resolveParticleSolverMode(curState?.nodes, node, curState?.connections) === 'sph' ? 'γ-SPH' : 'MPM';
                 input.min = isMpmObj ? '0' : '1';
                 input.step = '1';
-                input.title = isMpmObj ? '0 = Default (Inherit MPM Domain PPC); >= 1 overrides Domain PPC' : '';
+                input.title = isMpmObj ? `0 = Default (Inherit ${ppcDomLabel} Domain PPC); >= 1 overrides Domain PPC` : '';
                 const wrapper = document.createElement('div');
                 wrapper.style.display = 'flex';
                 wrapper.style.flexDirection = 'column';
@@ -5462,7 +5479,7 @@ export class PropertyGrid {
                     btn.type = 'button';
                     btn.textContent = preset === 0 ? 'Default' : `${preset}`;
                     btn.title = preset === 0
-                        ? 'Inherit MPM Domain PPC (0)'
+                        ? `Inherit ${ppcDomLabel} Domain PPC (0)`
                         : (is2D
                             ? `${preset} pts/cell (${Math.round(Math.sqrt(preset))}×${Math.round(Math.sqrt(preset))})`
                             : `${preset} pts/cell (${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))}×${Math.round(Math.cbrt(preset))})`);
@@ -6177,7 +6194,7 @@ export class PropertyGrid {
         this.stateManager.updateNodeParametersInPlace(node.id, { [key]: value });
 
         // 2. Synchronize domain defaults to active viewport node if inspected node is a domain
-        const isDomainNode = (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D' || node.type === 'FEMDomain3D');
+        const isDomainNode = (node.type === 'MPMDomain3D' || node.type === 'SPHDomain3D' || node.type === 'MPMDomain2D' || node.type === 'FEMDomain3D');
         const vpNode = this.getActiveViewportNode(node);
         if (isDomainNode && vpNode && vpNode.id !== node.id) {
             const vpSharedKeys = new Set([
@@ -6207,7 +6224,7 @@ export class PropertyGrid {
             if (vpToDomainKeys.has(key)) {
                 const owningModel = this.stateManager.getModelForNode(node.id) || this.stateManager.getActiveModel();
                 if (owningModel) {
-                    const mpmDomainNodes = owningModel.nodes.filter((n: any) => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                    const mpmDomainNodes = owningModel.nodes.filter((n: any) => n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'MPMDomain2D');
                     for (const mn of mpmDomainNodes) {
                         this.stateManager.updateNodeParametersInPlace(mn.id, { [key]: value });
                     }
@@ -6625,7 +6642,7 @@ export class PropertyGrid {
                     if (node.parameters['detonation_energy'] === undefined) updates['detonation_energy'] = 4.29e6;
                 }
             }
-        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation'].includes(key)) {
+        } else if (node.type === 'Material' && !['preset', 'base_preset', 'material_model', 'name', 'color', 'charge_target', 'seabed_target', 'ambient_air_target', 'water_target', 'domain_target', 'body_target', 'composition', 'material_type', 'provenance', 'reference', 'description', 'notes', 'tags', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'enable_gas_splitting', 'mpm_formulation'].includes(key)) {
             updates['preset'] = 'Custom';
             updates['provenance'] = 'user';
         } else if (key === 'space_time_scheme') {
@@ -6702,6 +6719,7 @@ export class PropertyGrid {
             const isDynamicSolverNode = (
                 node.type === 'CFDSolver' || node.type === 'CFDSolver2D' || node.type === 'CFDSolver3D' ||
                 node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain2D' || node.type === 'MPMDomain3D' ||
+                node.type === 'SPHDomain3D' ||
                 node.type === 'FEMDomain3D' || node.type === 'FSICoupler2D' || node.type === 'FSICoupler3D' ||
                 node.type === 'FEMFSICoupler3D'
             );
@@ -6710,7 +6728,8 @@ export class PropertyGrid {
                 const net = (window as any).networkManager;
                 if (net && net.isConnected() && (mStatus === 'INITIALIZED' || mStatus === 'RUNNING' || mStatus === 'PAUSED')) {
                     let scope = '1d';
-                    if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = '3d';
+                    if (node.type === 'SPHDomain3D') scope = 'sph_3d';
+                    else if (node.type === 'CFDSolver3D' || node.type === 'MarineHarbourDomain' || node.type === 'MPMDomain3D' || node.type === 'FEMDomain3D' || node.type === 'FSICoupler3D' || node.type === 'FEMFSICoupler3D') scope = '3d';
                     else if (node.type === 'CFDSolver2D' || node.type === 'MPMDomain2D' || node.type === 'FSICoupler2D') scope = '2d';
                     if (key === 'endtime') {
                         net.send({
@@ -6737,6 +6756,7 @@ export class PropertyGrid {
         const structuralKeys = [
             'material_model', 'material_type', 'preset', 'composition', 'charge_shape',
             'shape_type', 'dimension', 'space_time_scheme', 'init_mode',
+            'ale_mode', 'flux_scheme', 'enable_gas_splitting', 'enable_hydrostatic_init',
             'solid_model', 'burn_model', 'product_model', 'afterburn_enabled',
             'enable_heterogeneity', 'enable_anisotropy',
             'erosion_source', 'enable_strain_erosion', 'enable_stress_erosion', 'enable_damage_erosion', 'enable_timestep_erosion', 'enable_density_erosion', 'erode_to_fv_grid',
@@ -6974,7 +6994,7 @@ export class PropertyGrid {
         if (targetNode) {
             const node = targetNode;
             const state = this.stateManager.getCurrentState();
-            if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D') {
+            if (node.type === 'MPMObject3D' || node.type === 'MPMObject2D' || node.type === 'SPHObject3D') {
                 const pRow = this.rootElement.querySelector('[data-mpm-stat="particles"] td:last-child');
                 const sRow = this.rootElement.querySelector('[data-mpm-stat="spacing"] td:last-child');
                 const mRow = this.rootElement.querySelector('[data-mpm-stat="memory"] td:last-child');
@@ -6984,7 +7004,7 @@ export class PropertyGrid {
                     if (sRow) sRow.textContent = `${((mpmCounts.p_dx ?? 0.01) * 1000).toFixed(2)} mm`;
                     if (mRow) mRow.textContent = `RAM ${(mpmCounts.ramMB ?? 0).toFixed(1)} MB · VRAM ${(mpmCounts.vramMB ?? 0).toFixed(1)} MB`;
                 }
-            } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D') {
+            } else if (node.type === 'MPMDomain3D' || node.type === 'MPMDomain2D' || node.type === 'SPHDomain3D') {
                 const bRow = this.rootElement.querySelector('[data-mpm-domain-stat="bodies"] td:last-child');
                 const pRow = this.rootElement.querySelector('[data-mpm-domain-stat="particles"] td:last-child');
                 const vRow = this.rootElement.querySelector('[data-mpm-domain-stat="vram"] td:last-child');
@@ -6998,11 +7018,13 @@ export class PropertyGrid {
                     const soaMb = (live && live.vramSoAMB > 0) ? live.vramSoAMB : (mpmCounts.totalVramMB ?? 0);
                     if (bRow) bRow.textContent = `${mpmCounts.objCount} objects`;
                     if (pRow) pRow.textContent = `${dispPts.toLocaleString()}${ptsSuffix}`;
-                    if (vRow) vRow.textContent = `${fmtMB(soaMb)} (${mpmCounts.bytesPerParticle ?? 116} B/p)`;
+                    if (vRow) vRow.textContent = `${fmtMB(soaMb)} (${mpmCounts.bytesPerParticle ?? (node.type === 'SPHDomain3D' ? 188 : 116)} B/p)`;
                     if (gRow) {
-                        gRow.textContent = (live && live.vramTotalMB > 0)
-                            ? `${fmtMB(live.vramTotalMB)} total (Grid ${fmtMB(live.vramGridMB)}${live.vramDfgsMB > 0 ? ` · DFGS ${fmtMB(live.vramDfgsMB)}` : ''})`
-                            : `${fmtMB(mpmCounts.estTotalVramMB ?? soaMb)} total (Grid ${fmtMB(mpmCounts.estGridVramMB ?? 0)}${(mpmCounts.estDfgsVramMB ?? 0) > 0 ? ` · DFGS ${fmtMB(mpmCounts.estDfgsVramMB ?? 0)}` : ''})`;
+                        gRow.textContent = node.type === 'SPHDomain3D'
+                            ? `${fmtMB(soaMb)} total (0 B Volumetric Grid · 3-Level Spatial Hash)`
+                            : ((live && live.vramTotalMB > 0)
+                                ? `${fmtMB(live.vramTotalMB)} total (Grid ${fmtMB(live.vramGridMB)}${live.vramDfgsMB > 0 ? ` · DFGS ${fmtMB(live.vramDfgsMB)}` : ''})`
+                                : `${fmtMB(mpmCounts.estTotalVramMB ?? soaMb)} total (Grid ${fmtMB(mpmCounts.estGridVramMB ?? 0)}${(mpmCounts.estDfgsVramMB ?? 0) > 0 ? ` · DFGS ${fmtMB(mpmCounts.estDfgsVramMB ?? 0)}` : ''})`);
                     }
                 }
             } else if (node.type === 'FEMObject3D') {
@@ -7049,7 +7071,7 @@ export class PropertyGrid {
                     }
                 }
                 if (pRow) {
-                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                    const mpmDomain = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D' || n.type === 'SPHDomain3D');
                     if (mpmDomain) {
                         const mCounts = resolveMPMCounts(mpmDomain, state ?? undefined);
                         const live = mCounts.liveStats;
@@ -7061,7 +7083,7 @@ export class PropertyGrid {
             }
             const vpMpmRow = this.rootElement.querySelector('[data-vp-stat="mpm_particles"] td:last-child');
             if (vpMpmRow) {
-                const mpmDom = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+                const mpmDom = state?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D' || n.type === 'SPHDomain3D');
                 if (mpmDom) {
                     const mc = resolveMPMCounts(mpmDom, state ?? undefined);
                     const live = mc.liveStats;
@@ -7114,17 +7136,17 @@ export class PropertyGrid {
             const matModel = node.parameters['material_model'] || 'Hypoelastic';
 
             if (matModel === 'Ideal Gas') {
-                return ['ambient_air_target', 'material_model', 'preset', 'density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_R'];
+                return ['ambient_air_target', 'material_model', 'preset', 'density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_R', 'enable_gas_splitting'];
             } else if (matModel === 'JWL Detonation Gas') {
                 return [
                     'material_model', 'preset', 'composition', 'rho', 'detonation_energy', 'det_vel', 'initial_temperature',
                     'jwl_A', 'jwl_B', 'jwl_R1', 'jwl_R2', 'jwl_omega',
                     'afterburn_enabled', 'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
                     'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
-                    'afterburn_ambient_o2_fraction'
+                    'afterburn_ambient_o2_fraction', 'enable_gas_splitting'
                 ];
             } else if (matModel === 'Ideal Gas Charge') {
-                return ['material_model', 'preset', 'composition', 'ideal_rho_0', 'ideal_e_0', 'initial_temperature', 'ideal_gamma', 'ideal_R'];
+                return ['material_model', 'preset', 'composition', 'ideal_rho_0', 'ideal_e_0', 'initial_temperature', 'ideal_gamma', 'ideal_R', 'enable_gas_splitting'];
             }
 
             if (!node.parameters['material_model']) {
@@ -7172,7 +7194,7 @@ export class PropertyGrid {
                     'afterburn_enabled', 'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
                     'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
                     'afterburn_ambient_o2_fraction',
-                    'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'
+                    'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid', 'enable_gas_splitting'
                 );
 
                 return keys;
@@ -7183,7 +7205,7 @@ export class PropertyGrid {
                     'material_model', 'preset', 'transfer_scheme', 'density', 'initial_temperature',
                     'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant', 'tait_variant_str',
                     'bulk_viscosity_b1', 'bulk_viscosity_b2',
-                    'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'
+                    'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid', 'enable_gas_splitting'
                 ];
             }
 
@@ -7422,6 +7444,39 @@ export class PropertyGrid {
             return keys.filter(k => k in node.parameters || k === 'bardenhagen_grouping_policy' || k === 'bardenhagen_initial_tie' || k === 'enable_crack_splitting' || k === 'mpm_formulation' || k === 'nonlocal_radius');
         }
 
+        if (node.type === 'SPHDomain3D') {
+            const hasGasSplit = parseParamBool(node.parameters['enable_gas_splitting'], false);
+            const hasHydroInit = parseParamBool(node.parameters['enable_hydrostatic_init'], false);
+            const hasDtErode = parseParamBool(node.parameters['enable_timestep_erosion'], false);
+            const keys = [
+                'device', 'precision', 'connected_detonators',
+                'ale_mode', 'kernel_type', 'flux_scheme', 'gradient_correction', 'time_integrator',
+                'ppc', 'particle_spacing', 'particle_distribution', 'boundary_filling',
+                'h_factor', 'h_min_ratio', 'h_max_ratio',
+                'ale_shift_coeff', 'gamma_stab', 'av_alpha', 'av_beta',
+                'contact_friction', 'contact_stiffness',
+                'enable_frictional_heating', 'enable_thermal_conduction', 'thermal_diffusivity',
+                'enable_timestep_erosion'
+            ];
+            if (hasDtErode) {
+                keys.push('timestep_erosion_factor');
+            }
+            keys.push('enable_gas_splitting');
+            if (hasGasSplit) {
+                keys.push('split_ratio', 'split_capacity_factor', 'max_split_level');
+            }
+            keys.push('enable_hydrostatic_init');
+            if (hasHydroInit) {
+                keys.push('ambient_pressure', 'hydrostatic_surface_z');
+            }
+            keys.push(
+                'gravity_x', 'gravity_y', 'gravity_z',
+                'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max',
+                'morton_sort_interval', 'cfl', 'endtime'
+            );
+            return keys.filter(k => k in node.parameters || k === 'connected_detonators' || k === 'device' || k === 'precision' || k === 'ale_mode');
+        }
+
         if (node.type === 'MPMObject2D') {
             const shape = node.parameters['shape_type'] || 'Rectangle';
             const geomKeys = shape === 'Circle'
@@ -7430,16 +7485,19 @@ export class PropertyGrid {
             return ['target_domain', 'material', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', ...geomKeys, 'vel_x', 'vel_y', 'angular_vel'].filter(k => k in node.parameters || k === 'material' || k === 'target_domain');
         }
 
-        if (node.type === 'MPMObject3D') {
+        if (node.type === 'MPMObject3D' || node.type === 'SPHObject3D') {
             const shape = node.parameters['shape_type'] || 'Box';
+            const curState = this.stateManager.getCurrentState();
+            const hasSphModel = node.type === 'SPHObject3D' || Boolean(curState?.nodes.some(n => n.type === 'SPHDomain3D'));
+            const sphExtra = hasSphModel ? ['ale_mode_override', 'is_rigid', 'is_fixed'] : [];
             if (shape === 'Box') {
-                return ['target_domain', 'material', 'velocity_group', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
+                return ['target_domain', 'material', 'velocity_group', ...sphExtra, 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
             } else if (shape === 'Sphere') {
-                return ['target_domain', 'material', 'velocity_group', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'radius', 'inner_radius', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
+                return ['target_domain', 'material', 'velocity_group', ...sphExtra, 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'radius', 'inner_radius', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
             } else if (shape === 'Cylinder') {
-                return ['target_domain', 'material', 'velocity_group', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'radius', 'inner_radius', 'height', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
+                return ['target_domain', 'material', 'velocity_group', ...sphExtra, 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'radius', 'inner_radius', 'height', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain');
             } else if (shape === 'STL') {
-                return ['target_domain', 'material', 'velocity_group', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'voxelization_method', 'stl_file', 'origin_mode', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain' || k === 'origin_mode');
+                return ['target_domain', 'material', 'velocity_group', ...sphExtra, 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'voxelization_method', 'stl_file', 'origin_mode', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'].filter(k => k in node.parameters || k === 'material' || k === 'velocity_group' || k === 'target_domain' || k === 'origin_mode');
             }
         }
 
@@ -7605,16 +7663,16 @@ export class PropertyGrid {
                 }
             }
             const state = this.stateManager.getCurrentState();
-            const is3D = state ? state.nodes.some(n => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D') : true;
+            const is3D = state ? state.nodes.some(n => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D') : true;
             const hasFem = state ? state.nodes.some(n =>
                 n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D' ||
                 n.type === 'FEMBeam3D' || n.type === 'FEMRebar3D' || n.type === 'FEMFSICoupler3D' ||
                 (n.type === 'MarineHarbourDomain' && !['Pure_FV', 'Full_Domain_MPM', 'Local_Crater_MPM'].includes(n.parameters?.seabed_mesh_type))
             ) : false;
             const hasMpm = state ? state.nodes.some(n =>
-                n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D' ||
+                n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || n.type === 'SPHDomain3D' || n.type === 'SPHObject3D' || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D' ||
                 n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' ||
-                (n.type === 'FEMDomain3D' && Boolean(n.parameters?.convert_failed_elements_to_mpm)) ||
+                (n.type === 'FEMDomain3D' && parseParamBool(n.parameters?.convert_failed_elements_to_mpm, false)) ||
                 (n.type === 'MarineHarbourDomain' && (n.parameters?.water_discretization_mode !== 'Pure_FV' || ['Hybrid_MPM_Crater_FEM_FarField', 'Full_Domain_MPM', 'Local_Crater_MPM'].includes(n.parameters?.seabed_mesh_type)))
             ) : false;
             const hasObstacles = state ? state.nodes.some(n => n.type === 'STLGeometry' || n.type === 'PrimitiveGeometry3D' || n.type === 'Obstacle3D' || n.type === 'Obstacle') : true;
@@ -7739,7 +7797,7 @@ export class PropertyGrid {
 
     private groupParameters(node: Node): { id: string; title: string; params: { key: string; value: any }[] }[] {
         const state = this.stateManager.getCurrentState();
-        const is3D = state ? state.nodes.some(n => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain') : true;
+        const is3D = state ? state.nodes.some(n => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || n.type === 'Telemetry3DViewport' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'FEMDomain3D' || n.type === 'MarineHarbourDomain') : true;
 
         let isCoupledModel = false;
         const allModels = this.stateManager.getAllModels();
@@ -7801,7 +7859,7 @@ export class PropertyGrid {
         if (node.type === 'Telemetry3DViewport') {
             addGroup('vp_general', 'Viewport Refresh & Legend', ['viewport_refresh_rate', 'show_color_bar', 'show_grid']);
             addGroup('vp_rendering', 'Global Representation & Palette', ['colormap', 'opacity', 'representation_mode', 'auto_range']);
-            addGroup('vp_mpm', 'MPM Particle Point Cloud', ['showMPMParticles', 'mpmParticleDiameter', 'mpmParticleSize', 'mpmParticleQuantity', 'mpmParticleColormap', 'mpmParticleOpacity', 'mpmParticleAutoScale', 'mpmParticleLogScale', 'mpmParticleMinVal', 'mpmParticleMaxVal']);
+            addGroup('vp_mpm', ctx.hasSPH ? 'γ-SPH Particle Point Cloud' : 'MPM Particle Point Cloud', ['showMPMParticles', 'mpmParticleDiameter', 'mpmParticleSize', 'mpmParticleQuantity', 'mpmParticleColormap', 'mpmParticleOpacity', 'mpmParticleAutoScale', 'mpmParticleLogScale', 'mpmParticleMinVal', 'mpmParticleMaxVal']);
             addGroup('vp_fem', 'FEM Solid & Structural Mesh', ['showFEMMesh', 'femSolid', 'femWireframe', 'femQuantity', 'femColormap', 'femOpacity', 'showRebar', 'showBeams']);
             addGroup('vp_overlays', 'Mesh & Gauge Overlays', ['show_gauges', 'show_stl']);
             return groups;
@@ -8137,6 +8195,17 @@ export class PropertyGrid {
             return groups;
         }
 
+        if (node.type === 'SPHDomain3D') {
+            addGroup('sph_hardware', 'Hardware, Precision & Triggers', ['device', 'precision', 'connected_detonators', 'morton_sort_interval', 'cfl', 'endtime']);
+            addGroup('sph_ale_riemann', 'γ-SPH ALE & Riemann Formulation', ['ale_mode', 'kernel_type', 'flux_scheme', 'gradient_correction', 'time_integrator', 'ale_shift_coeff', 'gamma_stab', 'av_alpha', 'av_beta']);
+            addGroup('sph_seeding', 'Particle Seeding & Adaptive Kernel Length (h)', ['ppc', 'particle_spacing', 'particle_distribution', 'boundary_filling', 'h_factor', 'h_min_ratio', 'h_max_ratio', 'enable_gas_splitting', 'split_ratio', 'split_capacity_factor', 'max_split_level']);
+            addGroup('sph_contact_therm', 'Multi-Body Contact, Fracture & Thermomechanics', ['contact_friction', 'contact_stiffness', 'enable_frictional_heating', 'enable_thermal_conduction', 'thermal_diffusivity', 'enable_timestep_erosion', 'timestep_erosion_factor']);
+            addGroup('sph_bc_body', 'Boundary Conditions, Hydrostatics & Gravity', ['enable_hydrostatic_init', 'ambient_pressure', 'hydrostatic_surface_z', 'gravity_x', 'gravity_y', 'gravity_z', 'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max']);
+            const remaining = visibleKeys.filter(k => !assignedKeys.has(k));
+            addGroup('general', 'General & Custom Parameters', remaining);
+            return groups;
+        }
+
         if (node.type === 'Obstacle') {
             addGroup('obs_geom', '2D Axisymmetric / Planar Box Bounds', ['r1', 'r2', 'z1', 'z2']);
             addGroup('obs_mech', 'Structural Yield & Destructibility', ['is_destructible', 'yield_stress', 'rho']);
@@ -8145,11 +8214,19 @@ export class PropertyGrid {
             return groups;
         }
 
-        if (node.type === 'MPMObject2D' || node.type === 'MPMObject3D') {
-            addGroup('obj_mat', 'Constitutive Material & Velocity Group', ['target_domain', 'material', 'velocity_group']);
+        if (node.type === 'MPMObject2D' || node.type === 'MPMObject3D' || node.type === 'SPHObject3D') {
+            if (node.type === 'MPMObject3D' && ctx.hasSPH) {
+                if (node.parameters['ale_mode_override'] === undefined) node.parameters['ale_mode_override'] = 'Inherit';
+                if (node.parameters['is_rigid'] === undefined) node.parameters['is_rigid'] = false;
+                if (node.parameters['is_fixed'] === undefined) node.parameters['is_fixed'] = false;
+                if (!visibleKeys.includes('ale_mode_override')) visibleKeys.push('ale_mode_override');
+                if (!visibleKeys.includes('is_rigid')) visibleKeys.push('is_rigid');
+                if (!visibleKeys.includes('is_fixed')) visibleKeys.push('is_fixed');
+            }
+            addGroup('obj_mat', 'Constitutive Material & Velocity Group', ['target_domain', 'material', 'velocity_group', 'ale_mode_override']);
             addGroup('mpm_seeding', 'Particle Seeding & Discretization', ['particle_distribution', 'boundary_filling', 'ppc']);
-            addGroup('mpm_geom', 'Geometry, Mesh & Domain Bounds', ['shape_type', 'origin_mode', 'stl_file', 'voxelization_method', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height']);
-            addGroup('mpm_kinematics', 'Boundary Conditions & Kinematics', ['vel_x', 'vel_y', 'vel_z', 'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z']);
+            addGroup('mpm_geom', 'Geometry, Mesh & Domain Bounds', ['shape_type', 'origin_mode', 'stl_file', 'voxelization_method', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'clip_z_min', 'clip_z_max']);
+            addGroup('mpm_kinematics', 'Boundary Conditions & Kinematics', ['is_rigid', 'is_fixed', 'vel_x', 'vel_y', 'vel_z', 'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z']);
             const remaining = visibleKeys.filter(k => !assignedKeys.has(k));
             addGroup('general', 'General & Custom Parameters', remaining);
             return groups;
@@ -8268,7 +8345,7 @@ export class PropertyGrid {
             return groups;
         }
 
-        if (['MPMObject2D', 'MPMObject3D', 'FEMObject3D'].includes(node.type as string)) {
+        if (['MPMObject2D', 'MPMObject3D', 'SPHObject3D', 'FEMObject3D'].includes(node.type as string)) {
             addGroup('obj_mat', 'Constitutive Material & EOS', ['material']);
             addGroup('obj_geom', 'Geometry & Placement', ['shape_type', 'boundary_condition', 'pos_x', 'pos_y', 'pos_z', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'nx', 'ny', 'nz', 'scale_x', 'scale_y', 'scale_z', 'stl_file', 'k_file']);
             addGroup('obj_kinematics', 'Initial Kinematics & Velocity', ['vel_x', 'vel_y', 'vel_z', 'angular_vel', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z']);
@@ -8304,7 +8381,7 @@ export class PropertyGrid {
             addGroup('vtk_domains', 'Physics Domains & Strides', ['export_cfd_2d', 'export_slices', 'export_volumes', 'export_obstacles', 'export_stl_faces', 'stl_outside_domain', 'tessellate_stl_faces', 'tessellation_max_edge', 'export_fem', 'export_mpm', 'export_mpm_density_grid', 'volume_stride', 'slice_stride', 'roi_enabled', 'roi_xmin', 'roi_xmax', 'roi_ymin', 'roi_ymax', 'roi_zmin', 'roi_zmax', 'downsample_stride', 'fields']);
             addGroup('vtk_cfd_qty', 'CFD Eulerian Fluid Fields', ['qty_pressure', 'qty_density', 'qty_velocity', 'qty_energy', 'qty_reacted', 'qty_unreacted', 'qty_air', 'qty_overpressure', 'qty_impulse', 'qty_temperature', 'qty_afterburn_rate', 'qty_fuel_density']);
             addGroup('vtk_fem_qty', 'Solid FEM Structural Fields', ['qty_fem_stress', 'qty_fem_strain', 'qty_fem_pressure', 'qty_fem_temp', 'qty_fem_damage', 'qty_fem_vel', 'qty_fem_disp']);
-            addGroup('vtk_mpm_qty', 'Solid MPM Particle Fields', ['qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel']);
+            addGroup('vtk_mpm_qty', ctx.hasSPH ? 'γ-SPH Particle Fields' : 'Solid MPM Particle Fields', ['qty_mpm_stress', 'qty_mpm_strain', 'qty_mpm_damage', 'qty_mpm_pressure', 'qty_mpm_material_id', 'qty_mpm_object_id', 'qty_mpm_particle_density', 'qty_mpm_failed', 'qty_mpm_melted', 'qty_mpm_jacobian', 'qty_mpm_temp', 'qty_mpm_vel']);
             const remaining = visibleKeys.filter(k => !assignedKeys.has(k));
             addGroup('general', 'General & Custom Parameters', remaining);
             return groups;
@@ -8409,12 +8486,12 @@ export class PropertyGrid {
     }
 
     private createConnectionAccordion(node: Node, state: SimulationState | null): HTMLElement | null {
-        const isSolver = ['MPMDomain3D', 'MPMDomain2D', 'CFDSolver3D', 'CFDSolver2D', 'CFDSolver'].includes(node.type);
+        const isSolver = ['MPMDomain3D', 'SPHDomain3D', 'MPMDomain2D', 'CFDSolver3D', 'CFDSolver2D', 'CFDSolver'].includes(node.type);
         const isFemDomain = node.type === 'FEMDomain3D';
         const isMesh = isDomainMesh3DNode(node.type) || isDomainMesh2DNode(node.type) || node.type === 'DomainMesh';
         const isCharge = ['Charge3D', 'Charge2D', 'Charge1D'].includes(node.type);
         const isMaterial = node.type === 'Material' || (node.type as string).startsWith('MPMMaterial');
-        const isMpmObject = node.type === 'MPMObject3D' || node.type === 'MPMObject2D';
+        const isMpmObject = node.type === 'MPMObject3D' || node.type === 'SPHObject3D' || node.type === 'MPMObject2D';
         const isFemObject = node.type === 'FEMObject3D' || node.type === 'LSDynaImporter3D' || node.type === 'FEMBeam3D' || node.type === 'FEMRebar3D';
         const isFemFsiCoupler = node.type === 'FEMFSICoupler3D';
         const isMpmFsiCoupler = node.type === 'FSICoupler3D' || node.type === 'FSICoupler2D';
@@ -8430,6 +8507,8 @@ export class PropertyGrid {
             sectionTitle = '🌊 FSI Coupled Solvers & Topology';
         } else if (isMarineHarbour) {
             sectionTitle = '⚓ Marine Harbour & Multi-Physics UNDEX Pipeline';
+        } else if (node.type === 'SPHDomain3D') {
+            sectionTitle = '🟣 γ-SPH 3D ALE Meshless Pipeline & Topology';
         } else if (isSolver) {
             sectionTitle = '📐 CFD Domain Pipeline & Topology';
         } else if (isCharge) {
@@ -8441,7 +8520,8 @@ export class PropertyGrid {
         } else if (isMesh) {
             sectionTitle = '⚙️ Solver & Physics Domain Binding';
         } else if (isMpmObject) {
-            sectionTitle = '🌐 Target MPM Domain & Background Grid';
+            const objMode = resolveParticleSolverMode(state?.nodes, node, state?.connections);
+            sectionTitle = objMode === 'sph' ? '🟣 Target γ-SPH Domain & Seeding' : '🌐 Target MPM Domain & Background Grid';
         } else if (isFemObject) {
             sectionTitle = '🏛️ Target FEM Domain Binding';
         }
@@ -8504,7 +8584,7 @@ export class PropertyGrid {
 
             const defOption = document.createElement('option');
             defOption.value = '';
-            defOption.textContent = '(None / Disconnected)';
+            defOption.textContent = node.type === 'SPHDomain3D' ? '(Auto-Fit Meshless / Use particle_spacing)' : '(None / Disconnected)';
             select.appendChild(defOption);
 
             modelMeshNodes.forEach((mesh: Node) => {
@@ -8536,15 +8616,17 @@ export class PropertyGrid {
                 this.render(true);
             });
 
-            table.appendChild(this.createTableRow('Background Grid / Mesh', select));
+            table.appendChild(this.createTableRow(node.type === 'SPHDomain3D' ? 'Seeding Bounds / Mesh (Optional)' : 'Background Grid / Mesh', select));
 
             const connectedMesh = allProjectNodes.find(n => n.id === currentMeshId);
             if (connectedMesh) {
                 const meshCounts = resolveMeshCounts(connectedMesh, state ?? undefined);
-                table.appendChild(this.createStatRow('Connected Grid Entity', `${(connectedMesh as any).name || connectedMesh.parameters?.name || connectedMesh.type} [${connectedMesh.id.substring(0, 8)}]`, '#38bdf8'));
+                table.appendChild(this.createStatRow(node.type === 'SPHDomain3D' ? 'Seeding Bounds Entity (0 B Grid)' : 'Connected Grid Entity', `${(connectedMesh as any).name || connectedMesh.parameters?.name || connectedMesh.type} [${connectedMesh.id.substring(0, 8)}]`, '#38bdf8'));
                 if (meshCounts.dimension === '3D') {
-                    table.appendChild(this.createStatRow('Grid Resolution', `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells (Total: ${meshCounts.totalCells.toLocaleString()})`, '#38bdf8'));
-                    table.appendChild(this.createStatRow('Cell Size (dx=dy=dz)', `${((meshCounts.cellSize ?? 0.01) * 1000).toFixed(2)} mm`, '#4ec9b0'));
+                    if (node.type !== 'SPHDomain3D') {
+                        table.appendChild(this.createStatRow('Grid Resolution', `${meshCounts.nx} × ${meshCounts.ny} × ${meshCounts.nz} cells (Total: ${meshCounts.totalCells.toLocaleString()})`, '#38bdf8'));
+                    }
+                    table.appendChild(this.createStatRow(node.type === 'SPHDomain3D' ? 'Reference Seeding Cell (dx)' : 'Cell Size (dx=dy=dz)', `${((meshCounts.cellSize ?? 0.01) * 1000).toFixed(2)} mm`, '#4ec9b0'));
                     table.appendChild(this.createStatRow('Domain Bounds Box', `[${(connectedMesh.parameters?.xmin ?? 0).toFixed(3)} .. ${(connectedMesh.parameters?.xmax ?? 1).toFixed(3)}] × [${(connectedMesh.parameters?.ymin ?? 0).toFixed(3)} .. ${(connectedMesh.parameters?.ymax ?? 1).toFixed(3)}] × [${(connectedMesh.parameters?.zmin ?? 0).toFixed(3)} .. ${(connectedMesh.parameters?.zmax ?? 1).toFixed(3)}] m`, '#cbd5e1'));
                     table.appendChild(this.createStatRow('Domain Box Volume', `${(meshCounts.volume ?? 0).toFixed(4)} m³`, '#cbd5e1'));
                 } else if (meshCounts.dimension === '2D') {
@@ -8552,6 +8634,12 @@ export class PropertyGrid {
                     table.appendChild(this.createStatRow('Cell Size (dr=dz)', `${((meshCounts.cellSize ?? 0.01) * 1000).toFixed(2)} mm`, '#4ec9b0'));
                 }
                 table.appendChild(this.createStatRow('Connection Port', `Wired: [${connectedMesh.id.substring(0, 8)}:mesh] ➔ [${node.id.substring(0, 8)}:mesh]`, '#4ade80'));
+            } else if (node.type === 'SPHDomain3D') {
+                const rawDp = Number(node.parameters?.particle_spacing ?? 0);
+                const ppc = Math.max(1, Number(node.parameters?.ppc ?? 8));
+                const effDpMm = (rawDp > 0 ? rawDp : (0.02 / Math.cbrt(ppc))) * 1000;
+                table.appendChild(this.createStatRow('Meshless Spatial Hash', '✅ 3-Level Unbounded Spatial Hash (0 B Volumetric Grid)', '#4ade80'));
+                table.appendChild(this.createStatRow('Effective Particle Spacing (dp)', `${effDpMm.toFixed(2)} mm ${rawDp > 0 ? '[Explicit particle_spacing]' : `[Auto dx=20 mm / cbrt(PPC=${ppc})]`}`, '#c084fc'));
             } else {
                 table.appendChild(this.createStatRow('Connection Status', '⚠️ No Background Grid Connected (Select from dropdown)', '#f87171'));
                 table.appendChild(this.createStatRow('Model Readiness', '❌ INCOMPLETE: Background grid must be defined and connected', '#f87171'));
@@ -9260,7 +9348,7 @@ export class PropertyGrid {
 
             const is2D = isDomainMesh2DNode(node.type) || node.parameters?.dimension === '2D';
             const targetSolverTypes: string[] = isDomainMesh3DNode(node.type)
-                ? ['MPMDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain']
+                ? ['MPMDomain3D', 'SPHDomain3D', 'CFDSolver3D', 'FEMDomain3D', 'MarineHarbourDomain']
                 : (is2D ? ['MPMDomain2D', 'CFDSolver2D'] : ['CFDSolver']);
 
             const modelSolverNodes = candidateNodes.filter((n: Node) => targetSolverTypes.includes(n.type));
@@ -9316,6 +9404,10 @@ export class PropertyGrid {
                     const ppc = connectedSolver.parameters?.ppc ?? 8;
                     const scheme = connectedSolver.parameters?.space_time_scheme ?? 'Leapfrog';
                     table.appendChild(this.createStatRow('MPM Formulation', `PPC = ${ppc} · Scheme = ${scheme}`, '#c084fc'));
+                } else if (connectedSolver.type === 'SPHDomain3D') {
+                    const ppc = connectedSolver.parameters?.ppc ?? 8;
+                    const aleMode = connectedSolver.parameters?.ale_mode ?? 'ALE Shift';
+                    table.appendChild(this.createStatRow('γ-SPH 3D ALE Formulation', `PPC = ${ppc} · Mode = ${aleMode} (0 B Volumetric Grid)`, '#a78bfa'));
                 } else if (connectedSolver.type === 'CFDSolver3D' || connectedSolver.type === 'CFDSolver2D' || connectedSolver.type === 'CFDSolver') {
                     const cfl = connectedSolver.parameters?.cfl ?? 0.6;
                     const scheme = connectedSolver.parameters?.space_time_scheme || 'ADER-2';
@@ -9337,9 +9429,11 @@ export class PropertyGrid {
                 }
             }
 
-            const targetDomainType = node.type === 'MPMObject3D' ? 'MPMDomain3D' : 'MPMDomain2D';
-            const modelDomainNodes = candidateNodes.filter((n: Node) => n.type === targetDomainType);
-            const otherDomainNodes = allProjectNodes.filter((n: Node) => n.type === targetDomainType && !modelDomainNodes.some(m => m.id === n.id));
+            const validDomainTypes = (node.type === 'MPMObject3D' || node.type === 'SPHObject3D')
+                ? ['MPMDomain3D', 'SPHDomain3D']
+                : ['MPMDomain2D'];
+            const modelDomainNodes = candidateNodes.filter((n: Node) => validDomainTypes.includes(n.type));
+            const otherDomainNodes = allProjectNodes.filter((n: Node) => validDomainTypes.includes(n.type) && !modelDomainNodes.some(m => m.id === n.id));
 
             const select = document.createElement('select');
             select.className = 'property-select';
@@ -9372,14 +9466,17 @@ export class PropertyGrid {
                 this.render(true);
             });
 
-            table.appendChild(this.createTableRow('Target MPM Domain', select));
+            table.appendChild(this.createTableRow(node.type === 'SPHObject3D' ? 'Target γ-SPH / MPM Domain' : 'Target MPM / γ-SPH Domain', select));
 
             const connectedDomain = allProjectNodes.find(n => n.id === currentDomainId);
             if (connectedDomain) {
+                const isSphDom = connectedDomain.type === 'SPHDomain3D';
                 const domainPpc = Number(connectedDomain.parameters?.ppc ?? 8);
-                const domainScheme = connectedDomain.parameters?.space_time_scheme ?? 'Leapfrog';
-                table.appendChild(this.createStatRow('Assigned MPM Domain', `${(connectedDomain as any).name || connectedDomain.parameters?.name || connectedDomain.type} [${connectedDomain.id.substring(0, 8)}]`, '#c084fc'));
-                table.appendChild(this.createStatRow('Domain Discretization', `PPC = ${domainPpc} · Time Scheme = ${domainScheme}`, '#c084fc'));
+                const domainScheme = isSphDom
+                    ? `${connectedDomain.parameters?.ale_mode ?? 'ALE Shift'} · ${connectedDomain.parameters?.time_integrator ?? 'Symplectic Leapfrog'}`
+                    : (connectedDomain.parameters?.space_time_scheme ?? 'Leapfrog');
+                table.appendChild(this.createStatRow(isSphDom ? 'Assigned γ-SPH Domain' : 'Assigned MPM Domain', `${(connectedDomain as any).name || connectedDomain.parameters?.name || connectedDomain.type} [${connectedDomain.id.substring(0, 8)}]`, '#c084fc'));
+                table.appendChild(this.createStatRow('Domain Discretization', `PPC = ${domainPpc} · Scheme = ${domainScheme}`, '#c084fc'));
 
                 let domainMeshConn = state?.connections.find((c: any) =>
                     (c.toNode === connectedDomain.id && (c.toPort === 'mesh' || c.toPort === 'in' || c.toPort === 'grid')) ||
@@ -9391,7 +9488,7 @@ export class PropertyGrid {
                 if (domainMeshNode) {
                     const p = domainMeshNode.parameters || {};
                     const cellSize = Number(p.cell_size ?? 0.01);
-                    table.appendChild(this.createStatRow('Associated Background Grid', `${(domainMeshNode as any).name || domainMeshNode.parameters?.name || domainMeshNode.type} [${domainMeshNode.id.substring(0, 8)}]`, '#38bdf8'));
+                    table.appendChild(this.createStatRow(isSphDom ? 'Seeding Bounds Entity (0 B Grid)' : 'Associated Background Grid', `${(domainMeshNode as any).name || domainMeshNode.parameters?.name || domainMeshNode.type} [${domainMeshNode.id.substring(0, 8)}]`, '#38bdf8'));
                     table.appendChild(this.createStatRow('Grid Cell Spacing (dx)', `dx = ${(cellSize * 1000).toFixed(2)} mm`, '#4ec9b0'));
 
                     const effPpcRes = resolveParticlePpc(node.parameters?.ppc, domainPpc, node.type === 'MPMObject2D');
@@ -9399,11 +9496,13 @@ export class PropertyGrid {
                     const isPerObj = effPpcRes.source === 'object';
                     const effDistRes = resolveParticleDistribution(node.parameters?.particle_distribution, connectedDomain.parameters?.particle_distribution);
                     const effFillRes = resolveBoundaryFilling(node.parameters?.boundary_filling, connectedDomain.parameters?.boundary_filling);
-                    const pSpacing = (cellSize / (node.type === 'MPMObject3D' ? Math.cbrt(effPpc) : Math.sqrt(effPpc))) * 1000;
+                    const is3dObj = node.type === 'MPMObject3D' || node.type === 'SPHObject3D';
+                    const explicitDp = isSphDom ? Number(connectedDomain.parameters?.particle_spacing ?? 0) : 0;
+                    const pSpacing = (explicitDp > 0 ? explicitDp : (cellSize / (is3dObj ? Math.cbrt(effPpc) : Math.sqrt(effPpc)))) * 1000;
                     table.appendChild(this.createStatRow('Particle Sampling Spacing', `~${pSpacing.toFixed(2)} mm (${effPpc} particles/cell ${isPerObj ? '[Per-Object Override]' : '[Domain Default]'})`, '#4ec9b0'));
                     table.appendChild(this.createStatRow('Effective Lattice Seeding', `${effDistRes.distribution} (${effDistRes.source === 'object' ? 'Override' : 'Domain'}) · ${effFillRes.filling} (${effFillRes.source === 'object' ? 'Override' : 'Domain'})`, '#c084fc'));
 
-                    if (node.type === 'MPMObject3D' && isDomainMesh3DNode(domainMeshNode.type)) {
+                    if (is3dObj && isDomainMesh3DNode(domainMeshNode.type)) {
                         const gxMin = Number(p.xmin ?? 0.0);
                         const gxMax = Number(p.xmax ?? 1.0);
                         const gyMin = Number(p.ymin ?? 0.0);
@@ -9443,17 +9542,23 @@ export class PropertyGrid {
                                      ozMin >= gzMin - 1e-5 && ozMax <= gzMax + 1e-5;
 
                         if (fits) {
-                            table.appendChild(this.createStatRow('Domain Containment', '✅ Object fits entirely inside background grid', '#4ade80'));
+                            table.appendChild(this.createStatRow('Domain Containment', '✅ Object fits entirely inside domain bounds', '#4ade80'));
                         } else {
-                            table.appendChild(this.createStatRow('Domain Containment', '⚠️ Warning: Object bounds extend outside background grid!', '#f87171'));
+                            table.appendChild(this.createStatRow('Domain Containment', '⚠️ Warning: Object bounds extend outside domain box!', '#f87171'));
                         }
                     }
+                } else if (isSphDom) {
+                    const effPpcRes = resolveParticlePpc(node.parameters?.ppc, domainPpc, false);
+                    const rawDp = Number(connectedDomain.parameters?.particle_spacing ?? 0);
+                    const effDpMm = (rawDp > 0 ? rawDp : (0.02 / Math.cbrt(effPpcRes.ppc))) * 1000;
+                    table.appendChild(this.createStatRow('Meshless Spatial Hash', '✅ Auto-Fitted Meshless Bounds (0 B Volumetric Grid)', '#4ade80'));
+                    table.appendChild(this.createStatRow('Particle Sampling Spacing', `~${effDpMm.toFixed(2)} mm`, '#4ec9b0'));
                 } else {
                     table.appendChild(this.createStatRow('Background Grid', '⚠️ MPM Domain has no background grid connected!', '#f87171'));
                     table.appendChild(this.createStatRow('Model Readiness', '❌ INCOMPLETE: Background grid must be defined and connected', '#f87171'));
                 }
             } else {
-                table.appendChild(this.createStatRow('Connection Status', '⚠️ Not assigned to any MPM Domain (Select from dropdown)', '#eab308'));
+                table.appendChild(this.createStatRow('Connection Status', '⚠️ Not assigned to any MPM / γ-SPH Domain (Select from dropdown)', '#eab308'));
             }
         } else if (isFemDomain) {
             const connectedMeshes = state ? state.connections
@@ -10095,7 +10200,7 @@ export class PropertyGrid {
                 }
             } else {
                 // Solid material: show bound solid objects
-                const validSolidTargetTypes = ['MPMObject2D', 'MPMObject3D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D', 'RigidBody3D', 'MarineHarbourDomain', 'CFDSolver3D'];
+                const validSolidTargetTypes = ['MPMObject2D', 'MPMObject3D', 'SPHObject3D', 'FEMObject3D', 'LSDynaImporter3D', 'FEMBeam3D', 'FEMRebar3D', 'RigidBody3D', 'MarineHarbourDomain', 'CFDSolver3D'];
                 const boundObjects = candidateNodes.filter((n: Node) => {
                     if (!validSolidTargetTypes.includes(n.type)) return false;
                     const matConn = state?.connections.find((c: any) =>

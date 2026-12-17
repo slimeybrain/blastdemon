@@ -18,13 +18,15 @@
 #include "../BlastSolver/event_engine.hpp"
 #include "../BlastSolver/batch_sampler.hpp"
 #include "../BlastSolver/batch_runner.hpp"
+#include "../BlastSolver/sph_solver_3d.hpp"
+#include "../BlastSolver/sph_solver_3d_cuda.hpp"
 
 using json = nlohmann::json;
 
 void print_banner() {
     std::cout << "=================================================================\n";
     std::cout << " BlastCLI - Multi-Physics Framework Command Line Interface (C++20)\n";
-    std::cout << " High-Order Compressible CFD | Lagrangian MPM | Hexahedral FEM\n";
+    std::cout << " High-Order Compressible CFD | Lagrangian MPM | Gamma-SPH ALE | FEM\n";
     std::cout << "=================================================================\n\n";
 }
 
@@ -273,17 +275,76 @@ int run_batch(int argc, char* argv[]) {
     Blast::ASTEventEngine event_engine;
     event_engine.parse_json_rules(config);
 
+    std::unique_ptr<Blast::ISPHSolver3DBase> sph_solver = nullptr;
+    const bool is_sph_cfg = (config.value("command", "") == "INIT_SPH_3D") ||
+                            (config.contains("sph_objects") && config["sph_objects"].is_array());
+    if (is_sph_cfg) {
+        const bool use_fp64 = (precision == "double" || precision == "FP64" || config.value("precision", "FP32") == "FP64");
+        const bool use_gpu = (device == "gpu" || device == "cuda" || device == "GPU");
+        if (use_gpu) {
+            if (use_fp64) sph_solver = std::make_unique<Blast::SPHSolver3DCUDA<double>>();
+            else          sph_solver = std::make_unique<Blast::SPHSolver3DCUDA<float>>();
+        } else {
+            if (use_fp64) sph_solver = std::make_unique<Blast::SPHSolver3D<double>>();
+            else          sph_solver = std::make_unique<Blast::SPHSolver3D<float>>();
+        }
+        const float cs = static_cast<float>(config.value("cell_size", 0.02));
+        sph_solver->setDomainGeometry(cs, cs, cs,
+                                      static_cast<float>(config.value("xmin", 0.0)),
+                                      static_cast<float>(config.value("ymin", 0.0)),
+                                      static_cast<float>(config.value("zmin", 0.0)),
+                                      config.value("nx", 32), config.value("ny", 32), config.value("nz", 32));
+        int oid = 0;
+        if (config.contains("sph_objects") && config["sph_objects"].is_array()) {
+            for (const auto& obj : config["sph_objects"]) {
+                oid++;
+                sph_solver->addBoxObject(
+                    oid,
+                    static_cast<float>(obj.value("pos_x", 0.5)),
+                    static_cast<float>(obj.value("pos_y", 0.5)),
+                    static_cast<float>(obj.value("pos_z", 0.5)),
+                    static_cast<float>(obj.value("size_x", 0.2)),
+                    static_cast<float>(obj.value("size_y", 0.2)),
+                    static_cast<float>(obj.value("size_z", 0.2)),
+                    static_cast<float>(obj.value("vel_x", 0.0)),
+                    static_cast<float>(obj.value("vel_y", 0.0)),
+                    static_cast<float>(obj.value("vel_z", 0.0)),
+                    0.0f, 0.0f, 0.0f,
+                    static_cast<float>(obj.value("density", 7850.0)),
+                    static_cast<float>(obj.value("youngs_modulus", 210.0e9)),
+                    static_cast<float>(obj.value("poissons_ratio", 0.3)),
+                    static_cast<float>(obj.value("yield_stress", 400.0e6)),
+                    static_cast<float>(obj.value("hardening_modulus", 1.0e9)),
+                    static_cast<float>(obj.value("failure_strain", 0.25)),
+                    static_cast<float>(obj.value("tensile_failure_stress", 600.0e6)),
+                    obj.value("ppc", config.value("ppc", 8))
+                );
+            }
+        }
+        if (oid == 0) {
+            sph_solver->addBoxObject(1, 0.5f, 0.5f, 0.5f, 0.2f, 0.2f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                     7850.0f, 210.0e9f, 0.3f, 400.0e6f, 1.0e9f);
+        }
+        sph_solver->finalizeInitialization();
+    }
+
     double current_t = 0.0;
     double dt = 1.0e-6;
-    double cfl = 0.40;
+    double cfl = config.value("cfl", 0.40);
     uint64_t step = 0;
 
     auto t_start = std::chrono::high_resolution_clock::now();
 
     while (step < max_steps && current_t < max_time) {
         step++;
-        current_t += dt;
         cfl = event_engine.evaluate_step(step, current_t, cfl, 1.0e7, 0.0);
+        if (sph_solver) {
+            sph_solver->step(static_cast<float>(cfl));
+            dt = sph_solver->getLastDt();
+            current_t = sph_solver->getSimTime();
+        } else {
+            current_t += dt;
+        }
 
         if (step % 100 == 0 || step == max_steps) {
             double pct = (current_t / max_time) * 100.0;

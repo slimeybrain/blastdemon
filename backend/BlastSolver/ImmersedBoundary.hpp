@@ -191,11 +191,196 @@ HD_FUNC inline float signed_solid_angle(const Point3D& p, const Point3D& v0, con
     return 2.0f * std::atan2(det, denom);
 }
 
+// BVH-accelerated Generalized Winding Number (Barill et al. 2018 dipole approximation).
+// Reduces O(N_cells * N_tris) brute-force to O(N_cells * log N_tris) with zero heap allocations during query.
+struct WindingNumberBVH {
+    struct Node {
+        float cx, cy, cz, r;       // Bounding sphere center and radius around area-weighted centroid
+        float px, py, pz;          // Area-weighted centroid
+        float nx, ny, nz;          // Vector area sum: sum(0.5 * cross(v1-v0, v2-v0))
+        int left;                  // >= 0: internal node left child; -1: leaf
+        int right;                 // >= 0: internal node right child; -1: leaf
+        int start;                 // leaf start index into reordered tris
+        int count;                 // leaf triangle count
+    };
+
+    std::vector<Triangle> reordered_tris;
+    std::vector<Node> nodes;
+    float min_x = 0.0f, min_y = 0.0f, min_z = 0.0f;
+    float max_x = 0.0f, max_y = 0.0f, max_z = 0.0f;
+
+    void build(const std::vector<Triangle>& tris) {
+        reordered_tris.clear();
+        nodes.clear();
+        if (tris.empty()) return;
+
+        struct TriInfo {
+            int idx;
+            float cx, cy, cz;
+        };
+        std::vector<TriInfo> info(tris.size());
+        min_x = min_y = min_z = 1.0e30f;
+        max_x = max_y = max_z = -1.0e30f;
+        for (size_t i = 0; i < tris.size(); ++i) {
+            const auto& t = tris[i];
+            info[i] = {
+                static_cast<int>(i),
+                (t.v0.x + t.v1.x + t.v2.x) / 3.0f,
+                (t.v0.y + t.v1.y + t.v2.y) / 3.0f,
+                (t.v0.z + t.v1.z + t.v2.z) / 3.0f
+            };
+            min_x = std::min({min_x, t.v0.x, t.v1.x, t.v2.x});
+            max_x = std::max({max_x, t.v0.x, t.v1.x, t.v2.x});
+            min_y = std::min({min_y, t.v0.y, t.v1.y, t.v2.y});
+            max_y = std::max({max_y, t.v0.y, t.v1.y, t.v2.y});
+            min_z = std::min({min_z, t.v0.z, t.v1.z, t.v2.z});
+            max_z = std::max({max_z, t.v0.z, t.v1.z, t.v2.z});
+        }
+
+        nodes.reserve(tris.size() * 2);
+        reordered_tris.reserve(tris.size());
+
+        auto buildNode = [&](auto& self, int begin, int end) -> int {
+            int node_idx = static_cast<int>(nodes.size());
+            nodes.emplace_back();
+
+            float bmin_x = 1.0e30f, bmin_y = 1.0e30f, bmin_z = 1.0e30f;
+            float bmax_x = -1.0e30f, bmax_y = -1.0e30f, bmax_z = -1.0e30f;
+            double sum_nx = 0.0, sum_ny = 0.0, sum_nz = 0.0;
+            double sum_px = 0.0, sum_py = 0.0, sum_pz = 0.0;
+            double sum_area = 0.0;
+
+            for (int i = begin; i < end; ++i) {
+                const auto& t = tris[info[i].idx];
+                bmin_x = std::min({bmin_x, t.v0.x, t.v1.x, t.v2.x});
+                bmax_x = std::max({bmax_x, t.v0.x, t.v1.x, t.v2.x});
+                bmin_y = std::min({bmin_y, t.v0.y, t.v1.y, t.v2.y});
+                bmax_y = std::max({bmax_y, t.v0.y, t.v1.y, t.v2.y});
+                bmin_z = std::min({bmin_z, t.v0.z, t.v1.z, t.v2.z});
+                bmax_z = std::max({bmax_z, t.v0.z, t.v1.z, t.v2.z});
+
+                const double e1x = t.v1.x - t.v0.x, e1y = t.v1.y - t.v0.y, e1z = t.v1.z - t.v0.z;
+                const double e2x = t.v2.x - t.v0.x, e2y = t.v2.y - t.v0.y, e2z = t.v2.z - t.v0.z;
+                const double cx = 0.5 * (e1y * e2z - e1z * e2y);
+                const double cy = 0.5 * (e1z * e2x - e1x * e2z);
+                const double cz = 0.5 * (e1x * e2y - e1y * e2x);
+                const double area = std::sqrt(cx * cx + cy * cy + cz * cz);
+                sum_nx += cx;
+                sum_ny += cy;
+                sum_nz += cz;
+                sum_px += area * info[i].cx;
+                sum_py += area * info[i].cy;
+                sum_pz += area * info[i].cz;
+                sum_area += area;
+            }
+
+            float px = 0.5f * (bmin_x + bmax_x);
+            float py = 0.5f * (bmin_y + bmax_y);
+            float pz = 0.5f * (bmin_z + bmax_z);
+            if (sum_area > 1.0e-18) {
+                px = static_cast<float>(sum_px / sum_area);
+                py = static_cast<float>(sum_py / sum_area);
+                pz = static_cast<float>(sum_pz / sum_area);
+            }
+
+            float max_r2 = 0.0f;
+            for (int i = begin; i < end; ++i) {
+                const auto& t = tris[info[i].idx];
+                auto dist2 = [&](const Point3D& v) {
+                    float dx = v.x - px, dy = v.y - py, dz = v.z - pz;
+                    return dx * dx + dy * dy + dz * dz;
+                };
+                max_r2 = std::max({max_r2, dist2(t.v0), dist2(t.v1), dist2(t.v2)});
+            }
+
+            const int count = end - begin;
+            if (count <= 8) {
+                int start = static_cast<int>(reordered_tris.size());
+                for (int i = begin; i < end; ++i) {
+                    reordered_tris.push_back(tris[info[i].idx]);
+                }
+                nodes[node_idx] = {
+                    px, py, pz, std::sqrt(max_r2),
+                    px, py, pz,
+                    static_cast<float>(sum_nx), static_cast<float>(sum_ny), static_cast<float>(sum_nz),
+                    -1, -1, start, count
+                };
+                return node_idx;
+            }
+
+            float dx = bmax_x - bmin_x, dy = bmax_y - bmin_y, dz = bmax_z - bmin_z;
+            int axis = (dx >= dy && dx >= dz) ? 0 : ((dy >= dz) ? 1 : 2);
+            int mid = begin + count / 2;
+            std::nth_element(info.begin() + begin, info.begin() + mid, info.begin() + end,
+                [axis](const TriInfo& a, const TriInfo& b) {
+                    if (axis == 0) return a.cx < b.cx;
+                    if (axis == 1) return a.cy < b.cy;
+                    return a.cz < b.cz;
+                });
+
+            int left_idx = self(self, begin, mid);
+            int right_idx = self(self, mid, end);
+            nodes[node_idx] = {
+                px, py, pz, std::sqrt(max_r2),
+                px, py, pz,
+                static_cast<float>(sum_nx), static_cast<float>(sum_ny), static_cast<float>(sum_nz),
+                left_idx, right_idx, 0, 0
+            };
+            return node_idx;
+        };
+
+        buildNode(buildNode, 0, static_cast<int>(info.size()));
+    }
+
+    // Evaluates generalized winding number W(P) = sum_solid_angle / (4 * pi).
+    // Thread-safe, zero dynamic allocations.
+    float evalWinding(const Point3D& p, float beta = 2.0f) const {
+        if (nodes.empty()) return 0.0f;
+        float sum_solid_angle = 0.0f;
+        int stack[64];
+        int sp = 0;
+        stack[sp++] = 0;
+
+        while (sp > 0) {
+            const Node& nd = nodes[stack[--sp]];
+            const float dx = nd.px - p.x;
+            const float dy = nd.py - p.y;
+            const float dz = nd.pz - p.z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            const float thresh = beta * nd.r;
+
+            if (nd.left < 0 || d2 > thresh * thresh) {
+                if (nd.left >= 0 && d2 > 1.0e-18f) {
+                    const float d = std::sqrt(d2);
+                    const float inv_d3 = 1.0f / (d2 * d);
+                    sum_solid_angle += (nd.nx * dx + nd.ny * dy + nd.nz * dz) * inv_d3;
+                } else {
+                    for (int i = 0; i < nd.count; ++i) {
+                        const auto& t = reordered_tris[nd.start + i];
+                        sum_solid_angle += signed_solid_angle(p, t.v0, t.v1, t.v2);
+                    }
+                }
+            } else {
+                if (sp < 62) {
+                    stack[sp++] = nd.right;
+                    stack[sp++] = nd.left;
+                }
+            }
+        }
+        return sum_solid_angle / (4.0f * static_cast<float>(M_PI));
+    }
+
+    bool isInside(float px, float py, float pz, float beta = 2.0f) const {
+        if (px < min_x || px > max_x || py < min_y || py > max_y || pz < min_z || pz > max_z) return false;
+        return std::abs(evalWinding({px, py, pz}, beta)) > 0.5f;
+    }
+};
+
 HD_FUNC inline bool ray_triangle_intersect(
     const Point3D& O, const Point3D& D,
     const Point3D& V0, const Point3D& V1, const Point3D& V2,
     float& t,
-    float bary_tol = 5.0e-3f
+    float bary_tol = 1.0e-5f
 ) {
     Point3D edge1 = { V1.x - V0.x, V1.y - V0.y, V1.z - V0.z };
     Point3D edge2 = { V2.x - V0.x, V2.y - V0.y, V2.z - V0.z };

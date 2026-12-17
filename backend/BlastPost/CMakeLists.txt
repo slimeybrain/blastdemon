@@ -52,11 +52,13 @@ set(BLASTPOST_SOURCES
   src/core/backend.cpp
   src/io/vtu_reader.cpp
   src/io/mesh_writer.cpp
+  src/io/fragment_writer.cpp
   src/mesh/marching_cubes_cpu.cpp
   src/mesh/mesh_ops.cpp
   src/compute/cpu/surface_cpu.cpp
   src/pipeline/surface_pipeline.cpp
   src/pipeline/fem_mesh_pipeline.cpp
+  src/pipeline/fragment_pipeline.cpp
 )
 
 if(BLASTPOST_HAS_CUDA)
@@ -138,11 +140,16 @@ if(_BP_BUILD_TESTS)
   target_link_libraries(test_blastpost_surface_parity PRIVATE BlastPostCore)
   add_test(NAME test_blastpost_surface_parity COMMAND test_blastpost_surface_parity)
 
+  add_executable(test_blastpost_fragment_pipeline ${_BP_TEST_EXCL} tests/test_fragment_pipeline.cpp)
+  target_link_libraries(test_blastpost_fragment_pipeline PRIVATE BlastPostCore)
+  add_test(NAME test_blastpost_fragment_pipeline COMMAND test_blastpost_fragment_pipeline)
+
   if(TARGET all_tests)
     add_dependencies(all_tests
       test_blastpost_vtu_reader
       test_blastpost_mesh_ops
       test_blastpost_surface_parity
+      test_blastpost_fragment_pipeline
     )
   endif()
 endif()

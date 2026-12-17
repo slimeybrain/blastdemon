@@ -771,6 +771,20 @@ void write_vtk_outputs(int step, double time) {
                 global_vtk_config.qty_mpm_particle_density,
                 MPMVTKDiagFlags{global_vtk_config.qty_mpm_failed, global_vtk_config.qty_mpm_melted, global_vtk_config.qty_mpm_jacobian}
             ));
+        } else if (global_solver_sph_3d) {
+            global_solver_sph_3d->syncToHost();
+            enqueue_mpm_snap(global_solver_sph_3d->extractVTKSnapshot(
+                global_vtk_config.qty_mpm_vel,
+                global_vtk_config.qty_mpm_stress,
+                global_vtk_config.qty_mpm_strain,
+                global_vtk_config.qty_mpm_damage,
+                global_vtk_config.qty_mpm_temp,
+                global_vtk_config.qty_mpm_pressure,
+                global_vtk_config.qty_mpm_material_id,
+                global_vtk_config.qty_mpm_object_id,
+                global_vtk_config.qty_mpm_particle_density,
+                MPMVTKDiagFlags{global_vtk_config.qty_mpm_failed, global_vtk_config.qty_mpm_melted, global_vtk_config.qty_mpm_jacobian}
+            ));
         }
     }
 

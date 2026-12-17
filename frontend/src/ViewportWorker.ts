@@ -1663,6 +1663,8 @@ let gpuMPMParticlesBuffer: any = null;
 let gpuMPMParticlesBufferSize: number = 0;
 let cachedMPMVertexData: Float32Array | null = null;
 let gpuUniformBufferMPM: any = null;
+let gpuUniformBufferMPMPreviewParticles: any = null;
+let gpuUniformBufferMPMPreviewWire: any = null;
 let gpuUniformBufferFEM: any = null;
 let gpuMPMBindGroup: any = null;
 let lastMPMTextureView: any = null;
@@ -3921,6 +3923,10 @@ let mpmPreviewBuffer: WebGLBuffer | null = null;
 let mpmPreviewCount: number = 0;
 let gpuMPMPreviewBuffer: any = null;
 let gpuMPMPreviewBufferSize: number = 0;
+let mpmPreviewParticlesBuffer: WebGLBuffer | null = null;
+let mpmPreviewParticlesCount: number = 0;
+let gpuMPMPreviewParticlesBuffer: any = null;
+let gpuMPMPreviewParticlesBufferSize: number = 0;
 
 let femObjectsData: any[] = [];
 let femPreviewBuffer: WebGLBuffer | null = null;
@@ -4783,6 +4789,7 @@ function getParticleQuantityValue(data: Float32Array, idx: number, qty: string):
         if (qty === 'density') {
             return unpackHalfToFloat(u32[base + 6] >>> 16);
         }
+        if (qty === 'temperature' || qty === 'temp') return 293.0;
         if (qty === 'damage') return (u32[base + 7] & 0xFF) / 255.0;
         if (qty === 'has_failed') return (u32[base + 7] & 0x8000) ? 1.0 : 0.0;
         if (qty === 'object_id') return (u32[base + 7] >>> 8) & 0x7F;
@@ -4798,6 +4805,9 @@ function getParticleQuantityValue(data: Float32Array, idx: number, qty: string):
     if (qty === 'damage') return data[base + 10];
     if (qty === 'has_failed') return data[base + 11];
     if (qty === 'object_id') return data[base + 12];
+    if (qty === 'temperature' || qty === 'temp') {
+        return (stride >= 15) ? data[base + 14] : 293.0;
+    }
     if (qty === 'cluster_id' || qty === 'cluster' || qty === 'fragment' || qty === 'fragments') {
         return (stride >= 14) ? data[base + 13] : data[base + 12];
     }
@@ -5010,10 +5020,10 @@ function updateMPMParticlesGeometry(data?: Float32Array) {
     mpmParticlesCount = writtenParticles;
 
     // Dynamically update selection/hover highlights as particles move/deform
-    if (selectedObject && (selectedObject.objectType === 'MPMObject3D' || selectedObject.objectType === 'MPMObject2D')) {
+    if (selectedObject && (selectedObject.objectType === 'MPMObject3D' || selectedObject.objectType === 'SPHObject3D' || selectedObject.objectType === 'MPMObject2D')) {
         cachedSelectedKey = null;
     }
-    if (hoveredObject && (hoveredObject.objectType === 'MPMObject3D' || hoveredObject.objectType === 'MPMObject2D')) {
+    if (hoveredObject && (hoveredObject.objectType === 'MPMObject3D' || hoveredObject.objectType === 'SPHObject3D' || hoveredObject.objectType === 'MPMObject2D')) {
         cachedHoverKey = null;
     }
 
@@ -5749,6 +5759,296 @@ function updateMPMPreviewGeometry() {
         } else {
             mpmPreviewCount = 0;
         }
+    }
+
+    // Seed pre-run (UNINITIALIZED) 3D particle cloud preview so SPH & MPM particles render immediately before pressing Run
+    updateMPMPreviewParticleCloud();
+}
+
+function updateMPMPreviewParticleCloud() {
+    if (!mpmObjectsData || mpmObjectsData.length === 0) {
+        mpmPreviewParticlesCount = 0;
+        return;
+    }
+    const dimX = getDimX();
+    const dimY = getDimY();
+    const dimZ = getDimZ();
+    if (!(dimX > 0 && dimY > 0 && dimZ > 0)) {
+        mpmPreviewParticlesCount = 0;
+        return;
+    }
+
+    const baseCellDx = (typeof dx === 'number' && dx > 0) ? dx : 0.02;
+    const basePpc = Math.max(1, Number(ppc) || 8);
+    const MAX_PREVIEW_PARTICLES = 60000;
+
+    // Estimate total candidate particles across visible non-STL analytical objects to apply safe preview stride if very dense
+    let estTotal = 0;
+    for (const obj of mpmObjectsData) {
+        if (obj.visible === false || obj.hidden === true) continue;
+        const shape = obj.shape || obj.shape_type || 'Box';
+        if (shape === 'STL') continue;
+        const objPpc = (Number(obj.ppc) > 0) ? Number(obj.ppc) : basePpc;
+        const objDp = (Number(obj.particle_spacing) > 0)
+            ? Number(obj.particle_spacing)
+            : (baseCellDx / Math.max(1, Math.cbrt(objPpc)));
+        const lx = shape === 'Sphere' ? Number(obj.radius ?? 0.1) * 2 : (shape === 'Cylinder' ? Number(obj.radius ?? 0.1) * 2 : Number(obj.size_x ?? 0.2));
+        const ly = shape === 'Sphere' ? Number(obj.radius ?? 0.1) * 2 : (shape === 'Cylinder' ? Number(obj.radius ?? 0.1) * 2 : Number(obj.size_y ?? 0.2));
+        const lz = shape === 'Sphere' ? Number(obj.radius ?? 0.1) * 2 : (shape === 'Cylinder' ? Number(obj.height ?? 0.2) : Number(obj.size_z ?? 0.2));
+        const dpSafe = Math.max(1e-5, objDp);
+        estTotal += Math.ceil(lx / dpSafe) * Math.ceil(ly / dpSafe) * Math.ceil(lz / dpSafe);
+    }
+
+    const dimStride = estTotal > MAX_PREVIEW_PARTICLES ? Math.max(1, Math.ceil(Math.cbrt(estTotal / MAX_PREVIEW_PARTICLES))) : 1;
+    const sx = 1.0 / dimX;
+    const sy = 1.0 / dimY;
+    const sz = 1.0 / dimZ;
+    const tx = -xmin * sx - 0.5;
+    const ty = -ymin * sy - 0.5;
+    const tz = -zmin * sz - 0.5;
+
+    const palette: [number, number, number][] = [
+        [139, 92, 246],  // Violet (#8b5cf6) for γ-SPH
+        [56, 189, 248],  // Cyan (#38bdf8)
+        [16, 185, 129],  // Emerald (#10b981)
+        [245, 158, 11],  // Amber (#f59e0b)
+        [236, 72, 153],  // Pink (#ec4899)
+        [99, 102, 241]   // Indigo (#6366f1)
+    ];
+
+    const coords: number[] = [];
+    const colorsU32: number[] = [];
+
+    for (let oIdx = 0; oIdx < mpmObjectsData.length; oIdx++) {
+        const obj = mpmObjectsData[oIdx];
+        if (obj.visible === false || obj.hidden === true) continue;
+        const shape = obj.shape || obj.shape_type || 'Box';
+
+        const rgb = palette[oIdx % palette.length];
+        const packedColor = (rgb[0] | (rgb[1] << 8) | (rgb[2] << 16)) >>> 0;
+
+        if (shape === 'STL') {
+            let targetMesh: LoadedSTLMesh | undefined;
+            if (obj.stl_node_id && loadedSTLMeshes.has(obj.stl_node_id)) targetMesh = loadedSTLMeshes.get(obj.stl_node_id);
+            else if (obj.id && loadedSTLMeshes.has(obj.id)) targetMesh = loadedSTLMeshes.get(obj.id);
+            else if (obj.node_id && loadedSTLMeshes.has(obj.node_id)) targetMesh = loadedSTLMeshes.get(obj.node_id);
+            else if (obj.stl_file && loadedSTLMeshes.has(obj.stl_file)) targetMesh = loadedSTLMeshes.get(obj.stl_file);
+            else {
+                const getBaseName = (p?: string | null) => p ? p.replace(/\\/g, '/').split('/').pop() || '' : '';
+                const isPathMatch = (p1?: string | null, p2?: string | null) => {
+                    if (!p1 || !p2) return false;
+                    if (p1 === p2) return true;
+                    const b1 = getBaseName(p1);
+                    const b2 = getBaseName(p2);
+                    return b1 !== '' && b1 === b2;
+                };
+                for (const m of loadedSTLMeshes.values()) {
+                    if (obj.stl_node_id && (m.id === obj.stl_node_id || m.transform?.node_id === obj.stl_node_id)) { targetMesh = m; break; }
+                    if (obj.id && (m.id === obj.id || m.transform?.node_id === obj.id)) { targetMesh = m; break; }
+                    if (obj.node_id && (m.id === obj.node_id || m.transform?.node_id === obj.node_id)) { targetMesh = m; break; }
+                    if (obj.stl_file && (isPathMatch(m.filePath, obj.stl_file) || isPathMatch(m.meshId, obj.stl_file) || isPathMatch(m.transform?.stl_file, obj.stl_file))) { targetMesh = m; break; }
+                }
+            }
+            const stlVerts = targetMesh ? targetMesh.rawVertices : (loadedSTLMeshes.size === 0 ? rawSTLVertices : null);
+            if (stlVerts && stlVerts.length >= 9) {
+                const vCount = stlVerts.length / 3;
+                let rawMinX = Infinity, rawMinY = Infinity, rawMinZ = Infinity;
+                let rawMaxX = -Infinity, rawMaxY = -Infinity, rawMaxZ = -Infinity;
+                for (let i = 0; i < vCount; i++) {
+                    const vx = stlVerts[i * 3 + 0], vy = stlVerts[i * 3 + 1], vz = stlVerts[i * 3 + 2];
+                    if (vx < rawMinX) rawMinX = vx; if (vx > rawMaxX) rawMaxX = vx;
+                    if (vy < rawMinY) rawMinY = vy; if (vy > rawMaxY) rawMaxY = vy;
+                    if (vz < rawMinZ) rawMinZ = vz; if (vz > rawMaxZ) rawMaxZ = vz;
+                }
+                const isCentered = (obj.origin_mode || 'CAD Origin') === 'Center';
+                const anchorX = isCentered ? (rawMinX + rawMaxX) * 0.5 : 0.0;
+                const anchorY = isCentered ? (rawMinY + rawMaxY) * 0.5 : 0.0;
+                const anchorZ = isCentered ? (rawMinZ + rawMaxZ) * 0.5 : 0.0;
+
+                const osX = (Number(obj.scale_x) !== 0.0 && !isNaN(Number(obj.scale_x))) ? Number(obj.scale_x) : 1.0;
+                const osY = (Number(obj.scale_y) !== 0.0 && !isNaN(Number(obj.scale_y))) ? Number(obj.scale_y) : 1.0;
+                const osZ = (Number(obj.scale_z) !== 0.0 && !isNaN(Number(obj.scale_z))) ? Number(obj.scale_z) : 1.0;
+                const rX = (Number(obj.rot_x) || 0.0) * Math.PI / 180.0;
+                const rY = (Number(obj.rot_y) || 0.0) * Math.PI / 180.0;
+                const rZ = (Number(obj.rot_z) || 0.0) * Math.PI / 180.0;
+                const hasRot = (rX !== 0 || rY !== 0 || rZ !== 0);
+                const posX = Number(obj.pos_x ?? obj.x ?? 0.0);
+                const posY = Number(obj.pos_y ?? obj.y ?? 0.0);
+                const posZ = Number(obj.pos_z ?? obj.z ?? 0.0);
+
+                const pushTransformedPt = (rawPx: number, rawPy: number, rawPz: number) => {
+                    const lx = (rawPx - anchorX) * osX;
+                    const ly = (rawPy - anchorY) * osY;
+                    const lz = (rawPz - anchorZ) * osZ;
+                    let wx = posX + lx, wy = posY + ly, wz = posZ + lz;
+                    if (hasRot) {
+                        const [rx, ry, rz] = rotatePointEuler(lx, ly, lz, rX, rY, rZ);
+                        wx = posX + rx; wy = posY + ry; wz = posZ + rz;
+                    }
+                    coords.push(wx * sx + tx, wy * sy + ty, wz * sz + tz);
+                    colorsU32.push(packedColor);
+                };
+
+                const numTris = Math.floor(stlVerts.length / 9);
+                const remainingBudget = Math.max(2000, Math.floor((MAX_PREVIEW_PARTICLES - colorsU32.length) / Math.max(1, mpmObjectsData.length - oIdx)));
+
+                if (numTris >= remainingBudget) {
+                    const triStride = Math.max(1, Math.ceil(numTris / remainingBudget));
+                    for (let t = 0; t < numTris; t += triStride) {
+                        if (colorsU32.length >= MAX_PREVIEW_PARTICLES) break;
+                        const b = t * 9;
+                        pushTransformedPt(
+                            (stlVerts[b + 0] + stlVerts[b + 3] + stlVerts[b + 6]) / 3.0,
+                            (stlVerts[b + 1] + stlVerts[b + 4] + stlVerts[b + 7]) / 3.0,
+                            (stlVerts[b + 2] + stlVerts[b + 5] + stlVerts[b + 8]) / 3.0
+                        );
+                    }
+                } else {
+                    // Subdivide triangles proportional to surface area so coarse CAD STLs still show a dense particle cloud
+                    const areas = new Float32Array(numTris);
+                    let totalArea = 0.0;
+                    for (let t = 0; t < numTris; t++) {
+                        const b = t * 9;
+                        const e1x = (stlVerts[b + 3] - stlVerts[b + 0]) * osX;
+                        const e1y = (stlVerts[b + 4] - stlVerts[b + 1]) * osY;
+                        const e1z = (stlVerts[b + 5] - stlVerts[b + 2]) * osZ;
+                        const e2x = (stlVerts[b + 6] - stlVerts[b + 0]) * osX;
+                        const e2y = (stlVerts[b + 7] - stlVerts[b + 1]) * osY;
+                        const e2z = (stlVerts[b + 8] - stlVerts[b + 2]) * osZ;
+                        const cxA = e1y * e2z - e1z * e2y;
+                        const cyA = e1z * e2x - e1x * e2z;
+                        const czA = e1x * e2y - e1y * e2x;
+                        const a = 0.5 * Math.sqrt(cxA * cxA + cyA * cyA + czA * czA);
+                        areas[t] = a;
+                        totalArea += a;
+                    }
+                    const targetSamples = Math.min(remainingBudget, 20000);
+                    for (let t = 0; t < numTris; t++) {
+                        if (colorsU32.length >= MAX_PREVIEW_PARTICLES) break;
+                        const b = t * 9;
+                        const desired = totalArea > 0 ? Math.max(1, Math.round((areas[t] / totalArea) * targetSamples)) : 1;
+                        const subDiv = Math.min(24, Math.max(1, Math.round(Math.sqrt(desired * 2))));
+                        for (let iu = 0; iu < subDiv; iu++) {
+                            for (let iv = 0; iv < subDiv - iu; iv++) {
+                                if (colorsU32.length >= MAX_PREVIEW_PARTICLES) break;
+                                const u = (iu + 0.3333) / subDiv;
+                                const v = (iv + 0.3333) / subDiv;
+                                const wB = Math.max(0.0, 1.0 - u - v);
+                                pushTransformedPt(
+                                    wB * stlVerts[b + 0] + u * stlVerts[b + 3] + v * stlVerts[b + 6],
+                                    wB * stlVerts[b + 1] + u * stlVerts[b + 4] + v * stlVerts[b + 7],
+                                    wB * stlVerts[b + 2] + u * stlVerts[b + 5] + v * stlVerts[b + 8]
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        const objPpc = (Number(obj.ppc) > 0) ? Number(obj.ppc) : basePpc;
+        const rawDp = (Number(obj.particle_spacing) > 0)
+            ? Number(obj.particle_spacing)
+            : (baseCellDx / Math.max(1, Math.cbrt(objPpc)));
+        const dp = Math.max(1e-5, rawDp * dimStride);
+
+        const cx = Number(obj.pos_x ?? obj.x ?? (xmin + dimX * 0.5));
+        const cy = Number(obj.pos_y ?? obj.y ?? (ymin + dimY * 0.5));
+        const cz = Number(obj.pos_z ?? obj.z ?? (zmin + dimZ * 0.5));
+        const rotX = (Number(obj.rot_x) || 0.0) * Math.PI / 180.0;
+        const rotY = (Number(obj.rot_y) || 0.0) * Math.PI / 180.0;
+        const rotZ = (Number(obj.rot_z) || 0.0) * Math.PI / 180.0;
+        const hasRot = (rotX !== 0 || rotY !== 0 || rotZ !== 0);
+        const distMode = String(obj.particle_distribution || 'Cartesian').toLowerCase();
+
+        let hx = 0.1, hy = 0.1, hz = 0.1;
+        const rOuter = Number(obj.radius ?? 0.1);
+        const rInner = Math.max(0, Number(obj.inner_radius ?? 0.0));
+        const cylH = Number(obj.height ?? 0.2);
+        if (shape === 'Sphere' || shape === 'Circle') {
+            hx = rOuter; hy = rOuter; hz = rOuter;
+        } else if (shape === 'Cylinder') {
+            hx = rOuter; hy = rOuter; hz = cylH * 0.5;
+        } else {
+            hx = Number(obj.size_x ?? 0.2) * 0.5;
+            hy = Number(obj.size_y ?? 0.2) * 0.5;
+            hz = Number(obj.size_z ?? 0.2) * 0.5;
+        }
+
+        const nxPts = Math.max(1, Math.min(80, Math.round((2 * hx) / dp)));
+        const nyPts = Math.max(1, Math.min(80, Math.round((2 * hy) / dp)));
+        const nzPts = Math.max(1, Math.min(80, Math.round((2 * hz) / dp)));
+        const stepX = (2 * hx) / nxPts;
+        const stepY = (2 * hy) / nyPts;
+        const stepZ = (2 * hz) / nzPts;
+        const rOuter2 = rOuter * rOuter;
+        const rInner2 = rInner * rInner;
+
+        for (let k = 0; k < nzPts; k++) {
+            const lz = -hz + (k + 0.5) * stepZ;
+            for (let j = 0; j < nyPts; j++) {
+                let ly = -hy + (j + 0.5) * stepY;
+                if (distMode === 'hexagonal' && (k % 2 === 1)) ly += 0.25 * stepY;
+                for (let i = 0; i < nxPts; i++) {
+                    if (colorsU32.length >= MAX_PREVIEW_PARTICLES) break;
+                    let lx = -hx + (i + 0.5) * stepX;
+                    if (distMode === 'hexagonal' && ((j + k) % 2 === 1)) lx += 0.5 * stepX;
+                    if (Math.abs(lx) > hx || Math.abs(ly) > hy || Math.abs(lz) > hz) continue;
+
+                    if (shape === 'Sphere' || shape === 'Circle') {
+                        const r2 = lx * lx + ly * ly + lz * lz;
+                        if (r2 > rOuter2 || (rInner > 0 && r2 < rInner2)) continue;
+                    } else if (shape === 'Cylinder') {
+                        const r2 = lx * lx + ly * ly;
+                        if (r2 > rOuter2 || (rInner > 0 && r2 < rInner2)) continue;
+                    }
+
+                    let wx = cx + lx;
+                    let wy = cy + ly;
+                    let wz = cz + lz;
+                    if (hasRot) {
+                        const [rx, ry, rz] = rotatePointEuler(lx, ly, lz, rotX, rotY, rotZ);
+                        wx = cx + rx;
+                        wy = cy + ry;
+                        wz = cz + rz;
+                    }
+                    coords.push(wx * sx + tx, wy * sy + ty, wz * sz + tz);
+                    colorsU32.push(packedColor);
+                }
+            }
+        }
+    }
+
+    const numPts = colorsU32.length;
+    mpmPreviewParticlesCount = numPts;
+    if (numPts === 0) return;
+
+    const vData = new Float32Array(numPts * 4);
+    const vU32 = new Uint32Array(vData.buffer);
+    for (let i = 0; i < numPts; i++) {
+        vData[i * 4 + 0] = coords[i * 3 + 0];
+        vData[i * 4 + 1] = coords[i * 3 + 1];
+        vData[i * 4 + 2] = coords[i * 3 + 2];
+        vU32[i * 4 + 3] = colorsU32[i];
+    }
+
+    if (gl) {
+        if (!mpmPreviewParticlesBuffer) mpmPreviewParticlesBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, mpmPreviewParticlesBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vData, gl.STATIC_DRAW);
+    }
+    if (isWebGPU && gpuDevice) {
+        const bytes = vData.byteLength;
+        if (!gpuMPMPreviewParticlesBuffer || gpuMPMPreviewParticlesBufferSize < bytes) {
+            if (gpuMPMPreviewParticlesBuffer) gpuMPMPreviewParticlesBuffer.destroy();
+            gpuMPMPreviewParticlesBufferSize = bytes;
+            gpuMPMPreviewParticlesBuffer = gpuDevice.createBuffer({
+                size: bytes,
+                usage: 32 | 8 // VERTEX | COPY_DST
+            });
+        }
+        gpuDevice.queue.writeBuffer(gpuMPMPreviewParticlesBuffer, 0, vData);
     }
 }
 
@@ -8330,7 +8630,7 @@ function buildComponentHighlightGeometry(obj: any): Float32Array {
         addLine(center, floorPt);
         addCircleRing(floorPt, rPhysical * 0.7, 2, 24);
 
-    } else if (objectType === 'MPMObject3D' || objectType === 'MPMObject2D') {
+    } else if (objectType === 'MPMObject3D' || objectType === 'SPHObject3D' || objectType === 'MPMObject2D') {
         const objIndex = (objectId !== undefined && mpmObjectsData)
             ? mpmObjectsData.findIndex((o: any) => o.id === objectId || String(o.id) === String(objectId))
             : -1;
@@ -8484,6 +8784,7 @@ function buildComponentHighlightGeometry(obj: any): Float32Array {
         objectType === 'DomainMesh' ||
         objectType === 'CFDSolver3D' ||
         objectType === 'MPMDomain3D' ||
+        objectType === 'SPHDomain3D' ||
         objectType === 'MPMDomain' ||
         objectType === 'FEMDomain3D' ||
         objectType === 'FSICoupler3D' ||
@@ -8947,7 +9248,7 @@ function raycastScene(mouseX: number, mouseY: number, width: number, height: num
         });
     }
 
-    // 7. MPM Particles & Bodies
+    // 7. MPM / γ-SPH Particles & Bodies
     if (showMPMParticles && latestMPMParticlesData && latestMPMParticlesData.length > 0 && cachedMpmAABB) {
         const wMpmMin = physToWorld(cachedMpmAABB.minX, cachedMpmAABB.minY, cachedMpmAABB.minZ);
         const wMpmMax = physToWorld(cachedMpmAABB.maxX, cachedMpmAABB.maxY, cachedMpmAABB.maxZ);
@@ -8955,20 +9256,24 @@ function raycastScene(mouseX: number, mouseY: number, width: number, height: num
         if (tBox !== null && tBox > 1e-4 && tBox < minSolidT) {
             minSolidT = tBox;
             const matchedObj = (mpmObjectsData && mpmObjectsData.length > 0) ? mpmObjectsData[0] : null;
+            const hitType = (matchedObj && matchedObj.node_type === 'SPHObject3D') ? 'SPHObject3D' : 'MPMObject3D';
+            const prefix = hitType === 'SPHObject3D' ? 'SPH' : 'MPM';
             solidHit = {
                 t: tBox,
                 hitPoint: [O[0] + tBox * D[0], O[1] + tBox * D[1], O[2] + tBox * D[2]],
-                objectType: 'MPMObject3D',
+                objectType: hitType,
                 objectId: matchedObj ? matchedObj.id : undefined,
-                label: matchedObj ? (matchedObj.label || matchedObj.id || 'MPM Object') : 'MPM Particle Body'
+                label: matchedObj ? (matchedObj.label || matchedObj.name || matchedObj.id || `${prefix} Object`) : `${prefix} Particle Body`
             };
         }
     }
 
-    // 8. Configured / Uninitialized MPM Objects
+    // 8. Configured / Uninitialized MPM & γ-SPH Objects
     if (showMPMParticles && mpmObjectsData && mpmObjectsData.length > 0 && (!latestMPMParticlesData || latestMPMParticlesData.length === 0)) {
         mpmObjectsData.forEach((obj: any, idx: number) => {
             if (obj.visible === false || obj.hidden === true) return;
+            const hitType = obj.node_type === 'SPHObject3D' ? 'SPHObject3D' : 'MPMObject3D';
+            const prefix = hitType === 'SPHObject3D' ? 'SPH' : 'MPM';
             const cx = Number(obj.pos_x ?? obj.x ?? (xmin + sizeX * 0.5));
             const cy = Number(obj.pos_y ?? obj.y ?? (ymin + sizeY * 0.5));
             const cz = Number(obj.pos_z ?? obj.z ?? (zmin + sizeZ * 0.5));
@@ -8996,9 +9301,9 @@ function raycastScene(mouseX: number, mouseY: number, width: number, height: num
                     solidHit = {
                         t,
                         hitPoint: [O[0] + t * D[0], O[1] + t * D[1], O[2] + t * D[2]],
-                        objectType: 'MPMObject3D',
+                        objectType: hitType,
                         objectId: obj.id || `mpm_${idx}`,
-                        label: `MPM Cylinder (${obj.id || '#' + (idx + 1)})`
+                        label: `${prefix} Cylinder (${obj.name || obj.id || '#' + (idx + 1)})`
                     };
                 }
             } else if (shape === 'Sphere') {
@@ -9010,9 +9315,9 @@ function raycastScene(mouseX: number, mouseY: number, width: number, height: num
                     solidHit = {
                         t,
                         hitPoint: [O[0] + t * D[0], O[1] + t * D[1], O[2] + t * D[2]],
-                        objectType: 'MPMObject3D',
+                        objectType: hitType,
                         objectId: obj.id || `mpm_${idx}`,
-                        label: `MPM Sphere (${obj.id || '#' + (idx + 1)})`
+                        label: `${prefix} Sphere (${obj.name || obj.id || '#' + (idx + 1)})`
                     };
                 }
             } else {
@@ -9046,9 +9351,9 @@ function raycastScene(mouseX: number, mouseY: number, width: number, height: num
                     solidHit = {
                         t,
                         hitPoint: [O[0] + t * D[0], O[1] + t * D[1], O[2] + t * D[2]],
-                        objectType: 'MPMObject3D',
+                        objectType: hitType,
                         objectId: obj.id || `mpm_${idx}`,
-                        label: `MPM Box (${obj.id || '#' + (idx + 1)})`
+                        label: `${prefix} Box (${obj.name || obj.id || '#' + (idx + 1)})`
                     };
                 }
             }
@@ -9798,8 +10103,7 @@ function render() {
             }
 
             const usePointRendering = (mpmParticleRenderMode === 'points') ||
-                (mpmParticleRenderMode === 'auto' && mpmParticlesCount > 50000) ||
-                (mpmParticlesCount > 250000) ||
+                (mpmParticleRenderMode === 'auto' && mpmParticlesCount > 1000000) ||
                 !gpuParticleBillboardPipeline;
 
             if (gpuPointPipeline && usePointRendering) {
@@ -10099,10 +10403,54 @@ function render() {
             }
         }
 
-        // Draw Uninitialized MPM Object Wireframes in WebGPU
+        // Draw Uninitialized MPM / γ-SPH Seeded Preview Particle Cloud in WebGPU
+        if (showMPMParticles && mpmParticlesCount === 0 && gpuMPMPreviewParticlesBuffer && mpmPreviewParticlesCount > 0 && (gpuParticleBillboardPipeline || gpuPointPipeline)) {
+            if (!gpuUniformBufferMPMPreviewParticles) {
+                gpuUniformBufferMPMPreviewParticles = gpuDevice.createBuffer({
+                    size: 384,
+                    usage: 64 | 8
+                });
+            }
+            const uPrevP = new Float32Array(uniformData);
+            uPrevP[48] = mpmParticleOpacity;
+            uPrevP[53] = 14.0;
+            const maxSize = Math.max(getDimX(), getDimY(), getDimZ()) || 1.0;
+            const pDiam = (mpmParticleDiameter !== undefined && mpmParticleDiameter !== null && !isNaN(Number(mpmParticleDiameter)))
+                ? Number(mpmParticleDiameter)
+                : 0.0;
+            const viewRadius = (pDiam > 0.0 && maxSize > 0.0)
+                ? Math.max(1e-7, (pDiam * 0.5) / maxSize)
+                : -(mpmParticleSize > 0 ? mpmParticleSize : 4.0);
+            uPrevP[54] = viewRadius;
+            gpuDevice.queue.writeBuffer(gpuUniformBufferMPMPreviewParticles, 0, uPrevP.buffer);
+
+            const prevPBindGroup = gpuDevice.createBindGroup({
+                layout: bindGroupLayout,
+                entries: [
+                    { binding: 0, resource: { buffer: gpuUniformBufferMPMPreviewParticles } },
+                    { binding: 1, resource: gpuDummyTextureView },
+                    { binding: 2, resource: gpuSampler! },
+                    { binding: 3, resource: gpuVolume3DTextureView || gpuDummy3DTextureView }
+                ]
+            });
+
+            if (gpuParticleBillboardPipeline && mpmParticleRenderMode !== 'points') {
+                passEncoder.setPipeline(gpuParticleBillboardPipeline);
+                passEncoder.setBindGroup(0, prevPBindGroup);
+                passEncoder.setVertexBuffer(0, gpuMPMPreviewParticlesBuffer);
+                passEncoder.draw(6, mpmPreviewParticlesCount, 0, 0);
+            } else if (gpuPointPipeline) {
+                passEncoder.setPipeline(gpuPointPipeline);
+                passEncoder.setBindGroup(0, prevPBindGroup);
+                passEncoder.setVertexBuffer(0, gpuMPMPreviewParticlesBuffer);
+                passEncoder.draw(mpmPreviewParticlesCount);
+            }
+        }
+
+        // Draw Uninitialized MPM / γ-SPH Object Wireframes in WebGPU
         if (showMPMParticles && mpmParticlesCount === 0 && gpuMPMPreviewBuffer && mpmPreviewCount > 0 && gpuLinePipeline) {
-            if (!gpuUniformBufferMPM) {
-                gpuUniformBufferMPM = gpuDevice.createBuffer({
+            if (!gpuUniformBufferMPMPreviewWire) {
+                gpuUniformBufferMPMPreviewWire = gpuDevice.createBuffer({
                     size: 384,
                     usage: 64 | 8
                 });
@@ -10110,12 +10458,12 @@ function render() {
             const uMPM = new Float32Array(uniformData);
             uMPM[48] = 0.9;
             uMPM[53] = 16.0; // Vibrant Electric Cyan Wireframe
-            gpuDevice.queue.writeBuffer(gpuUniformBufferMPM, 0, uMPM.buffer);
+            gpuDevice.queue.writeBuffer(gpuUniformBufferMPMPreviewWire, 0, uMPM.buffer);
 
             const mpmBindGroup = gpuDevice.createBindGroup({
                 layout: bindGroupLayout,
                 entries: [
-                    { binding: 0, resource: { buffer: gpuUniformBufferMPM } },
+                    { binding: 0, resource: { buffer: gpuUniformBufferMPMPreviewWire } },
                     { binding: 1, resource: gpuDummyTextureView },
                     { binding: 2, resource: gpuSampler! },
                     { binding: 3, resource: gpuVolume3DTextureView || gpuDummy3DTextureView }
@@ -11194,7 +11542,31 @@ function render() {
         }
     }
 
-    // Draw Uninitialized MPM Object Wireframes in WebGL
+    // Draw Uninitialized MPM / γ-SPH Seeded Preview Particle Cloud in WebGL
+    if (showMPMParticles && mpmParticlesCount === 0 && mpmPreviewParticlesBuffer && mpmPreviewParticlesCount > 0) {
+        if (uIsWF) gl.uniform1i(uIsWF, 14);
+        if (uAlpha) gl.uniform1f(uAlpha, mpmParticleOpacity);
+        if (glUniforms.uParticleSize) gl.uniform1f(glUniforms.uParticleSize, mpmParticleSize > 0 ? mpmParticleSize : 4.0);
+        const maxSize = Math.max(getDimX(), getDimY(), getDimZ()) || 1.0;
+        const pDiam = (mpmParticleDiameter !== undefined && mpmParticleDiameter !== null && !isNaN(Number(mpmParticleDiameter)))
+            ? Number(mpmParticleDiameter)
+            : 0.0;
+        const isPointMode = mpmParticleRenderMode === 'points';
+        const viewDiam = (!isPointMode && pDiam > 0.0 && maxSize > 0.0) ? Math.max(1e-7, pDiam / maxSize) : 0.0;
+        if (glUniforms.uParticleDiameter) gl.uniform1f(glUniforms.uParticleDiameter, viewDiam);
+        if (glUniforms.uViewportHeight) gl.uniform1f(glUniforms.uViewportHeight, canvasHeight());
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, mpmPreviewParticlesBuffer);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(1, 2, gl.UNSIGNED_BYTE, true, 16, 12);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, true, 16, 14);
+        gl.enableVertexAttribArray(2);
+        gl.drawArrays(gl.POINTS, 0, mpmPreviewParticlesCount);
+    }
+
+    // Draw Uninitialized MPM / γ-SPH Object Wireframes in WebGL
     if (showMPMParticles && mpmParticlesCount === 0 && mpmPreviewBuffer && mpmPreviewCount > 0) {
         if (uIsWF) gl.uniform1i(uIsWF, 16); // Vibrant Electric Cyan
         if (uAlpha) gl.uniform1f(uAlpha, 0.9);
@@ -11927,6 +12299,10 @@ self.onmessage = async (e) => {
                     lastStlTransformJson = '';
                 }
                 updateSTLGeometry();
+            } else {
+                rawSTLVertices = null;
+                rawSTLSubtractiveFlags = null;
+                updateSTLGeometry();
             }
             updateMPMPreviewGeometry();
             requestRender();
@@ -12273,6 +12649,7 @@ self.onmessage = async (e) => {
             latestEmpiricalSpacing = 0;
             cachedMpmAABB = null;
             mpmPreviewCount = 0;
+            mpmPreviewParticlesCount = 0;
             mpmObjectsData = [];
             lastMpmObjectsJson = '';
             if (gl) {
@@ -12282,6 +12659,10 @@ self.onmessage = async (e) => {
                 }
                 if (mpmPreviewBuffer) {
                     gl.bindBuffer(gl.ARRAY_BUFFER, mpmPreviewBuffer);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(0), gl.DYNAMIC_DRAW);
+                }
+                if (mpmPreviewParticlesBuffer) {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, mpmPreviewParticlesBuffer);
                     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(0), gl.DYNAMIC_DRAW);
                 }
             }
@@ -12629,6 +13010,33 @@ self.onmessage = async (e) => {
                     updateAMRTilesGeometry(submeshTiles);
                     updateSliceAMRGridlinesGeometry();
                     updatePlaceholderSlicesGeometry();
+                }
+            }
+
+            if (Array.isArray(data.activeSTLNodeIds)) {
+                const activeSet = new Set<string>(data.activeSTLNodeIds.map((id: any) => String(id)));
+                let pruned = false;
+                for (const [key, m] of Array.from(loadedSTLMeshes.entries())) {
+                    const nodeId = m.transform?.node_id || m.id || key;
+                    if (!activeSet.has(key) && !activeSet.has(nodeId)) {
+                        if (m.gpuBuffer) m.gpuBuffer.destroy();
+                        if (m.gpuIndexBuffer) m.gpuIndexBuffer.destroy();
+                        if (gl) {
+                            if (m.glBuffer) gl.deleteBuffer(m.glBuffer);
+                            if (m.glIndexBuffer) gl.deleteBuffer(m.glIndexBuffer);
+                        }
+                        loadedSTLMeshes.delete(key);
+                        pruned = true;
+                    }
+                }
+                if (pruned) {
+                    if (loadedSTLMeshes.size === 0) {
+                        rawSTLVertices = null;
+                        rawSTLSubtractiveFlags = null;
+                        updateSTLGeometry();
+                    }
+                    updateMPMPreviewGeometry();
+                    requestRender();
                 }
             }
 

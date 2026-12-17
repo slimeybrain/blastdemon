@@ -532,10 +532,9 @@ void voxelize_geometry(
             }
         }
     } else if (voxelization_method == "winding_number") {
-        std::cout << "[INFO] Performing generalized winding number interior voxelization..." << std::endl;
-        if (triangles.size() > 50000) {
-            std::cout << "[WARNING] Mesh size (" << triangles.size() << " triangles) is very large. Winding number computation may take a few seconds..." << std::endl;
-        }
+        std::cout << "[INFO] Performing BVH-accelerated generalized winding number interior voxelization..." << std::endl;
+        WindingNumberBVH wn_bvh;
+        wn_bvh.build(triangles);
 
         std::atomic<int> completed_cells{0};
         int total_cells = nx * ny * nz;
@@ -558,14 +557,7 @@ void voxelize_geometry(
                         float x_c = (float)(xmin + (gx + 0.5) * cellSize);
                         float y_c = (float)(ymin + (gy + 0.5) * cellSize);
                         float z_c = (float)(zmin + (gz + 0.5) * cellSize);
-                        Point3D P = {x_c, y_c, z_c};
-
-                        float sum = 0.0f;
-                        for (int i = 0; i < (int)triangles.size(); ++i) {
-                            sum += signed_solid_angle(P, triangles[i].v0, triangles[i].v1, triangles[i].v2);
-                        }
-                        float w = sum / (4.0f * (float)M_PI);
-                        if (std::abs(w) > 0.5f) {
+                        if (wn_bvh.isInside(x_c, y_c, z_c)) {
                             is_inside[linear_idx] = 1;
                         }
                     }
@@ -1019,6 +1011,8 @@ void voxelize_flat_boundary(
             }
         }
     } else if (voxelization_method == "winding_number") {
+        WindingNumberBVH wn_bvh;
+        wn_bvh.build(triangles);
         #pragma omp parallel for collapse(3)
         for (int gz = 0; gz < nz; ++gz) {
             for (int gy = 0; gy < ny; ++gy) {
@@ -1028,14 +1022,7 @@ void voxelize_flat_boundary(
                         float x_c = (float)(xmin + (gx + 0.5) * cellSize);
                         float y_c = (float)(ymin + (gy + 0.5) * cellSize);
                         float z_c = (float)(zmin + (gz + 0.5) * cellSize);
-                        Point3D P = {x_c, y_c, z_c};
-
-                        float sum = 0.0f;
-                        for (int i = 0; i < (int)triangles.size(); ++i) {
-                            sum += signed_solid_angle(P, triangles[i].v0, triangles[i].v1, triangles[i].v2);
-                        }
-                        float w = sum / (4.0f * (float)M_PI);
-                        if (std::abs(w) > 0.5f) {
+                        if (wn_bvh.isInside(x_c, y_c, z_c)) {
                             is_inside[idx] = 1;
                         }
                     }
@@ -1184,6 +1171,10 @@ void voxelize_patch_geometry(
                                   voxelization_method == "flat" ||
                                   voxelization_method == "thin_shell");
     const bool is_winding = (voxelization_method == "winding_number");
+    WindingNumberBVH wn_bvh;
+    if (is_winding && !is_surface_only) {
+        wn_bvh.build(triangles);
+    }
 
     for (int ti = 0; ti < static_cast<int>(triangles.size()); ++ti) {
         const auto& tri = triangles[ti];
@@ -1305,12 +1296,7 @@ void voxelize_patch_geometry(
                         if (has_boundary[idx]) continue;
                         const int64_t gi = gi_base + px;
                         float x_c = static_cast<float>(root_xmin + (static_cast<double>(gi) + 0.5) * cellSize);
-                        Point3D P = {x_c, y_c, z_c};
-                        float sum = 0.0f;
-                        for (const auto& tri : triangles) {
-                            sum += signed_solid_angle(P, tri.v0, tri.v1, tri.v2);
-                        }
-                        if (std::abs(sum / (4.0f * static_cast<float>(M_PI))) > 0.5f) {
+                        if (wn_bvh.isInside(x_c, y_c, z_c)) {
                             is_inside[idx] = 1;
                         }
                     }

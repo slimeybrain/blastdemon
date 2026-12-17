@@ -227,6 +227,7 @@ struct MaterialTable3D {
     float nonlocal_radius{0.0f};          // Non-local damage interaction radius (m); 0.0 = mesh-dependent (1.5*dx when smoothing enabled)
     int smooth_plastic_strain{-1};        // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material nonlocal smoothing)
     int enable_crack_splitting{-1};       // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material DFGS crack splitting)
+    int enable_gas_splitting{-1};         // -1 = inherit domain, 0 = Disabled, 1 = Enabled (per-material SPH particle splitting)
     int mpm_formulation{-1};              // -1 = inherit domain, 0 = ULMPM, 1 = TLMPM (per-material Total Lagrangian MPM)
     bool enable_cohesive_splitting{false};// Topological cohesive facet node-splitting per material
     float cohesive_fracture_energy{1000.0f}; // Mode-I/II cohesive fracture energy G_c (J/m^2)

@@ -637,6 +637,21 @@ inline Blast::MaterialTable3D parseMaterialTable3D(const nlohmann::json& obj) {
             else mat.enable_crack_splitting = -1; // "Default"
         }
     }
+    mat.enable_gas_splitting = -1; // Inherit domain default unless explicitly specified on material
+    if (obj.contains("enable_gas_splitting")) {
+        const auto& egs = obj["enable_gas_splitting"];
+        if (egs.is_boolean()) {
+            mat.enable_gas_splitting = egs.get<bool>() ? 1 : 0;
+        } else if (egs.is_number_integer()) {
+            int v = egs.get<int>();
+            mat.enable_gas_splitting = (v < 0) ? -1 : (v > 0 ? 1 : 0);
+        } else if (egs.is_string()) {
+            std::string s = egs.get<std::string>();
+            if (s == "Enabled" || s == "true" || s == "1") mat.enable_gas_splitting = 1;
+            else if (s == "Disabled" || s == "false" || s == "0") mat.enable_gas_splitting = 0;
+            else mat.enable_gas_splitting = -1; // "Default"
+        }
+    }
     mat.mpm_formulation = -1; // Inherit domain default unless explicitly specified on material
     if (obj.contains("mpm_formulation")) {
         const auto& mf = obj["mpm_formulation"];
@@ -4703,6 +4718,183 @@ void worker_mpm_3d_thread_func() {
     }
 }
 
+void worker_sph_3d_thread_func() {
+    try {
+        double start_time = global_solver_sph_3d ? global_solver_sph_3d->getSimTime() : 0.0;
+        (void)start_time;
+        auto last_telemetry_time = std::chrono::steady_clock::now();
+        int step_count = 0;
+        int initial_steps = global_target_steps_sph_3d.load();
+        double interval_compute_ms = 0.0;
+        double interval_io_ms = 0.0;
+        int interval_steps = 0;
+
+        while (!sim_sph_3d_terminate.load()) {
+            if (sim_sph_3d_paused.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                continue;
+            }
+            if (!global_solver_sph_3d) break;
+
+            const double cur_time = global_solver_sph_3d->getSimTime();
+            const double end_time = global_endtime_sph_3d.load();
+            if (global_exec_until_end_sph_3d.load() && end_time > 0.0 && cur_time >= end_time - 1.0e-12) {
+                break;
+            }
+            if (global_solver_sph_3d->is_terminated()) {
+                break;
+            }
+
+            auto step_start = std::chrono::steady_clock::now();
+            const float cfl = global_cfl_sph_3d.load();
+            float dt_step = global_solver_sph_3d->computeStepSize(cfl);
+            if (global_exec_until_end_sph_3d.load() && end_time > 0.0 && cur_time + dt_step > end_time) {
+                dt_step = std::max(1.0e-11f, static_cast<float>(end_time - cur_time));
+            }
+            global_solver_sph_3d->stepWithDt(dt_step);
+            auto step_end = std::chrono::steady_clock::now();
+            const double comp_ms = std::chrono::duration<double, std::milli>(step_end - step_start).count();
+            interval_compute_ms += comp_ms;
+            global_cum_compute_s = global_cum_compute_s.load() + (comp_ms * 0.001);
+            step_count++;
+
+            const double sim_time = global_solver_sph_3d->getSimTime();
+            const int current_step = global_solver_sph_3d->getStepCount();
+
+            if (global_enable_gauges.load() && !global_gauges.empty()) {
+                record_gauges_sph_3d(sim_time);
+            }
+
+            auto io_start = std::chrono::steady_clock::now();
+            if (global_enable_vtk.load()) {
+                const double last_time = global_last_vtk_time_sph_3d.load();
+                if (should_write_vtk(current_step, sim_time, last_time)) {
+                    write_vtk_outputs(current_step, sim_time);
+                    update_last_vtk_time(global_last_vtk_time_sph_3d, sim_time);
+                }
+            }
+            auto io_end = std::chrono::steady_clock::now();
+            const double io_step_ms = std::chrono::duration<double, std::milli>(io_end - io_start).count();
+            interval_io_ms += io_step_ms;
+            global_cum_io_s = global_cum_io_s.load() + (io_step_ms * 0.001);
+            interval_steps++;
+
+            bool done = false;
+            if (!global_exec_until_end_sph_3d.load()) {
+                global_target_steps_sph_3d--;
+                if (global_target_steps_sph_3d.load() <= 0) done = true;
+            } else if (end_time > 0.0 && sim_time >= end_time - 1.0e-12) {
+                done = true;
+            }
+            if (global_solver_sph_3d->is_terminated()) {
+                done = true;
+            }
+
+            auto now = std::chrono::steady_clock::now();
+            auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_telemetry_time).count();
+            const int user_interval = (global_telemetry_interval_ms.load() > 0)
+                                    ? global_telemetry_interval_ms.load()
+                                    : static_cast<int>(global_refresh_rate_sph_3d.load() * 1000.0);
+            const int target_interval_ms = std::max(16, user_interval);
+            const bool should_emit = (elapsed_ms >= target_interval_ms) || global_force_telemetry_refresh.exchange(false);
+
+            if (should_emit || done) {
+                const int steps_in_interval = std::max(1, interval_steps);
+                global_last_compute_ms = interval_compute_ms / steps_in_interval;
+                global_last_io_ms = interval_io_ms / steps_in_interval;
+                interval_compute_ms = 0.0;
+                interval_io_ms = 0.0;
+                interval_steps = 0;
+
+                auto comms_start = std::chrono::steady_clock::now();
+                emit_telemetry_sph_3d(sim_time, false, current_step);
+                auto comms_end = std::chrono::steady_clock::now();
+                const double comms_ms = std::chrono::duration<double, std::milli>(comms_end - comms_start).count();
+                global_last_comms_ms = comms_ms;
+                global_cum_comms_s = global_cum_comms_s.load() + (comms_ms * 0.001);
+                last_telemetry_time = now;
+
+                nlohmann::json progress_msg;
+                progress_msg["type"] = "progress";
+                progress_msg["sim_time"] = sim_time;
+                progress_msg["step"] = current_step;
+                progress_msg["scope"] = "sph_3d";
+                progress_msg["dt"] = global_solver_sph_3d->getLastDt();
+                if (!global_model_id.empty()) {
+                    progress_msg["modelId"] = global_model_id;
+                }
+                if (global_exec_until_end_sph_3d.load()) {
+                    progress_msg["percent"] = (end_time > 0.0) ? std::clamp(static_cast<int>((sim_time / end_time) * 100.0), 0, 99) : 50;
+                    progress_msg["mode"] = "EXEC_ALL_SPH_3D";
+                } else {
+                    initial_steps = std::max(initial_steps, step_count + global_target_steps_sph_3d.load());
+                    if (initial_steps > 0) {
+                        const int completed = initial_steps - global_target_steps_sph_3d.load();
+                        progress_msg["percent"] = std::clamp((completed * 100) / initial_steps, 0, 99);
+                        progress_msg["completed"] = completed;
+                        progress_msg["total"] = initial_steps;
+                        progress_msg["mode"] = "STEP_SPH_3D";
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lock(cout_mutex);
+                    std::cout << progress_msg.dump() << std::endl;
+                }
+            }
+            if (done) break;
+        }
+
+        const double final_sim_time = global_solver_sph_3d ? global_solver_sph_3d->getSimTime() : 0.0;
+        const int final_step = global_solver_sph_3d ? global_solver_sph_3d->getStepCount() : 0;
+        const double end_time = global_endtime_sph_3d.load();
+        const bool reached_end = (end_time > 0.0 && final_sim_time >= end_time - 1.0e-12);
+        const bool term_sph_3d = sim_sph_3d_terminate.load() ||
+                                 (!reached_end && global_solver_sph_3d && global_solver_sph_3d->is_terminated());
+
+        if (global_enable_vtk.load() && reached_end && should_write_final_vtk(final_sim_time, global_last_vtk_time_sph_3d.load())) {
+            write_vtk_outputs(final_step, final_sim_time);
+            update_last_vtk_time(global_last_vtk_time_sph_3d, final_sim_time);
+        }
+        if (global_enable_gauges.load() && !global_gauges.empty()) {
+            write_gauge_files();
+        }
+
+        emit_telemetry_sph_3d(final_sim_time, term_sph_3d, final_step);
+        flush_async_telemetry();
+
+        const std::string final_mode = global_exec_until_end_sph_3d.load() ? "EXEC_ALL_SPH_3D" : "STEP_SPH_3D";
+        sim_sph_3d_running = false;
+        sim_sph_3d_paused = false;
+        sim_sph_3d_terminate = false;
+        global_target_steps_sph_3d = 0;
+        global_exec_until_end_sph_3d = false;
+
+        nlohmann::json progress_msg;
+        progress_msg["type"] = "progress";
+        progress_msg["sim_time"] = final_sim_time;
+        progress_msg["step"] = final_step;
+        progress_msg["scope"] = "sph_3d";
+        progress_msg["percent"] = 100;
+        progress_msg["is_terminated"] = term_sph_3d;
+        progress_msg["mode"] = final_mode;
+        if (!global_model_id.empty()) {
+            progress_msg["modelId"] = global_model_id;
+        }
+        {
+            std::lock_guard<std::mutex> lock(cout_mutex);
+            std::cout << progress_msg.dump() << std::endl;
+        }
+    } catch (const std::exception& e) {
+        emit_kernel_log("ERROR", std::string("3D Gamma-SPH ALE worker thread error: ") + e.what(), 0.0, "sph_3d");
+        sim_sph_3d_running = false;
+        std::exit(1);
+    } catch (...) {
+        emit_kernel_log("ERROR", "3D Gamma-SPH ALE worker thread error: unknown exception", 0.0, "sph_3d");
+        sim_sph_3d_running = false;
+        std::exit(1);
+    }
+}
+
 template <typename FemT, typename FemSolverPtr>
 inline void stepFEMWithCoupledMPM(FemSolverPtr* fem, float cfl, double& sim_time, double& last_dt) {
     float mpm_cfl = global_cfl_mpm_3d.load();
@@ -6835,9 +7027,10 @@ static void populate_mpm_objects_from_json(const nlohmann::json& msg, bool use_g
             }
         } else if (shape == "STL") {
             std::string stl_file = obj.contains("stl_file") ? obj["stl_file"].get<std::string>() : "";
-            float scale_x = static_cast<float>(get_json_double(obj, "scale_x", 1.0));
-            float scale_y = static_cast<float>(get_json_double(obj, "scale_y", 1.0));
-            float scale_z = static_cast<float>(get_json_double(obj, "scale_z", 1.0));
+            float scale_fallback = static_cast<float>(get_json_double(obj, "scale_factor", 1.0));
+            float scale_x = static_cast<float>(get_json_double(obj, "scale_x", scale_fallback));
+            float scale_y = static_cast<float>(get_json_double(obj, "scale_y", scale_fallback));
+            float scale_z = static_cast<float>(get_json_double(obj, "scale_z", scale_fallback));
             std::string origin_mode = obj.value("origin_mode", "Center");
             std::string voxelization_method = obj.value("voxelization_method", "watertight_raycast");
             if (global_solver_mpm_3d_cuda) {
@@ -8269,12 +8462,6 @@ int main() {
                             float pos_x = static_cast<float>(get_json_double(obj, "pos_x", pos_fallback));
                             float pos_y = static_cast<float>(get_json_double(obj, "pos_y", pos_fallback));
                             float pos_z = static_cast<float>(get_json_double(obj, "pos_z", pos_fallback));
-                            if (shape == "STL" && origin_mode == "CAD Origin" &&
-                                std::abs(pos_x - 0.5f) < 1e-4f && std::abs(pos_y - 0.5f) < 1e-4f && std::abs(pos_z - 0.5f) < 1e-4f) {
-                                pos_x = 0.0f;
-                                pos_y = 0.0f;
-                                pos_z = 0.0f;
-                            }
                             float vel_x = static_cast<float>(get_json_double(obj, "vel_x", 0.0));
                             float vel_y = static_cast<float>(get_json_double(obj, "vel_y", 0.0));
                             float vel_z = static_cast<float>(get_json_double(obj, "vel_z", 0.0));
@@ -8335,9 +8522,10 @@ int main() {
                                 }
                             } else if (shape == "STL") {
                                 std::string stl_file = obj.contains("stl_file") ? obj["stl_file"].get<std::string>() : "";
-                                float scale_x = static_cast<float>(get_json_double(obj, "scale_x", 1.0));
-                                float scale_y = static_cast<float>(get_json_double(obj, "scale_y", 1.0));
-                                float scale_z = static_cast<float>(get_json_double(obj, "scale_z", 1.0));
+                                float scale_fallback = static_cast<float>(get_json_double(obj, "scale_factor", 1.0));
+                                float scale_x = static_cast<float>(get_json_double(obj, "scale_x", scale_fallback));
+                                float scale_y = static_cast<float>(get_json_double(obj, "scale_y", scale_fallback));
+                                float scale_z = static_cast<float>(get_json_double(obj, "scale_z", scale_fallback));
                                 std::string origin_mode = obj.value("origin_mode", "Center");
                                 std::string voxelization_method = obj.value("voxelization_method", "watertight_raycast");
                                 if (global_solver_mpm_3d_cuda) {
@@ -8811,6 +8999,416 @@ int main() {
                     global_solver_mpm_3d.reset();
                     global_solver_mpm_3d_cuda.reset();
                     std::exit(0);
+                } else if (command == "INIT_SPH_3D" || command == "INIT_3D_SPH") {
+                    try {
+                        sim_sph_3d_terminate = true;
+                        while (sim_sph_3d_running.load()) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        }
+                        global_solver_sph_3d.reset();
+#if defined(HAS_CUDA_RUNTIME)
+                        cudaDeviceSynchronize();
+#endif
+                        sim_sph_3d_terminate = false;
+                        sim_sph_3d_paused = false;
+                        global_endtime_sph_3d = msg.value("endtime", 1.0);
+                        global_last_vtk_time_sph_3d = -1.0e9;
+
+                        global_slices_3d.clear();
+                        if (msg.contains("slices") && msg["slices"].is_array()) {
+                            for (const auto& s_msg : msg["slices"]) {
+                                Slice3D s;
+                                s.axis = s_msg.value("axis", "xy");
+                                s.offset = s_msg.value("offset", 0.5);
+                                s.stride = std::max(1, s_msg.value("stride", 1));
+                                s.enabled = get_json_bool(s_msg, "enabled", true);
+                                if (s_msg.contains("quantities") && s_msg["quantities"].is_array()) {
+                                    for (const auto& q : s_msg["quantities"]) {
+                                        if (q.is_string()) s.quantities.push_back(q.get<std::string>());
+                                    }
+                                } else if (s_msg.contains("quantity") && s_msg["quantity"].is_string()) {
+                                    s.quantities.push_back(s_msg["quantity"].get<std::string>());
+                                }
+                                global_slices_3d.push_back(s);
+                            }
+                        }
+                        if (msg.contains("refresh_rate")) {
+                            const double rate = get_json_double(msg, "refresh_rate", 0.5);
+                            global_refresh_rate_sph_3d = rate;
+                            if (rate > 0.0) global_telemetry_interval_ms = std::max(16, static_cast<int>(std::round(rate * 1000.0)));
+                        }
+                        global_mpm_particle_stride = msg.contains("particle_stride") ? std::max(1, msg.value("particle_stride", 1)) : 1;
+
+                        const std::string device = msg.value("device", "gpu");
+                        const std::string prec_str = msg.value("precision", "FP32");
+                        const bool use_fp64 = (prec_str == "FP64" || prec_str == "double" || prec_str == "Double" || prec_str.find("64") != std::string::npos);
+                        const bool use_cuda = is_cuda_device(device);
+                        select_cuda_device(device);
+
+                        if (use_cuda) {
+                            if (use_fp64) global_solver_sph_3d = std::make_unique<Blast::SPHSolver3DCUDA<double>>();
+                            else          global_solver_sph_3d = std::make_unique<Blast::SPHSolver3DCUDA<float>>();
+                        } else {
+                            if (use_fp64) global_solver_sph_3d = std::make_unique<Blast::SPHSolver3D<double>>();
+                            else          global_solver_sph_3d = std::make_unique<Blast::SPHSolver3D<float>>();
+                        }
+
+                        const int domain_ppc = std::max(1, get_json_int(msg, "ppc", 8));
+                        const float explicit_dp = static_cast<float>(get_json_double(msg, "particle_spacing", 0.0));
+                        const float xmin = static_cast<float>(get_json_double(msg, "xmin", 0.0));
+                        const float xmax = static_cast<float>(get_json_double(msg, "xmax", 1.0));
+                        const float ymin = static_cast<float>(get_json_double(msg, "ymin", 0.0));
+                        const float ymax = static_cast<float>(get_json_double(msg, "ymax", 1.0));
+                        const float zmin = static_cast<float>(get_json_double(msg, "zmin", 0.0));
+                        const float zmax = static_cast<float>(get_json_double(msg, "zmax", 1.0));
+
+                        int nx = 32, ny = 32, nz = 32;
+                        float dx = 0.02f, dy = 0.02f, dz = 0.02f;
+                        if (explicit_dp > 1.0e-7f) {
+                            const float eff_cell = explicit_dp * std::cbrt(static_cast<float>(domain_ppc));
+                            dx = eff_cell; dy = eff_cell; dz = eff_cell;
+                            nx = std::max(1, static_cast<int>(std::round((xmax - xmin) / eff_cell)));
+                            ny = std::max(1, static_cast<int>(std::round((ymax - ymin) / eff_cell)));
+                            nz = std::max(1, static_cast<int>(std::round((zmax - zmin) / eff_cell)));
+                        } else if (msg.contains("cell_size")) {
+                            const float cell_size = static_cast<float>(get_json_double(msg, "cell_size", 0.01));
+                            dx = cell_size; dy = cell_size; dz = cell_size;
+                            nx = std::max(1, static_cast<int>(std::round((xmax - xmin) / cell_size)));
+                            ny = std::max(1, static_cast<int>(std::round((ymax - ymin) / cell_size)));
+                            nz = std::max(1, static_cast<int>(std::round((zmax - zmin) / cell_size)));
+                        } else {
+                            nx = std::max(1, get_json_int(msg, "nx", 32));
+                            ny = std::max(1, get_json_int(msg, "ny", 32));
+                            nz = std::max(1, get_json_int(msg, "nz", 32));
+                            dx = (xmax - xmin) / static_cast<float>(nx);
+                            dy = (ymax - ymin) / static_cast<float>(ny);
+                            dz = (zmax - zmin) / static_cast<float>(nz);
+                        }
+
+                        // Parse SPHSolverConfig3D
+                        Blast::SPHSolverConfig3D sph_cfg{};
+                        const std::string k_str = msg.value("kernel_type", "Wendland C2");
+                        if (k_str.find("Cubic") != std::string::npos || k_str == "CUBIC_SPLINE") sph_cfg.kernel_type = Blast::SPHKernelType::CubicSpline;
+                        else if (k_str.find("C4") != std::string::npos || k_str == "WENDLAND_C4") sph_cfg.kernel_type = Blast::SPHKernelType::WendlandC4;
+                        else sph_cfg.kernel_type = Blast::SPHKernelType::WendlandC2;
+
+                        const std::string f_str = msg.value("flux_scheme", "Gamma-Riemann HLLC");
+                        if (f_str.find("Acoustic") != std::string::npos || f_str == "ACOUSTIC_RIEMANN") sph_cfg.flux_scheme = Blast::SPHFluxScheme::AcousticRiemann;
+                        else if (f_str.find("Monaghan") != std::string::npos || f_str == "MONAGHAN_AV") sph_cfg.flux_scheme = Blast::SPHFluxScheme::MonaghanAV;
+                        else sph_cfg.flux_scheme = Blast::SPHFluxScheme::GammaRiemannHLLC;
+
+                        const std::string gc_str = msg.value("gradient_correction", "Randles-Libersky");
+                        sph_cfg.gradient_correction = (gc_str == "None" || gc_str == "NONE")
+                            ? Blast::SPHGradientCorrection::None : Blast::SPHGradientCorrection::RandlesLibersky;
+
+                        const std::string ti_str = msg.value("time_integrator", "Symplectic Leapfrog");
+                        if (ti_str.find("RK3") != std::string::npos) sph_cfg.time_integrator = Blast::SPHTimeIntegrator::RK3;
+                        else if (ti_str.find("RK2") != std::string::npos) sph_cfg.time_integrator = Blast::SPHTimeIntegrator::SSPRK2;
+                        else sph_cfg.time_integrator = Blast::SPHTimeIntegrator::SymplecticLeapfrog;
+
+                        auto parse_ale_mode = [](const std::string& s, bool allow_inherit) -> Blast::SPHALEMode {
+                            if (allow_inherit && (s == "Inherit" || s == "INHERIT" || s == "Default" || s.empty())) return Blast::SPHALEMode::Inherit;
+                            if (s.find("Total") != std::string::npos || s.find("TL") != std::string::npos) return Blast::SPHALEMode::TotalLagrangianSolid;
+                            if (s.find("Eulerian") != std::string::npos || s == "EULERIAN") return Blast::SPHALEMode::Eulerian;
+                            if (s.find("Lagrangian") != std::string::npos || s == "LAGRANGIAN") return Blast::SPHALEMode::Lagrangian;
+                            return Blast::SPHALEMode::ALEShift;
+                        };
+                        sph_cfg.ale_mode = parse_ale_mode(msg.value("ale_mode", "ALE Shift"), false);
+                        sph_cfg.h_factor = static_cast<float>(get_json_double(msg, "h_factor", 1.30));
+                        sph_cfg.h_min_ratio = static_cast<float>(get_json_double(msg, "h_min_ratio", 0.25));
+                        sph_cfg.h_max_ratio = static_cast<float>(get_json_double(msg, "h_max_ratio", 16.0));
+                        sph_cfg.ale_shift_coeff = static_cast<float>(get_json_double(msg, "ale_shift_coeff", 0.05));
+                        sph_cfg.gamma_stab = static_cast<float>(get_json_double(msg, "gamma_stab", 1.0));
+                        sph_cfg.av_alpha = static_cast<float>(get_json_double(msg, "av_alpha", 1.0));
+                        sph_cfg.av_beta = static_cast<float>(get_json_double(msg, "av_beta", 2.0));
+                        sph_cfg.contact_friction = static_cast<float>(get_json_double(msg, "contact_friction", 0.20));
+                        sph_cfg.contact_stiffness = static_cast<float>(get_json_double(msg, "contact_stiffness", 1.0));
+                        sph_cfg.enable_frictional_heating = get_json_bool(msg, "enable_frictional_heating", false);
+                        sph_cfg.enable_thermal_conduction = get_json_bool(msg, "enable_thermal_conduction", false);
+                        sph_cfg.enable_impact_welding = get_json_bool(msg, "enable_impact_welding", false);
+                        sph_cfg.thermal_diffusivity = static_cast<float>(get_json_double(msg, "thermal_diffusivity", 1.0e-5));
+                        sph_cfg.smooth_plastic_strain = get_json_bool(msg, "smooth_plastic_strain", false);
+                        sph_cfg.nonlocal_radius = static_cast<float>(get_json_double(msg, "nonlocal_radius", 0.0));
+                        sph_cfg.enable_timestep_erosion = get_json_bool(msg, "enable_timestep_erosion", false);
+                        sph_cfg.timestep_erosion_factor = static_cast<float>(get_json_double(msg, "timestep_erosion_factor", 0.05));
+                        sph_cfg.enable_gas_splitting = get_json_bool(msg, "enable_gas_splitting", false);
+                        sph_cfg.split_ratio = static_cast<float>(get_json_double(msg, "split_ratio", 2.5));
+                        sph_cfg.split_capacity_factor = static_cast<float>(get_json_double(msg, "split_capacity_factor", 1.5));
+                        sph_cfg.max_split_level = std::clamp(get_json_int(msg, "max_split_level", 2), 0, 3);
+                        sph_cfg.enable_hydrostatic_init = get_json_bool(msg, "enable_hydrostatic_init", false);
+                        sph_cfg.ambient_pressure = static_cast<float>(get_json_double(msg, "ambient_pressure", 0.0));
+                        sph_cfg.hydrostatic_surface_z = static_cast<float>(get_json_double(msg, "hydrostatic_surface_z", 0.0));
+                        sph_cfg.morton_sort_interval = std::max(0, get_json_int(msg, "morton_sort_interval", 10));
+                        sph_cfg.cfl = static_cast<float>(get_json_double(msg, "cfl", 0.40));
+                        global_cfl_sph_3d = sph_cfg.cfl;
+
+                        // Validate pre-flight RAM / VRAM budget (0 volumetric grid bytes!)
+                        nlohmann::json msg_for_est = msg;
+                        if (!msg_for_est.contains("mpm_objects") && msg_for_est.contains("sph_objects")) {
+                            msg_for_est["mpm_objects"] = msg_for_est["sph_objects"];
+                        }
+                        const size_t est_particles = estimateMPMTotalParticles(msg_for_est, dx, dy, dz);
+                        const auto est_sph = Blast::estimateSPH3DMemory(
+                            std::max<size_t>(1024ULL, est_particles),
+                            use_cuda, use_fp64,
+                            sph_cfg.enable_gas_splitting ? sph_cfg.split_capacity_factor : 1.0f
+                        );
+                        Blast::validateMemoryBudget(est_sph.ram_bytes, est_sph.vram_bytes, use_cuda, "3D Gamma-SPH ALE Solver");
+
+                        global_solver_sph_3d->setConfig(sph_cfg);
+                        global_solver_sph_3d->setDomainGeometry(dx, dy, dz, xmin, ymin, zmin, nx, ny, nz);
+
+                        const float gx = static_cast<float>(get_json_double(msg, "gravity_x", 0.0));
+                        const float gy = static_cast<float>(get_json_double(msg, "gravity_y", 0.0));
+                        const float gz = static_cast<float>(get_json_double(msg, "gravity_z", 0.0));
+                        global_solver_sph_3d->setGravity(gx, gy, gz);
+
+                        global_solver_sph_3d->setBoundaryConditions(
+                            parse_bc_mpm3d(msg.value("bc_x_min", "Transmitting")),
+                            parse_bc_mpm3d(msg.value("bc_x_max", "Transmitting")),
+                            parse_bc_mpm3d(msg.value("bc_y_min", "Transmitting")),
+                            parse_bc_mpm3d(msg.value("bc_y_max", "Transmitting")),
+                            parse_bc_mpm3d(msg.value("bc_z_min", "Transmitting")),
+                            parse_bc_mpm3d(msg.value("bc_z_max", "Transmitting"))
+                        );
+                        Blast::LysmerDashpotParams sph_lysmer;
+                        sph_lysmer.rho = static_cast<float>(get_json_double(msg, "lysmer_rho", 2000.0));
+                        sph_lysmer.c_p = static_cast<float>(get_json_double(msg, "lysmer_cp", 2000.0));
+                        sph_lysmer.c_s = static_cast<float>(get_json_double(msg, "lysmer_cs", 1000.0));
+                        sph_lysmer.normal_relaxation = static_cast<float>(get_json_double(msg, "lysmer_normal_relaxation", 1.0));
+                        sph_lysmer.shear_relaxation  = static_cast<float>(get_json_double(msg, "lysmer_shear_relaxation", 1.0));
+                        global_solver_sph_3d->setLysmerParams(sph_lysmer);
+
+                        // Rigid Box Obstacles
+                        global_solver_sph_3d->clearRigidObstacles();
+                        if (msg.contains("obstacles") && msg["obstacles"].is_array()) {
+                            for (const auto& obs : msg["obstacles"]) {
+                                Blast::SPHRigidBoxObstacle3D box{};
+                                const float cx = static_cast<float>(get_json_double(obs, "pos_x", get_json_double(obs, "center_x", 0.5)));
+                                const float cy = static_cast<float>(get_json_double(obs, "pos_y", get_json_double(obs, "center_y", 0.5)));
+                                const float cz = static_cast<float>(get_json_double(obs, "pos_z", get_json_double(obs, "center_z", 0.5)));
+                                const float sx = static_cast<float>(get_json_double(obs, "size_x", 0.2));
+                                const float sy = static_cast<float>(get_json_double(obs, "size_y", 0.2));
+                                const float sz = static_cast<float>(get_json_double(obs, "size_z", 0.2));
+                                box.xmin = static_cast<float>(get_json_double(obs, "xmin", cx - 0.5f * sx));
+                                box.xmax = static_cast<float>(get_json_double(obs, "xmax", cx + 0.5f * sx));
+                                box.ymin = static_cast<float>(get_json_double(obs, "ymin", cy - 0.5f * sy));
+                                box.ymax = static_cast<float>(get_json_double(obs, "ymax", cy + 0.5f * sy));
+                                box.zmin = static_cast<float>(get_json_double(obs, "zmin", cz - 0.5f * sz));
+                                box.zmax = static_cast<float>(get_json_double(obs, "zmax", cz + 0.5f * sz));
+                                global_solver_sph_3d->addRigidBoxObstacle(box);
+                            }
+                        }
+
+                        // Parse SPH objects (accepts both "sph_objects" and drop-in "mpm_objects"!)
+                        const nlohmann::json* objs_arr = nullptr;
+                        if (msg.contains("sph_objects") && msg["sph_objects"].is_array()) objs_arr = &msg["sph_objects"];
+                        else if (msg.contains("mpm_objects") && msg["mpm_objects"].is_array()) objs_arr = &msg["mpm_objects"];
+
+                        const std::string domain_p_dist_str = msg.value("particle_distribution", "Hexagonal");
+                        const std::string domain_b_fill_str = msg.value("boundary_filling", "Stairstepped");
+
+                        // Build Bardenhagen-compatible contact group mapping
+                        std::vector<int> obj_to_group;
+                        build_mpm_object_material_mapping(msg_for_est, obj_to_group);
+
+                        if (objs_arr) {
+                            int obj_idx = 0;
+                            for (const auto& obj : *objs_arr) {
+                                obj_idx++;
+                                const std::string shape = obj.value("shape_type", "Box");
+                                const std::string origin_mode = obj.value("origin_mode", "Center");
+                                const float pos_fallback = (shape == "STL" && origin_mode == "CAD Origin") ? 0.0f : 0.5f;
+                                float pos_x = static_cast<float>(get_json_double(obj, "pos_x", pos_fallback));
+                                float pos_y = static_cast<float>(get_json_double(obj, "pos_y", pos_fallback));
+                                float pos_z = static_cast<float>(get_json_double(obj, "pos_z", pos_fallback));
+                                const float vel_x = static_cast<float>(get_json_double(obj, "vel_x", 0.0));
+                                const float vel_y = static_cast<float>(get_json_double(obj, "vel_y", 0.0));
+                                const float vel_z = static_cast<float>(get_json_double(obj, "vel_z", 0.0));
+                                const float ang_x = static_cast<float>(get_json_double(obj, "angular_vel_x", 0.0));
+                                const float ang_y = static_cast<float>(get_json_double(obj, "angular_vel_y", 0.0));
+                                const float ang_z = static_cast<float>(get_json_double(obj, "angular_vel_z", 0.0));
+                                const float density = static_cast<float>(get_json_double(obj, "density", 7850.0));
+                                const float E_mod = static_cast<float>(get_json_double(obj, "youngs_modulus", 210.0e9));
+                                const float nu = static_cast<float>(get_json_double(obj, "poissons_ratio", 0.3));
+                                const float yield_s = static_cast<float>(get_json_double(obj, "yield_stress", 400.0e6));
+                                const float hard = static_cast<float>(get_json_double(obj, "hardening_modulus", 1.0e9));
+                                const float fail_s = static_cast<float>(get_json_double(obj, "failure_strain", 0.25));
+                                const float tens_s = static_cast<float>(get_json_double(obj, "tensile_failure_stress", 600.0e6));
+                                const int raw_ppc = get_json_int(obj, "ppc", 0);
+                                const int ppc = std::max(1, (raw_ppc >= 1) ? raw_ppc : domain_ppc);
+
+                                std::string p_dist_str = obj.value("particle_distribution", domain_p_dist_str);
+                                if (p_dist_str.empty() || p_dist_str == "Default") p_dist_str = domain_p_dist_str;
+                                Blast::MPMParticleDistribution p_dist = Blast::MPMParticleDistribution::Cartesian;
+                                if (p_dist_str == "Hexagonal") p_dist = Blast::MPMParticleDistribution::Hexagonal;
+                                else if (p_dist_str == "Jittered") p_dist = Blast::MPMParticleDistribution::Jittered;
+                                else if (p_dist_str == "BlueNoise") p_dist = Blast::MPMParticleDistribution::BlueNoise;
+
+                                std::string b_fill_str = obj.value("boundary_filling", domain_b_fill_str);
+                                if (b_fill_str.empty() || b_fill_str == "Default") b_fill_str = domain_b_fill_str;
+                                const Blast::MPMBoundaryFilling b_fill = (b_fill_str == "Partial")
+                                    ? Blast::MPMBoundaryFilling::Partial : Blast::MPMBoundaryFilling::Stairstepped;
+
+                                const float rot_x = static_cast<float>(get_json_double(obj, "rot_x", 0.0));
+                                const float rot_y = static_cast<float>(get_json_double(obj, "rot_y", 0.0));
+                                const float rot_z = static_cast<float>(get_json_double(obj, "rot_z", 0.0));
+                                const float clip_z_min = static_cast<float>(get_json_double(obj, "clip_z_min", -1.0e30));
+                                const float clip_z_max = static_cast<float>(get_json_double(obj, "clip_z_max", 1.0e30));
+
+                                if (shape == "Sphere") {
+                                    const float r_out = static_cast<float>(get_json_double(obj, "radius", 0.1));
+                                    const float r_in  = static_cast<float>(get_json_double(obj, "inner_radius", 0.0));
+                                    global_solver_sph_3d->addSphereObject(obj_idx, pos_x, pos_y, pos_z, r_out, r_in, vel_x, vel_y, vel_z, ang_x, ang_y, ang_z, density, E_mod, nu, yield_s, hard, fail_s, tens_s, ppc, p_dist, b_fill, rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
+                                } else if (shape == "Cylinder") {
+                                    const float r_out = static_cast<float>(get_json_double(obj, "radius", 0.1));
+                                    const float r_in  = static_cast<float>(get_json_double(obj, "inner_radius", 0.0));
+                                    const float h_cyl = static_cast<float>(get_json_double(obj, "height", 0.2));
+                                    global_solver_sph_3d->addCylinderObject(obj_idx, pos_x, pos_y, pos_z, r_out, r_in, h_cyl, vel_x, vel_y, vel_z, ang_x, ang_y, ang_z, density, E_mod, nu, yield_s, hard, fail_s, tens_s, ppc, p_dist, b_fill, rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
+                                } else if (shape == "STL") {
+                                    const std::string stl_file = obj.value("stl_file", "");
+                                    const float sc_fallback = static_cast<float>(get_json_double(obj, "scale_factor", 1.0));
+                                    const float scx = static_cast<float>(get_json_double(obj, "scale_x", sc_fallback));
+                                    const float scy = static_cast<float>(get_json_double(obj, "scale_y", sc_fallback));
+                                    const float scz = static_cast<float>(get_json_double(obj, "scale_z", sc_fallback));
+                                    const std::string vox_m = obj.value("voxelization_method", "watertight_raycast");
+                                    global_solver_sph_3d->addSTLObject(obj_idx, stl_file, pos_x, pos_y, pos_z, scx, scy, scz, vel_x, vel_y, vel_z, ang_x, ang_y, ang_z, density, E_mod, nu, yield_s, hard, fail_s, tens_s, ppc, p_dist, b_fill, vox_m, rot_x, rot_y, rot_z, origin_mode);
+                                } else {
+                                    const float sx = static_cast<float>(get_json_double(obj, "size_x", 0.2));
+                                    const float sy = static_cast<float>(get_json_double(obj, "size_y", 0.2));
+                                    const float sz = static_cast<float>(get_json_double(obj, "size_z", 0.2));
+                                    global_solver_sph_3d->addBoxObject(obj_idx, pos_x, pos_y, pos_z, sx, sy, sz, vel_x, vel_y, vel_z, ang_x, ang_y, ang_z, density, E_mod, nu, yield_s, hard, fail_s, tens_s, ppc, p_dist, b_fill, rot_x, rot_y, rot_z, clip_z_min, clip_z_max);
+                                }
+
+                                Blast::MaterialTable3D parsed_mat = parseMaterialTable3D(obj);
+                                global_solver_sph_3d->setMaterialTable(obj_idx, parsed_mat);
+                                global_solver_sph_3d->initMaterialHeterogeneity(obj_idx);
+
+                                const Blast::SPHALEMode obj_ale = parse_ale_mode(obj.value("ale_mode_override", "Inherit"), true);
+                                global_solver_sph_3d->setObjectALEMode(obj_idx, obj_ale);
+                                const int cgrp = (obj_idx < static_cast<int>(obj_to_group.size())) ? obj_to_group[obj_idx] : obj_idx;
+                                global_solver_sph_3d->setObjectContactGroup(obj_idx, cgrp);
+                                const bool is_rig = get_json_bool(obj, "is_rigid", false);
+                                const bool is_fix = get_json_bool(obj, "is_fixed", false);
+                                global_solver_sph_3d->setObjectKinematicFlags(obj_idx, is_rig, is_fix);
+
+                                const std::string preset_name = obj.value("preset", "");
+                                const bool is_predet = (preset_name.find("Pre-Detonated") != std::string::npos ||
+                                                        preset_name.find("Instant") != std::string::npos ||
+                                                        preset_name.find("JWL Detonation Gas") != std::string::npos);
+                                const float t_init = static_cast<float>(get_json_double(obj, "initial_temperature", parsed_mat.T_room));
+                                global_solver_sph_3d->setObjectInitialTemperature(obj_idx, t_init, is_predet);
+                            }
+                        }
+
+                        // Parse Detonators / Triggers
+                        global_solver_sph_3d->clearDetonators();
+                        auto add_det_json = [&](const nlohmann::json& d, int fallback_obj) {
+                            Blast::MPMDetonator3D det{};
+                            det.x = static_cast<float>(get_json_double(d, "trigger_x", get_json_double(d, "detonator_x", get_json_double(d, "x", 0.5))));
+                            det.y = static_cast<float>(get_json_double(d, "trigger_y", get_json_double(d, "detonator_y", get_json_double(d, "y", 0.5))));
+                            det.z = static_cast<float>(get_json_double(d, "trigger_z", get_json_double(d, "detonator_z", get_json_double(d, "z", 0.5))));
+                            det.radius = static_cast<float>(get_json_double(d, "trigger_radius", get_json_double(d, "detonator_radius", get_json_double(d, "initiation_radius", get_json_double(d, "radius", 0.02)))));
+                            det.time_delay = static_cast<float>(get_json_double(d, "time_delay", get_json_double(d, "start_time", get_json_double(d, "detonation_time", 0.0))));
+                            det.track_mpm_velocity = get_json_bool(d, "track_mpm_velocity", false);
+                            det.target_object_id = get_json_int(d, "target_object_id", get_json_int(d, "object_id", fallback_obj));
+                            det.fired = false;
+                            global_solver_sph_3d->addDetonator(det);
+                        };
+                        if (msg.contains("triggers") && msg["triggers"].is_array()) {
+                            for (const auto& d : msg["triggers"]) add_det_json(d, -1);
+                        } else if (msg.contains("detonators") && msg["detonators"].is_array()) {
+                            for (const auto& d : msg["detonators"]) add_det_json(d, -1);
+                        } else if (msg.contains("trigger_x") || msg.contains("detonator_x")) {
+                            add_det_json(msg, -1);
+                        }
+
+                        global_solver_sph_3d->finalizeInitialization();
+
+                        parse_vtk_config(msg);
+                        init_gauges(msg);
+                        if (global_enable_gauges.load() && !global_gauges.empty()) {
+                            record_gauges_sph_3d(0.0);
+                        }
+                        emit_telemetry_sph_3d(0.0, false, 0);
+
+                        std::ostringstream eff_cfg;
+                        eff_cfg << "[SOLVER_EFFECTIVE_CONFIG] INIT_SPH_3D"
+                                << " device=" << (use_cuda ? "CUDA" : "CPU")
+                                << " precision=" << (use_fp64 ? "FP64" : "FP32")
+                                << " particles=" << global_solver_sph_3d->getParticleCount()
+                                << " kernel=" << k_str
+                                << " flux=" << f_str
+                                << " ale=" << msg.value("ale_mode", "ALE Shift")
+                                << " time=" << ti_str;
+                        std::cout << eff_cfg.str() << std::endl;
+                        emit_kernel_log("SYSTEM", eff_cfg.str(), 0.0, "sph_3d");
+                        {
+                            nlohmann::json prog_report;
+                            prog_report["type"] = "progress";
+                            prog_report["percent"] = 100;
+                            prog_report["scope"] = "sph_3d";
+                            prog_report["mode"] = "INIT_SPH_3D";
+                            prog_report["sim_time"] = 0.0;
+                            prog_report["step"] = 0;
+                            if (!global_model_id.empty()) prog_report["modelId"] = global_model_id;
+                            std::lock_guard<std::mutex> lock(cout_mutex);
+                            std::cout << prog_report.dump() << std::endl;
+                        }
+                    } catch (const std::exception& e) {
+                        std::cerr << "[ERROR] Exception in INIT_SPH_3D: " << e.what() << std::endl;
+                        emit_kernel_log("ERROR", std::string("3D Gamma-SPH ALE initialization failed: ") + e.what(), 0.0, "sph_3d");
+                        std::exit(1);
+                    } catch (...) {
+                        std::cerr << "[ERROR] Unknown exception in INIT_SPH_3D" << std::endl;
+                        emit_kernel_log("ERROR", "3D Gamma-SPH ALE initialization failed with unknown error", 0.0, "sph_3d");
+                        std::exit(1);
+                    }
+                } else if (command == "STEP_SPH_3D" || command == "STEP_3D_SPH") {
+                    if (!global_solver_sph_3d) continue;
+                    parse_vtk_config(msg);
+                    const int steps = std::max(1, get_json_int(msg, "steps", 1));
+                    global_cfl_sph_3d = static_cast<float>(get_json_double(msg, "cfl", global_solver_sph_3d->getConfig().cfl));
+                    if (msg.contains("endtime")) global_endtime_sph_3d = msg.value("endtime", 1.0);
+                    global_exec_until_end_sph_3d = false;
+                    if (!sim_sph_3d_running) {
+                        global_target_steps_sph_3d = steps;
+                        sim_sph_3d_running = true;
+                        sim_sph_3d_paused = false;
+                        sim_sph_3d_terminate = false;
+                        std::thread(worker_sph_3d_thread_func).detach();
+                    } else {
+                        global_target_steps_sph_3d.fetch_add(steps);
+                        sim_sph_3d_paused = false;
+                    }
+                } else if (command == "EXEC_ALL_SPH_3D") {
+                    if (!global_solver_sph_3d) continue;
+                    parse_vtk_config(msg);
+                    global_cfl_sph_3d = static_cast<float>(get_json_double(msg, "cfl", global_solver_sph_3d->getConfig().cfl));
+                    if (msg.contains("endtime")) global_endtime_sph_3d = msg.value("endtime", 1.0);
+                    global_exec_until_end_sph_3d = true;
+                    if (!sim_sph_3d_running) {
+                        sim_sph_3d_running = true;
+                        sim_sph_3d_paused = false;
+                        sim_sph_3d_terminate = false;
+                        std::thread(worker_sph_3d_thread_func).detach();
+                    } else {
+                        sim_sph_3d_paused = false;
+                    }
+                } else if (command == "PAUSE_SPH_3D") {
+                    const bool was_running = sim_sph_3d_running.load();
+                    sim_sph_3d_paused = true;
+                    global_target_steps_sph_3d = 0;
+                    emit_paused_ack("3d", was_running);
+                } else if (command == "RESUME_SPH_3D") {
+                    sim_sph_3d_paused = false;
+                } else if (command == "TERMINATE_SPH_3D") {
+                    sim_sph_3d_terminate = true;
+                    while (sim_sph_3d_running.load()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    global_solver_sph_3d.reset();
+                    break;
                 } else if (command == "INIT_FSI_2D" || command == "INIT_FSI") {
                     try {
                         sim2d_terminate = true;
@@ -9423,12 +10021,6 @@ int main() {
                             float pos_x = static_cast<float>(get_json_double(obj, "pos_x", pos_fallback));
                             float pos_y = static_cast<float>(get_json_double(obj, "pos_y", pos_fallback));
                             float pos_z = static_cast<float>(get_json_double(obj, "pos_z", pos_fallback));
-                            if (shape == "STL" && origin_mode == "CAD Origin" &&
-                                std::abs(pos_x - 0.5f) < 1e-4f && std::abs(pos_y - 0.5f) < 1e-4f && std::abs(pos_z - 0.5f) < 1e-4f) {
-                                pos_x = 0.0f;
-                                pos_y = 0.0f;
-                                pos_z = 0.0f;
-                            }
                             float vel_x = static_cast<float>(get_json_double(obj, "vel_x", 0.0));
                             float vel_y = static_cast<float>(get_json_double(obj, "vel_y", 0.0));
                             float vel_z = static_cast<float>(get_json_double(obj, "vel_z", 0.0));
@@ -9501,9 +10093,10 @@ int main() {
                                 }
                             } else if (shape == "STL") {
                                 std::string stl_file = obj.contains("stl_file") ? obj["stl_file"].get<std::string>() : "";
-                                float scale_x = static_cast<float>(get_json_double(obj, "scale_x", 1.0));
-                                float scale_y = static_cast<float>(get_json_double(obj, "scale_y", 1.0));
-                                float scale_z = static_cast<float>(get_json_double(obj, "scale_z", 1.0));
+                                float scale_fallback = static_cast<float>(get_json_double(obj, "scale_factor", 1.0));
+                                float scale_x = static_cast<float>(get_json_double(obj, "scale_x", scale_fallback));
+                                float scale_y = static_cast<float>(get_json_double(obj, "scale_y", scale_fallback));
+                                float scale_z = static_cast<float>(get_json_double(obj, "scale_z", scale_fallback));
                                 std::string origin_mode = obj.value("origin_mode", "Center");
                                 std::string voxelization_method = obj.value("voxelization_method", "watertight_raycast");
                                 if (global_solver_mpm_3d_cuda) {
@@ -10717,6 +11310,7 @@ int main() {
                     global_cfl_3d = cfl;
                     global_cfl_mpm = static_cast<float>(cfl);
                     global_cfl_mpm_3d = static_cast<float>(cfl);
+                    global_cfl_sph_3d = static_cast<float>(cfl);
                     global_cfl_fem_3d = static_cast<float>(cfl);
                     global_cfl_fsi = static_cast<float>(cfl);
                     global_cfl_fsi_3d = static_cast<float>(cfl);
@@ -10731,6 +11325,7 @@ int main() {
                     global_endtime_3d = endtime;
                     global_endtime_mpm = endtime;
                     global_endtime_mpm_3d = endtime;
+                    global_endtime_sph_3d = endtime;
                     global_endtime_fem_3d = endtime;
                     global_endtime_fsi = endtime;
                     global_endtime_fsi_3d = endtime;
@@ -10751,6 +11346,7 @@ int main() {
                         global_telemetry_interval_ms_1d = interval;
                         global_refresh_rate_mpm = rate;
                         global_refresh_rate_mpm_3d = rate;
+                        global_refresh_rate_sph_3d = rate;
                         global_refresh_rate_fem_3d = rate;
                     }
                     if (msg.contains("slices")) {
@@ -10792,20 +11388,32 @@ int main() {
                             emit_telemetry_2d(global_t2d, false);
                         }
                     } else if (command == "VIEW3D_CONFIG") {
-                        if (global_solver_3d) {
+                        const bool any_running = sim_running.load() || sim2d_running.load() || sim3d_running.load() ||
+                                                 sim_mpm_running.load() || sim_mpm_3d_running.load() ||
+                                                 sim_sph_3d_running.load() ||
+                                                 sim_fem_3d_running.load() || sim_fsi_running.load() ||
+                                                 sim_fsi_3d_running.load() || sim_fem_fsi_3d_running.load();
+                        const bool any_paused = sim_paused.load() || sim2d_paused.load() || sim3d_paused.load() ||
+                                                sim_mpm_3d_paused.load() || sim_sph_3d_paused.load() || sim_fem_3d_paused.load();
+                        if (any_running && !any_paused) {
+                            global_force_telemetry_refresh.store(true);
+                        } else if (global_solver_3d) {
                             emit_telemetry_3d(global_t3d, false);
                         } else if (global_solver_mpm_3d || global_solver_mpm_3d_cuda) {
                             emit_telemetry_mpm_3d(global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getSimTime() : global_solver_mpm_3d->getSimTime(), false, -1, false);
+                        } else if (global_solver_sph_3d) {
+                            emit_telemetry_sph_3d(global_solver_sph_3d->getSimTime(), false, -1, false);
                         } else if (!global_fem_solvers_cuda_float.empty() || !global_fem_solvers_cuda_double.empty() || !global_fem_solvers_float.empty() || !global_fem_solvers_double.empty()) {
                             emit_telemetry_fem_3d(-1.0, false, -1);
                         }
                     } else if (command == "REFRESH_STATE" || command == "REFRESH" || command == "POLL_STATE") {
                         bool any_running = sim_running.load() || sim2d_running.load() || sim3d_running.load() ||
                                            sim_mpm_running.load() || sim_mpm_3d_running.load() ||
+                                           sim_sph_3d_running.load() ||
                                            sim_fem_3d_running.load() || sim_fsi_running.load() ||
                                            sim_fsi_3d_running.load() || sim_fem_fsi_3d_running.load();
                         bool any_paused = sim_paused.load() || sim2d_paused.load() || sim3d_paused.load() ||
-                                          sim_mpm_3d_paused.load() || sim_fem_3d_paused.load();
+                                          sim_mpm_3d_paused.load() || sim_sph_3d_paused.load() || sim_fem_3d_paused.load();
                         if (any_running && !any_paused) {
                             global_force_telemetry_refresh.store(true);
                         } else {
@@ -10825,6 +11433,9 @@ int main() {
                             } else if (global_solver_mpm_3d || global_solver_mpm_3d_cuda) {
                                 emit_telemetry_mpm_3d(global_solver_mpm_3d_cuda ? global_solver_mpm_3d_cuda->getSimTime() : global_solver_mpm_3d->getSimTime(), false, -1);
                                 mpm_emitted = true;
+                            } else if (global_solver_sph_3d) {
+                                emit_telemetry_sph_3d(global_solver_sph_3d->getSimTime(), false, -1);
+                                mpm_emitted = true;
                             }
                             if (!global_fem_solvers_cuda_float.empty() || !global_fem_solvers_cuda_double.empty() || !global_fem_solvers_float.empty() || !global_fem_solvers_double.empty()) {
                                 emit_telemetry_fem_3d(-1.0, false, -1, !mpm_emitted);
@@ -10840,6 +11451,7 @@ int main() {
                     global_last_vtk_time_fsi_3d = 0.0;
                     global_last_vtk_time_fem_fsi_3d = 0.0;
                     global_last_vtk_time_mpm_3d = 0.0;
+                    global_last_vtk_time_sph_3d = 0.0;
                     global_last_vtk_time_fem_3d = 0.0;
                 }
 
@@ -10851,7 +11463,7 @@ int main() {
     });
     stdin_listener_thread.join();
     while (sim_running.load() || sim2d_running.load() || sim3d_running.load() ||
-           sim_mpm_running.load() || sim_mpm_3d_running.load() ||
+           sim_mpm_running.load() || sim_mpm_3d_running.load() || sim_sph_3d_running.load() ||
            sim_fem_3d_running.load() || sim_fsi_running.load() ||
            sim_fsi_3d_running.load() || sim_fem_fsi_3d_running.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -10874,6 +11486,7 @@ int main() {
     global_solver_2d.reset();
     global_solver_2d_cuda.reset();
     global_solver_3d.reset();
+    global_solver_sph_3d.reset();
     global_phase_particles_3d.reset();
 
     return 0;

@@ -9,7 +9,7 @@ import { StateManager } from './state-manager.js';
 import { PlaybackRingBuffer, BufferedFrame } from './playback-buffer.js';
 import { Telemetry3DViewport } from './telemetry-3d-viewport.js';
 import { ResourceManager } from './resource-manager.js';
-import { STAGE_THEMES, isDomainMesh3DNode, isDomainMesh2DNode, type Model, type Node, type ViewportOptions, type MultiViewStageOptions, type ModelViewConfig, type StageThemeId, type StageThemeConfig } from './types.js';
+import { STAGE_THEMES, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode, type Model, type Node, type ViewportOptions, type MultiViewStageOptions, type ModelViewConfig, type StageThemeId, type StageThemeConfig } from './types.js';
 import { CustomDialog } from './custom-dialog.js';
 import { getColormapCssGradient } from './viewport/ColormapUtils.js';
 import { GaugeManagerModal } from './gauge-manager-modal.js';
@@ -411,7 +411,7 @@ export class WorkspaceManager {
     private detectSmartViewType(model: Model | null | undefined): ViewportViewType {
         if (!model || !model.nodes) return '3D_VIEWPORT';
         const types = model.nodes.map(n => n.type);
-        if (types.some(t => isDomainMesh3DNode(t) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D', 'FSICoupler3D', 'FEMFSICoupler3D', 'Telemetry3DViewport', 'STLGeometry'].includes(t))) {
+        if (types.some(t => isDomainMesh3DNode(t) || isParticleDomain3DNode(t) || isParticleObject3DNode(t) || ['CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D', 'FEMObject3D', 'FSICoupler3D', 'FEMFSICoupler3D', 'Telemetry3DViewport', 'STLGeometry'].includes(t))) {
             return '3D_VIEWPORT';
         }
         if (types.some(t => isDomainMesh2DNode(t) || ['CFDSolver2D', 'MPMDomain2D', 'MPMObject2D', 'FSICoupler2D', 'ThePainter', 'TelemetryContour', 'Obstacle', 'Charge2D', 'Remap1DTo2DNode'].includes(t))) {
@@ -1685,7 +1685,7 @@ export class WorkspaceManager {
         const gaugesNode = model.nodes.find(n => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D');
         const solverNode = model.nodes.find(n =>
             n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' ||
-            n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' ||
+            n.type === 'MPMDomain2D' || isParticleDomain3DNode(n.type) || n.type === 'FEMDomain3D' ||
             n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D'
         );
         const candidates = [
@@ -2395,20 +2395,20 @@ export class WorkspaceManager {
     }
 
     private ensureDefaultProbesOnModel(model: Model): void {
-        const is3D = model.nodes.some(n => isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D');
+        const is3D = model.nodes.some(n => isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain' || n.type === 'FEMDomain3D');
         const is2D = !is3D && model.nodes.some(n => isDomainMesh2DNode(n.type) || n.type === 'CFDSolver2D' || n.type === 'MPMDomain2D' || n.type === 'FSICoupler2D');
 
         const ownerNode = model.nodes.find(n => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D')
-            || model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D');
+            || model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || isParticleDomain3DNode(n.type));
         if (!ownerNode) return;
 
-        const meshNode = model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain');
+        const meshNode = model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain' || n.type === 'SPHDomain3D');
         let newProbes: any[] = [];
         if (is3D) {
-            const xmin = Number(meshNode?.parameters?.xmin ?? -1.0);
-            const xmax = Number(meshNode?.parameters?.xmax ?? 1.0);
-            const ymid = 0.5 * (Number(meshNode?.parameters?.ymin ?? -1.0) + Number(meshNode?.parameters?.ymax ?? 1.0));
-            const zmid = 0.5 * (Number(meshNode?.parameters?.zmin ?? -1.0) + Number(meshNode?.parameters?.zmax ?? 1.0));
+            const xmin = Number(meshNode?.parameters?.xmin ?? -0.5);
+            const xmax = Number(meshNode?.parameters?.xmax ?? 0.5);
+            const ymid = 0.5 * (Number(meshNode?.parameters?.ymin ?? -0.5) + Number(meshNode?.parameters?.ymax ?? 0.5));
+            const zmid = 0.5 * (Number(meshNode?.parameters?.zmin ?? -0.5) + Number(meshNode?.parameters?.zmax ?? 0.5));
             const span = Math.max(0.2, xmax - xmin);
             newProbes = [0.25, 0.5, 0.75].map((f, i) => ({
                 id: `G${i + 1}`,
@@ -2452,7 +2452,7 @@ export class WorkspaceManager {
     private openGaugeManagerForModel(pane: ViewportPane, model: Model | null): void {
         if (!model) return;
         const ownerNode = model.nodes.find(n => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D')
-            || model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D');
+            || model.nodes.find(n => isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain2D' || isParticleDomain3DNode(n.type));
         if (!ownerNode) return;
         new GaugeManagerModal(this.stateManager, ownerNode, model, null, () => {
             this.syncPaneWorkerConfig(pane);

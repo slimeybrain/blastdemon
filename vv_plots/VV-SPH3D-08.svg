@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+    .title { font-size: 16px; font-weight: 600; fill: #f0f6fc; }
+    .axis-label { font-size: 12px; fill: #8b949e; }
+    .tick { font-size: 10px; fill: #8b949e; }
+    .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 4,4; }
+    .axis-line { stroke: #484f58; stroke-width: 1.5; }
+    .exact-curve { fill: none; stroke: #58a6ff; stroke-width: 2.5; }
+    .num-curve { fill: none; stroke: #f0883e; stroke-width: 2.0; stroke-dasharray: 6,3; }
+    .corridor-yellow { fill: rgba(210, 153, 34, 0.18); }
+    .corridor-green { fill: rgba(46, 160, 67, 0.30); }
+  </style>
+  <rect width="800" height="450" fill="#0d1117" rx="8"/>
+  <text x="400" y="30" text-anchor="middle" class="title">VV-SPH3D-08: SPH Lee-Tarver homogeneous burn lambda(t), PBX 9501, V/V0 = 0.75 (Np = 2744, dp = 1 mm)</text>
+  <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
+  <text x="67" y="394" text-anchor="end" class="tick">-0.1</text>
+  <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
+  <text x="67" y="326" text-anchor="end" class="tick">0.14</text>
+  <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
+  <text x="67" y="258" text-anchor="end" class="tick">0.38</text>
+  <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
+  <text x="67" y="190" text-anchor="end" class="tick">0.62</text>
+  <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
+  <text x="67" y="122" text-anchor="end" class="tick">0.86</text>
+  <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
+  <text x="67" y="54" text-anchor="end" class="tick">1.1</text>
+  <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
+  <text x="75" y="408" text-anchor="middle" class="tick">0</text>
+  <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
+  <text x="213" y="408" text-anchor="middle" class="tick">0.0181</text>
+  <line x1="351" y1="50" x2="351" y2="390" class="grid"/>
+  <text x="351" y="408" text-anchor="middle" class="tick">0.0362</text>
+  <line x1="489" y1="50" x2="489" y2="390" class="grid"/>
+  <text x="489" y="408" text-anchor="middle" class="tick">0.0544</text>
+  <line x1="627" y1="50" x2="627" y2="390" class="grid"/>
+  <text x="627" y="408" text-anchor="middle" class="tick">0.0725</text>
+  <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
+  <text x="765" y="408" text-anchor="middle" class="tick">0.0906</text>
+  <path class="corridor-yellow" d="M 75 362 L 84.3 347 L 93.6 332 L 103 318 L 112 303 L 122 290 L 131 276 L 140 271 L 150 269 L 159 268 L 168 266 L 178 264 L 187 263 L 196 261 L 206 259 L 215 257 L 224 255 L 234 254 L 243 252 L 252 250 L 261 248 L 271 246 L 280 244 L 289 243 L 299 241 L 308 239 L 317 237 L 327 235 L 336 233 L 345 231 L 355 229 L 364 227 L 373 226 L 383 224 L 392 222 L 401 220 L 411 218 L 420 216 L 429 214 L 439 211 L 448 206 L 457 201 L 467 196 L 476 191 L 485 186 L 495 180 L 504 174 L 513 169 L 523 163 L 532 156 L 541 150 L 551 144 L 560 137 L 569 131 L 579 124 L 588 118 L 597 111 L 606 105 L 616 98.3 L 625 92.1 L 634 86.1 L 644 80.5 L 653 75.3 L 662 70.8 L 672 67 L 681 64.5 L 690 64.2 L 700 64.2 L 709 64.2 L 718 64.2 L 728 64.2 L 737 64.2 L 746 64.2 L 756 64.2 L 765 64.2 L 765 92.5 L 756 92.5 L 746 92.5 L 737 92.5 L 728 92.5 L 718 92.5 L 709 92.5 L 700 92.5 L 690 92.5 L 681 92.8 L 672 95.1 L 662 98.5 L 653 103 L 644 107 L 634 112 L 625 118 L 616 123 L 606 129 L 597 135 L 588 141 L 579 147 L 569 153 L 560 159 L 551 165 L 541 170 L 532 176 L 523 182 L 513 187 L 504 192 L 495 197 L 485 202 L 476 207 L 467 212 L 457 216 L 448 221 L 439 225 L 429 228 L 420 230 L 411 232 L 401 233 L 392 235 L 383 237 L 373 238 L 364 240 L 355 242 L 345 244 L 336 245 L 327 247 L 317 249 L 308 251 L 299 252 L 289 254 L 280 256 L 271 257 L 261 259 L 252 261 L 243 262 L 234 264 L 224 266 L 215 267 L 206 269 L 196 270 L 187 272 L 178 274 L 168 275 L 159 277 L 150 278 L 140 280 L 131 284 L 122 296 L 112 309 L 103 322 L 93.6 335 L 84.3 348 L 75 362 Z"/>
+  <path class="corridor-green" d="M 75 362 L 84.3 347 L 93.6 333 L 103 319 L 112 306 L 122 292 L 131 279 L 140 275 L 150 273 L 159 271 L 168 270 L 178 268 L 187 266 L 196 265 L 206 263 L 215 261 L 224 259 L 234 258 L 243 256 L 252 254 L 261 252 L 271 251 L 280 249 L 289 247 L 299 245 L 308 244 L 317 242 L 327 240 L 336 238 L 345 236 L 355 234 L 364 233 L 373 231 L 383 229 L 392 227 L 401 225 L 411 223 L 420 221 L 429 220 L 439 217 L 448 212 L 457 207 L 467 202 L 476 197 L 485 192 L 495 187 L 504 182 L 513 176 L 523 170 L 532 164 L 541 158 L 551 152 L 560 146 L 569 140 L 579 133 L 588 127 L 597 121 L 606 114 L 616 108 L 625 102 L 634 96.6 L 644 91.2 L 653 86.2 L 662 81.9 L 672 78.3 L 681 75.8 L 690 75.5 L 700 75.5 L 709 75.5 L 718 75.5 L 728 75.5 L 737 75.5 L 746 75.5 L 756 75.5 L 765 75.5 L 765 81.2 L 756 81.2 L 746 81.2 L 737 81.2 L 728 81.2 L 718 81.2 L 709 81.2 L 700 81.2 L 690 81.2 L 681 81.5 L 672 83.9 L 662 87.4 L 653 91.7 L 644 96.6 L 634 102 L 625 107 L 616 113 L 606 119 L 597 125 L 588 132 L 579 138 L 569 144 L 560 150 L 551 156 L 541 162 L 532 168 L 523 174 L 513 180 L 504 185 L 495 190 L 485 196 L 476 201 L 467 206 L 457 210 L 448 215 L 439 219 L 429 222 L 420 224 L 411 226 L 401 228 L 392 230 L 383 231 L 373 233 L 364 235 L 355 237 L 345 239 L 336 241 L 327 242 L 317 244 L 308 246 L 299 248 L 289 249 L 280 251 L 271 253 L 261 255 L 252 256 L 243 258 L 234 260 L 224 262 L 215 263 L 206 265 L 196 267 L 187 268 L 178 270 L 168 272 L 159 273 L 150 275 L 140 276 L 131 281 L 122 294 L 112 307 L 103 320 L 93.6 334 L 84.3 348 L 75 362 Z"/>
+  <path class="exact-curve" d="M 75 362 L 84.3 347 L 93.6 333 L 103 320 L 112 306 L 122 293 L 131 280 L 140 275 L 150 274 L 159 272 L 168 271 L 178 269 L 187 267 L 196 266 L 206 264 L 215 262 L 224 261 L 234 259 L 243 257 L 252 255 L 261 254 L 271 252 L 280 250 L 289 248 L 299 246 L 308 245 L 317 243 L 327 241 L 336 239 L 345 237 L 355 236 L 364 234 L 373 232 L 383 230 L 392 228 L 401 227 L 411 225 L 420 223 L 429 221 L 439 218 L 448 213 L 457 209 L 467 204 L 476 199 L 485 194 L 495 189 L 504 183 L 513 178 L 523 172 L 532 166 L 541 160 L 551 154 L 560 148 L 569 142 L 579 136 L 588 129 L 597 123 L 606 117 L 616 111 L 625 105 L 634 99.2 L 644 93.9 L 653 89 L 662 84.6 L 672 81.1 L 681 78.7 L 690 78.3 L 700 78.3 L 709 78.3 L 718 78.3 L 728 78.3 L 737 78.3 L 746 78.3 L 756 78.3 L 765 78.3 "/>
+  <path class="num-curve" d="M 75 362 L 84.3 348 L 93.6 334 L 103 320 L 112 306 L 122 293 L 131 280 L 140 276 L 150 274 L 159 272 L 168 271 L 178 269 L 187 267 L 196 266 L 206 264 L 215 262 L 224 261 L 234 259 L 243 257 L 252 255 L 261 254 L 271 252 L 280 250 L 289 248 L 299 247 L 308 245 L 317 243 L 327 241 L 336 239 L 345 238 L 355 236 L 364 234 L 373 232 L 383 230 L 392 228 L 401 227 L 411 225 L 420 223 L 429 221 L 439 218 L 448 214 L 457 209 L 467 204 L 476 199 L 485 194 L 495 189 L 504 183 L 513 178 L 523 172 L 532 166 L 541 160 L 551 154 L 560 148 L 569 142 L 579 136 L 588 129 L 597 123 L 606 117 L 616 111 L 625 105 L 634 99.4 L 644 94 L 653 89.1 L 662 84.8 L 672 81.3 L 681 79.7 L 690 78.5 L 700 78.3 L 709 78.3 L 718 78.3 L 728 78.3 L 737 78.3 L 746 78.3 L 756 78.3 L 765 78.3 "/>
+  <circle cx="75" cy="362" r="3.5" fill="#f0883e"/>
+  <circle cx="84.3" cy="348" r="3.5" fill="#f0883e"/>
+  <circle cx="93.6" cy="334" r="3.5" fill="#f0883e"/>
+  <circle cx="103" cy="320" r="3.5" fill="#f0883e"/>
+  <circle cx="112" cy="306" r="3.5" fill="#f0883e"/>
+  <circle cx="122" cy="293" r="3.5" fill="#f0883e"/>
+  <circle cx="131" cy="280" r="3.5" fill="#f0883e"/>
+  <circle cx="140" cy="276" r="3.5" fill="#f0883e"/>
+  <circle cx="150" cy="274" r="3.5" fill="#f0883e"/>
+  <circle cx="159" cy="272" r="3.5" fill="#f0883e"/>
+  <circle cx="168" cy="271" r="3.5" fill="#f0883e"/>
+  <circle cx="178" cy="269" r="3.5" fill="#f0883e"/>
+  <circle cx="187" cy="267" r="3.5" fill="#f0883e"/>
+  <circle cx="196" cy="266" r="3.5" fill="#f0883e"/>
+  <circle cx="206" cy="264" r="3.5" fill="#f0883e"/>
+  <circle cx="215" cy="262" r="3.5" fill="#f0883e"/>
+  <circle cx="224" cy="261" r="3.5" fill="#f0883e"/>
+  <circle cx="234" cy="259" r="3.5" fill="#f0883e"/>
+  <circle cx="243" cy="257" r="3.5" fill="#f0883e"/>
+  <circle cx="252" cy="255" r="3.5" fill="#f0883e"/>
+  <circle cx="261" cy="254" r="3.5" fill="#f0883e"/>
+  <circle cx="271" cy="252" r="3.5" fill="#f0883e"/>
+  <circle cx="280" cy="250" r="3.5" fill="#f0883e"/>
+  <circle cx="289" cy="248" r="3.5" fill="#f0883e"/>
+  <circle cx="299" cy="247" r="3.5" fill="#f0883e"/>
+  <circle cx="308" cy="245" r="3.5" fill="#f0883e"/>
+  <circle cx="317" cy="243" r="3.5" fill="#f0883e"/>
+  <circle cx="327" cy="241" r="3.5" fill="#f0883e"/>
+  <circle cx="336" cy="239" r="3.5" fill="#f0883e"/>
+  <circle cx="345" cy="238" r="3.5" fill="#f0883e"/>
+  <circle cx="355" cy="236" r="3.5" fill="#f0883e"/>
+  <circle cx="364" cy="234" r="3.5" fill="#f0883e"/>
+  <circle cx="373" cy="232" r="3.5" fill="#f0883e"/>
+  <circle cx="383" cy="230" r="3.5" fill="#f0883e"/>
+  <circle cx="392" cy="228" r="3.5" fill="#f0883e"/>
+  <circle cx="401" cy="227" r="3.5" fill="#f0883e"/>
+  <circle cx="411" cy="225" r="3.5" fill="#f0883e"/>
+  <circle cx="420" cy="223" r="3.5" fill="#f0883e"/>
+  <circle cx="429" cy="221" r="3.5" fill="#f0883e"/>
+  <circle cx="439" cy="218" r="3.5" fill="#f0883e"/>
+  <circle cx="448" cy="214" r="3.5" fill="#f0883e"/>
+  <circle cx="457" cy="209" r="3.5" fill="#f0883e"/>
+  <circle cx="467" cy="204" r="3.5" fill="#f0883e"/>
+  <circle cx="476" cy="199" r="3.5" fill="#f0883e"/>
+  <circle cx="485" cy="194" r="3.5" fill="#f0883e"/>
+  <circle cx="495" cy="189" r="3.5" fill="#f0883e"/>
+  <circle cx="504" cy="183" r="3.5" fill="#f0883e"/>
+  <circle cx="513" cy="178" r="3.5" fill="#f0883e"/>
+  <circle cx="523" cy="172" r="3.5" fill="#f0883e"/>
+  <circle cx="532" cy="166" r="3.5" fill="#f0883e"/>
+  <circle cx="541" cy="160" r="3.5" fill="#f0883e"/>
+  <circle cx="551" cy="154" r="3.5" fill="#f0883e"/>
+  <circle cx="560" cy="148" r="3.5" fill="#f0883e"/>
+  <circle cx="569" cy="142" r="3.5" fill="#f0883e"/>
+  <circle cx="579" cy="136" r="3.5" fill="#f0883e"/>
+  <circle cx="588" cy="129" r="3.5" fill="#f0883e"/>
+  <circle cx="597" cy="123" r="3.5" fill="#f0883e"/>
+  <circle cx="606" cy="117" r="3.5" fill="#f0883e"/>
+  <circle cx="616" cy="111" r="3.5" fill="#f0883e"/>
+  <circle cx="625" cy="105" r="3.5" fill="#f0883e"/>
+  <circle cx="634" cy="99.4" r="3.5" fill="#f0883e"/>
+  <circle cx="644" cy="94" r="3.5" fill="#f0883e"/>
+  <circle cx="653" cy="89.1" r="3.5" fill="#f0883e"/>
+  <circle cx="662" cy="84.8" r="3.5" fill="#f0883e"/>
+  <circle cx="672" cy="81.3" r="3.5" fill="#f0883e"/>
+  <circle cx="681" cy="79.7" r="3.5" fill="#f0883e"/>
+  <circle cx="690" cy="78.5" r="3.5" fill="#f0883e"/>
+  <circle cx="700" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="709" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="718" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="728" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="737" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="746" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="756" cy="78.3" r="3.5" fill="#f0883e"/>
+  <circle cx="765" cy="78.3" r="3.5" fill="#f0883e"/>
+  <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
+  <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>
+  <text x="400" y="435" text-anchor="middle" class="axis-label">Time t (us)</text>
+  <text x="20" y="225" text-anchor="middle" transform="rotate(-90 20 225)" class="axis-label">Reaction progress lambda</text>
+  <rect x="570" y="55" width="195" height="85" fill="#161b22" stroke="#30363d" rx="4"/>
+  <line x1="580" y1="73" x2="605" y2="73" stroke="#58a6ff" stroke-width="2.5"/>
+  <text x="612" y="77" font-size="11">Analytical / Exact</text>
+  <line x1="580" y1="93" x2="605" y2="93" stroke="#f0883e" stroke-width="2.0" stroke-dasharray="4,2"/>
+  <circle cx="592" cy="93" r="3" fill="#f0883e"/>
+  <text x="612" y="97" font-size="11">Numerical Result</text>
+  <rect x="580" y="107" width="25" height="10" fill="rgba(46,160,67,0.5)"/>
+  <text x="612" y="116" font-size="10">Acceptance Corridor ±1%</text>
+  <rect x="580" y="123" width="25" height="10" fill="rgba(210,153,34,0.3)"/>
+  <text x="612" y="132" font-size="10">Tolerance Corridor ±5%</text>
+</svg>

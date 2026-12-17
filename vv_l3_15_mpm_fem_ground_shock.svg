@@ -17,15 +17,15 @@
   <line x1="75" y1="390" x2="765" y2="390" class="grid"/>
   <text x="67" y="394" text-anchor="end" class="tick">-1.06</text>
   <line x1="75" y1="322" x2="765" y2="322" class="grid"/>
-  <text x="67" y="326" text-anchor="end" class="tick">1.49</text>
+  <text x="67" y="326" text-anchor="end" class="tick">1.48</text>
   <line x1="75" y1="254" x2="765" y2="254" class="grid"/>
-  <text x="67" y="258" text-anchor="end" class="tick">4.04</text>
+  <text x="67" y="258" text-anchor="end" class="tick">4.02</text>
   <line x1="75" y1="186" x2="765" y2="186" class="grid"/>
-  <text x="67" y="190" text-anchor="end" class="tick">6.59</text>
+  <text x="67" y="190" text-anchor="end" class="tick">6.56</text>
   <line x1="75" y1="118" x2="765" y2="118" class="grid"/>
-  <text x="67" y="122" text-anchor="end" class="tick">9.14</text>
+  <text x="67" y="122" text-anchor="end" class="tick">9.1</text>
   <line x1="75" y1="50" x2="765" y2="50" class="grid"/>
-  <text x="67" y="54" text-anchor="end" class="tick">11.7</text>
+  <text x="67" y="54" text-anchor="end" class="tick">11.6</text>
   <line x1="75" y1="50" x2="75" y2="390" class="grid"/>
   <text x="75" y="408" text-anchor="middle" class="tick">0.01</text>
   <line x1="213" y1="50" x2="213" y2="390" class="grid"/>
@@ -38,29 +38,29 @@
   <text x="627" y="408" text-anchor="middle" class="tick">0.314</text>
   <line x1="765" y1="50" x2="765" y2="390" class="grid"/>
   <text x="765" y="408" text-anchor="middle" class="tick">0.39</text>
-  <path class="corridor-yellow" d="M 75 81.7 L 111 81.7 L 148 81.7 L 184 81.7 L 220 81.7 L 257 81.7 L 293 81.7 L 329 81.7 L 366 81.7 L 402 81.7 L 438 81.7 L 474 81.7 L 511 81.7 L 547 81.7 L 583 81.7 L 620 81.7 L 656 362 L 692 362 L 729 362 L 765 362 L 765 362 L 729 362 L 692 362 L 656 362 L 620 108 L 583 108 L 547 108 L 511 108 L 474 108 L 438 108 L 402 108 L 366 108 L 329 108 L 293 108 L 257 108 L 220 108 L 184 108 L 148 108 L 111 108 L 75 108 Z"/>
-  <path class="corridor-green" d="M 75 92.4 L 111 92.4 L 148 92.4 L 184 92.4 L 220 92.4 L 257 92.4 L 293 92.4 L 329 92.4 L 366 92.4 L 402 92.4 L 438 92.4 L 474 92.4 L 511 92.4 L 547 92.4 L 583 92.4 L 620 92.4 L 656 362 L 692 362 L 729 362 L 765 362 L 765 362 L 729 362 L 692 362 L 656 362 L 620 97.7 L 583 97.7 L 547 97.7 L 511 97.7 L 474 97.7 L 438 97.7 L 402 97.7 L 366 97.7 L 329 97.7 L 293 97.7 L 257 97.7 L 220 97.7 L 184 97.7 L 148 97.7 L 111 97.7 L 75 97.7 Z"/>
-  <path class="exact-curve" d="M 75 95 L 111 95 L 148 95 L 184 95 L 220 95 L 257 95 L 293 95 L 329 95 L 366 95 L 402 95 L 438 95 L 474 95 L 511 95 L 547 95 L 583 95 L 620 95 L 656 362 L 692 362 L 729 362 L 765 362 "/>
-  <path class="num-curve" d="M 75 354 L 111 270 L 148 106 L 184 78.3 L 220 111 L 257 137 L 293 140 L 329 149 L 366 160 L 402 125 L 438 129 L 474 131 L 511 133 L 547 134 L 583 134 L 620 135 L 656 148 L 692 222 L 729 297 L 765 345 "/>
+  <path class="corridor-yellow" d="M 75 80.6 L 111 80.6 L 148 80.6 L 184 80.6 L 220 80.6 L 257 80.6 L 293 80.6 L 329 80.6 L 366 80.6 L 402 80.6 L 438 80.6 L 474 80.6 L 511 80.6 L 547 80.6 L 583 80.6 L 620 80.6 L 656 362 L 692 362 L 729 362 L 765 362 L 765 362 L 729 362 L 692 362 L 656 362 L 620 107 L 583 107 L 547 107 L 511 107 L 474 107 L 438 107 L 402 107 L 366 107 L 329 107 L 293 107 L 257 107 L 220 107 L 184 107 L 148 107 L 111 107 L 75 107 Z"/>
+  <path class="corridor-green" d="M 75 91.3 L 111 91.3 L 148 91.3 L 184 91.3 L 220 91.3 L 257 91.3 L 293 91.3 L 329 91.3 L 366 91.3 L 402 91.3 L 438 91.3 L 474 91.3 L 511 91.3 L 547 91.3 L 583 91.3 L 620 91.3 L 656 362 L 692 362 L 729 362 L 765 362 L 765 362 L 729 362 L 692 362 L 656 362 L 620 96.6 L 583 96.6 L 547 96.6 L 511 96.6 L 474 96.6 L 438 96.6 L 402 96.6 L 366 96.6 L 329 96.6 L 293 96.6 L 257 96.6 L 220 96.6 L 184 96.6 L 148 96.6 L 111 96.6 L 75 96.6 Z"/>
+  <path class="exact-curve" d="M 75 93.9 L 111 93.9 L 148 93.9 L 184 93.9 L 220 93.9 L 257 93.9 L 293 93.9 L 329 93.9 L 366 93.9 L 402 93.9 L 438 93.9 L 474 93.9 L 511 93.9 L 547 93.9 L 583 93.9 L 620 93.9 L 656 362 L 692 362 L 729 362 L 765 362 "/>
+  <path class="num-curve" d="M 75 354 L 111 269 L 148 105 L 184 78.3 L 220 113 L 257 141 L 293 145 L 329 155 L 366 166 L 402 130 L 438 137 L 474 140 L 511 141 L 547 142 L 583 143 L 620 144 L 656 155 L 692 225 L 729 298 L 765 345 "/>
   <circle cx="75" cy="354" r="3.5" fill="#f0883e"/>
-  <circle cx="111" cy="270" r="3.5" fill="#f0883e"/>
-  <circle cx="148" cy="106" r="3.5" fill="#f0883e"/>
+  <circle cx="111" cy="269" r="3.5" fill="#f0883e"/>
+  <circle cx="148" cy="105" r="3.5" fill="#f0883e"/>
   <circle cx="184" cy="78.3" r="3.5" fill="#f0883e"/>
-  <circle cx="220" cy="111" r="3.5" fill="#f0883e"/>
-  <circle cx="257" cy="137" r="3.5" fill="#f0883e"/>
-  <circle cx="293" cy="140" r="3.5" fill="#f0883e"/>
-  <circle cx="329" cy="149" r="3.5" fill="#f0883e"/>
-  <circle cx="366" cy="160" r="3.5" fill="#f0883e"/>
-  <circle cx="402" cy="125" r="3.5" fill="#f0883e"/>
-  <circle cx="438" cy="129" r="3.5" fill="#f0883e"/>
-  <circle cx="474" cy="131" r="3.5" fill="#f0883e"/>
-  <circle cx="511" cy="133" r="3.5" fill="#f0883e"/>
-  <circle cx="547" cy="134" r="3.5" fill="#f0883e"/>
-  <circle cx="583" cy="134" r="3.5" fill="#f0883e"/>
-  <circle cx="620" cy="135" r="3.5" fill="#f0883e"/>
-  <circle cx="656" cy="148" r="3.5" fill="#f0883e"/>
-  <circle cx="692" cy="222" r="3.5" fill="#f0883e"/>
-  <circle cx="729" cy="297" r="3.5" fill="#f0883e"/>
+  <circle cx="220" cy="113" r="3.5" fill="#f0883e"/>
+  <circle cx="257" cy="141" r="3.5" fill="#f0883e"/>
+  <circle cx="293" cy="145" r="3.5" fill="#f0883e"/>
+  <circle cx="329" cy="155" r="3.5" fill="#f0883e"/>
+  <circle cx="366" cy="166" r="3.5" fill="#f0883e"/>
+  <circle cx="402" cy="130" r="3.5" fill="#f0883e"/>
+  <circle cx="438" cy="137" r="3.5" fill="#f0883e"/>
+  <circle cx="474" cy="140" r="3.5" fill="#f0883e"/>
+  <circle cx="511" cy="141" r="3.5" fill="#f0883e"/>
+  <circle cx="547" cy="142" r="3.5" fill="#f0883e"/>
+  <circle cx="583" cy="143" r="3.5" fill="#f0883e"/>
+  <circle cx="620" cy="144" r="3.5" fill="#f0883e"/>
+  <circle cx="656" cy="155" r="3.5" fill="#f0883e"/>
+  <circle cx="692" cy="225" r="3.5" fill="#f0883e"/>
+  <circle cx="729" cy="298" r="3.5" fill="#f0883e"/>
   <circle cx="765" cy="345" r="3.5" fill="#f0883e"/>
   <line x1="75" y1="390" x2="765" y2="390" class="axis-line"/>
   <line x1="75" y1="50" x2="75" y2="390" class="axis-line"/>

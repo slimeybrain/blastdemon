@@ -4,7 +4,7 @@
  * Physical Units, Governing Equations, and Node-Type Documentation.
  */
 
-export type SolverScope = 'MPM' | 'FEM' | 'FV' | 'MPM+FEM' | 'MPM+FV' | 'FEM+FV' | 'ALL';
+export type SolverScope = 'MPM' | 'SPH' | 'MPM+SPH' | 'FEM' | 'FV' | 'MPM+FEM' | 'MPM+FV' | 'FEM+FV' | 'ALL';
 
 export interface ParameterDefinition {
     key: string;
@@ -4968,6 +4968,284 @@ export const PARAMETER_DEFINITIONS: Record<string, ParameterDefinition> = {
         shortDesc: 'Normalized thermal softening rate b_T = -(1/G₀)·(∂G/∂T) in 1/K (*MAT_011)',
         detailedDesc: 'Reduces shear modulus and flow stress linearly with temperature rise (T - T₀), driving thermal softening toward zero shear strength at Lindemann melt temperature T_melt (typically 1.3e-4 to 6.5e-4 K⁻¹).',
         defaultVal: 3.8e-4
+    },
+
+    // --- 3D Meshless ALE-Riemann SPH (SPHDomain3D & SPHObject3D) ---
+    'kernel_type': {
+        key: 'kernel_type',
+        label: 'SPH Smoothing Kernel W(r, h)',
+        category: 'SPH Meshless Numerics',
+        shortDesc: 'Compact-support radial smoothing kernel function (Wendland C2, Cubic Spline, or Wendland C4)',
+        detailedDesc: 'Selects the radial smoothing kernel W(|x_i - x_j|, h) with compact support R_cut = 2·h. Wendland C2 (default, positive Fourier transform) completely eliminates the tensile pairing / clumping instability at arbitrary neighbor densities; Cubic Spline provides classic Monaghan B-spline compact support; Wendland C4 delivers higher-order smoothness at slightly higher arithmetic cost.',
+        allowedValues: ['Wendland C2', 'Cubic Spline', 'Wendland C4'],
+        defaultVal: 'Wendland C2',
+        solverScope: 'SPH'
+    },
+    'gradient_correction': {
+        key: 'gradient_correction',
+        label: 'Kernel Gradient Correction (L_i⁻¹)',
+        category: 'SPH Meshless Numerics',
+        shortDesc: '1st-order reproducing renormalization matrix for exact linear consistency near free surfaces',
+        detailedDesc: 'Selects kernel gradient renormalization: Randles-Libersky (default) inverts the 3×3 moment tensor M_i = Σ_j V_j · (x_j - x_i) ⊗ ∇W_ij with condition-number safeguard so corrected gradients L_i⁻¹ · ∇W_ij reproduce linear fields exactly up to truncated free surfaces and shock fronts; None uses raw antisymmetric kernel gradients ∇W_ij.',
+        allowedValues: ['Randles-Libersky', 'None'],
+        defaultVal: 'Randles-Libersky',
+        solverScope: 'SPH'
+    },
+    'time_integrator': {
+        key: 'time_integrator',
+        label: 'Temporal Integration Scheme',
+        category: 'SPH Meshless Numerics',
+        shortDesc: '2nd-order Symplectic Leapfrog, 2nd-order SSP-RK2, or 3rd-order SSP-RK3 time marching',
+        detailedDesc: 'Selects the explicit O(Δt²) or O(Δt³) time integration scheme (Directive 14 compliant): Symplectic Leapfrog (Kick-Drift-Kick staggered symplectic integrator with single-pass GPU throughput and Hamiltonian phase preservation), SSP-RK2 (2-stage Strong Stability Preserving Heun Runge-Kutta), or SSP-RK3 (3-stage Shu-Osher TVD Runge-Kutta for ultra-sharp Riemann shock fronts).',
+        allowedValues: ['Symplectic Leapfrog', 'SSP-RK2', 'SSP-RK3'],
+        defaultVal: 'Symplectic Leapfrog',
+        solverScope: 'SPH'
+    },
+    'ale_mode': {
+        key: 'ale_mode',
+        label: 'ALE Particle Kinematics Mode',
+        category: 'SPH Meshless Numerics',
+        shortDesc: 'Arbitrary Lagrangian-Eulerian transport frame (ALE Shift, Lagrangian, Eulerian, or Total Lagrangian TL-SPH)',
+        detailedDesc: 'Controls the frame velocity v_frame of SPH integration points: ALE Shift (Vila 1999 / Oger 2016 particle-shifting regularization v_frame = v + δv_shift with conservative ALE advection fluxes to prevent tensile voids and anisotropic clustering), Lagrangian (pure material motion v_frame = v with zero advection flux), Eulerian (fixed spatial quadrature points v_frame = 0 with full Riemann advection), or Total Lagrangian (TL-SPH) (reference-configuration deformation gradient F = Σ_j V0_j · (x_j - x_i) ⊗ ∇₀W_ij eliminating tensile instability in intact solids).',
+        allowedValues: ['ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'],
+        defaultVal: 'ALE Shift',
+        solverScope: 'SPH'
+    },
+    'ale_mode_override': {
+        key: 'ale_mode_override',
+        label: 'Per-Body Kinematics Override',
+        category: 'SPH Meshless Numerics',
+        shortDesc: 'Per-object override of the domain ALE / Total-Lagrangian kinematics mode',
+        detailedDesc: 'Allows hybrid multi-physics coupling within a single SPH simulation: set Inherit to follow SPHDomain3D ale_mode, or override individual bodies (for example Total Lagrangian (TL-SPH) on an elastoplastic metal casing paired with ALE Shift on an internal JWL/CREST explosive charge and surrounding Tait water).',
+        allowedValues: ['Inherit', 'ALE Shift', 'Lagrangian', 'Eulerian', 'Total Lagrangian (TL-SPH)'],
+        defaultVal: 'Inherit',
+        solverScope: 'SPH'
+    },
+    'particle_spacing': {
+        key: 'particle_spacing',
+        label: 'Direct Particle Spacing (Δx_p) [0 = From PPC]',
+        unit: 'm',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Explicit initial inter-particle spacing Δx_p in meters (0 = derive from cell_size / cbrt(ppc))',
+        detailedDesc: 'Directly sets initial inter-particle spacing Δx_p (meters) for purely meshless SPH models without requiring a background DomainMesh3D node. When set to 0.0, spacing is derived from connected DomainMesh3D cell_size / cbrt(ppc) (or 0.02 m / cbrt(ppc) when no mesh node is present). Initial particle volume is V_p = Δx_p³ and initial smoothing length is h₀ = h_factor · Δx_p.',
+        defaultVal: 0.0,
+        solverScope: 'SPH'
+    },
+    'h_factor': {
+        key: 'h_factor',
+        label: 'Smoothing Length Factor (η = h / Δx_p)',
+        unit: 'dim',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Dimensionless ratio η relating smoothing length h = η · (m / ρ)^(1/3) to local particle spacing',
+        detailedDesc: 'Controls kernel overlap and neighbor count N_ngb ≈ (4π/3)·(2·η)³ (~73 neighbors in 3D at η = 1.30). Recommended range: 1.20–1.50. Values below 1.10 cause quadrature noise; values above 1.60 increase O(N_ngb) GPU cost and over-smooth thin shear bands.',
+        defaultVal: 1.30,
+        solverScope: 'SPH'
+    },
+    'h_min_ratio': {
+        key: 'h_min_ratio',
+        label: 'Minimum Smoothing Ratio (h_min / h₀)',
+        unit: 'dim',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Lower clamp on adaptive smoothing length h / h₀ under extreme shock compression',
+        detailedDesc: 'Clamps the adaptive smoothing length floor h ≥ h_min_ratio · h₀ during intense shock compression (ρ >> ρ₀) to prevent CFL timestep collapse while maintaining compact neighbor stencils.',
+        defaultVal: 0.25,
+        solverScope: 'SPH'
+    },
+    'h_max_ratio': {
+        key: 'h_max_ratio',
+        label: 'Maximum Smoothing Ratio (h_max / h₀)',
+        unit: 'dim',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Upper clamp on adaptive smoothing length h / h₀ during free-air detonation gas expansion',
+        detailedDesc: 'Bounds the adaptive smoothing length ceiling h ≤ h_max_ratio · h₀ (default 16.0, allowing up to 4096× volumetric gas expansion) so expanding JWL/Davis detonation products retain compact neighbor connectivity without unbounded octree search radii.',
+        defaultVal: 16.0,
+        solverScope: 'SPH'
+    },
+    'ale_shift_coeff': {
+        key: 'ale_shift_coeff',
+        label: 'ALE Particle Shifting Coefficient (C_shift)',
+        unit: 'dim',
+        category: 'SPH Meshless Numerics',
+        shortDesc: 'Fickian particle-shifting regularization gain in ALE Shift mode (typically 0.02–0.10)',
+        detailedDesc: 'Controls the magnitude of conservative Fickian particle shifting δr_i = -C_shift · h_i² · ∇C_i (projected tangentially at free surfaces via Lind et al. 2012 normal detection) to maintain isotropic particle distributions without violating mass, momentum, or energy conservation.',
+        defaultVal: 0.05,
+        solverScope: 'SPH'
+    },
+    'gamma_stab': {
+        key: 'gamma_stab',
+        label: 'Multi-Phase Gamma-Riemann Stabilization (γ_stab)',
+        unit: 'dim',
+        category: 'SPH Riemann & Shock Capturing',
+        shortDesc: 'Impedance-weighted interface Riemann dissipation factor across high-density-ratio contacts (1000:1)',
+        detailedDesc: 'Scales the acoustic impedance-weighted HLLC star-state stabilization across multi-material interfaces (e.g. JWL detonation gas against steel casing or water against air at 1000:1 density ratios). Default 1.0 gives full Godunov-SPH upwind dissipation; reduce toward 0.5 for low-Mach shear flows.',
+        defaultVal: 1.0,
+        solverScope: 'SPH'
+    },
+    'av_alpha': {
+        key: 'av_alpha',
+        label: 'Monaghan Artificial Viscosity Linear α',
+        unit: 'dim',
+        category: 'SPH Riemann & Shock Capturing',
+        shortDesc: 'Linear bulk/shear shock viscosity coefficient α (active in Monaghan AV mode)',
+        detailedDesc: 'Linear acoustic dissipation term Π_ij ~ -α · c_bar · μ_ij / ρ_bar in Monaghan-Gingold artificial viscosity for approaching particle pairs (v_ij · r_ij < 0). Typical range: 0.5–1.5.',
+        defaultVal: 1.0,
+        solverScope: 'SPH'
+    },
+    'av_beta': {
+        key: 'av_beta',
+        label: 'Monaghan Artificial Viscosity Quadratic β',
+        unit: 'dim',
+        category: 'SPH Riemann & Shock Capturing',
+        shortDesc: 'Von Neumann-Richtmyer quadratic shock viscosity coefficient β (active in Monaghan AV mode)',
+        detailedDesc: 'Quadratic high-Mach dissipation term Π_ij ~ β · μ_ij² / ρ_bar preventing particle interpenetration across strong shock fronts in Monaghan AV mode. Typical value: 2.0.',
+        defaultVal: 2.0,
+        solverScope: 'SPH'
+    },
+    'contact_friction': {
+        key: 'contact_friction',
+        label: 'Inter-Body Coulomb Friction (μ)',
+        unit: 'dim',
+        category: 'SPH Multi-Body Contact & Thermal',
+        shortDesc: 'Coulomb sliding friction coefficient μ between distinct SPH bodies and velocity groups',
+        detailedDesc: 'Dimensionless Coulomb friction coefficient bounding tangential contact traction |τ_t| ≤ μ · σ_n across distinct SPH bodies (different velocity_group / unbonded object IDs).',
+        defaultVal: 0.20,
+        solverScope: 'SPH'
+    },
+    'contact_stiffness': {
+        key: 'contact_stiffness',
+        label: 'Contact Repulsion Stiffness Scale',
+        unit: 'dim',
+        category: 'SPH Multi-Body Contact & Thermal',
+        shortDesc: 'Normalized impedance-matched normal contact stiffness multiplier between distinct bodies',
+        detailedDesc: 'Scales the acoustic-impedance normal non-penetration impulse between distinct unbonded SPH objects and rigid walls (1.0 = exact harmonic impedance match).',
+        defaultVal: 1.0,
+        solverScope: 'SPH'
+    },
+    'thermal_diffusivity': {
+        key: 'thermal_diffusivity',
+        label: 'Thermal Diffusivity (κ = k / (ρ·C_p))',
+        unit: 'm²/s',
+        category: 'SPH Multi-Body Contact & Thermal',
+        shortDesc: 'Brookshaw Laplacian Fourier thermal diffusivity when thermal conduction is enabled',
+        detailedDesc: 'Isotropic thermal diffusivity κ (m²/s) used in the particle-pairwise Brookshaw second-derivative heat conduction operator dT_i/dt = Σ_j 2·κ·(m_j/ρ_j)·(T_i - T_j)·(r_ij · ∇W_ij)/(|r_ij|² + 0.01·h²) when enable_thermal_conduction is enabled.',
+        defaultVal: 1.0e-5,
+        solverScope: 'SPH'
+    },
+    'enable_gas_splitting': {
+        key: 'enable_gas_splitting',
+        label: 'Adaptive Gas Particle Splitting',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Dynamically split highly expanded fluid/gas particles into daughter octets (with per-material overrides on Material nodes)',
+        detailedDesc: 'When enabled on SPHDomain3D, reacted explosive gas or fluid particles whose smoothing length expands past h_i > split_ratio · h₀ are conservatively split into daughter particles within the pre-allocated split_capacity_factor SoA pool, preserving exact mass, momentum, and internal energy. On Material nodes, Default inherits solver behavior (gas/reacted HE only), Enabled opts in fluid/gas splitting, and Disabled suppresses splitting for that material (recommended for confined cased charges).',
+        defaultVal: false,
+        solverScope: 'SPH'
+    },
+    'split_ratio': {
+        key: 'split_ratio',
+        label: 'Gas Particle Split Threshold (h / h₀)',
+        unit: 'dim',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Smoothing length expansion ratio h / h₀ triggering adaptive daughter particle refinement',
+        detailedDesc: 'Threshold ratio h_i / h₀ (default 2.5, corresponding to ~15.6× volume expansion) at which an expanding gas particle splits into daughter particles when enable_gas_splitting is enabled.',
+        defaultVal: 2.5,
+        solverScope: 'SPH'
+    },
+    'split_capacity_factor': {
+        key: 'split_capacity_factor',
+        label: 'Particle Pool Capacity Multiplier',
+        unit: 'dim',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Pre-allocated GPU SoA buffer multiplier (≥ 1.0) reserved at initialization for zero-allocation gas splitting',
+        detailedDesc: 'Pre-allocates N_cap = ceil(N_init · split_capacity_factor) particle slots in GPU SoA memory during initialization (Directive 13: zero hot-path dynamic allocations). Set to 1.0 when gas splitting is disabled, or 1.5–4.0 when adaptive gas splitting is active.',
+        defaultVal: 1.5,
+        solverScope: 'SPH'
+    },
+    'max_split_level': {
+        key: 'max_split_level',
+        label: 'Max Recursive Split Generations',
+        unit: 'gen',
+        category: 'SPH Discretization & Smoothing',
+        shortDesc: 'Maximum octant split generations (0–3) allowed per particle to prevent runaway 8^k cascading refinement',
+        detailedDesc: 'Caps the number of recursive 1-to-8 octant splits a particle lineage can undergo (default 2 → up to 64× particle refinement). Prevents unbounded cascading splits and timestep collapse.',
+        defaultVal: 2,
+        solverScope: 'SPH'
+    },
+    'enable_hydrostatic_init': {
+        key: 'enable_hydrostatic_init',
+        label: 'Hydrostatic Equilibrium Initialization',
+        category: 'Physics & Stratification',
+        shortDesc: 'Initialize fluid/soil particle pressures and densities in exact gravity hydrostatic balance',
+        detailedDesc: 'When enabled, integrates p(z) = ambient_pressure + ρ · |g_z| · max(0, hydrostatic_surface_z - z) and compresses initial fluid/Tait-water particle densities ρ(p) via the inverse EOS so submerged UNDEX and free-surface domains start in quiescent static equilibrium.',
+        defaultVal: false,
+        solverScope: 'SPH'
+    },
+    'ambient_pressure': {
+        key: 'ambient_pressure',
+        label: 'Reference Surface / Ambient Pressure (p₀)',
+        unit: 'Pa',
+        category: 'Physics & Stratification',
+        shortDesc: 'Free-surface atmospheric or overburden reference pressure p₀ (Pa)',
+        detailedDesc: 'Baseline pressure p₀ (Pa) applied at z = hydrostatic_surface_z during hydrostatic initialization and along Transmitting far-field boundaries (e.g. 0 Pa gauge or 101325 Pa absolute atmospheric pressure).',
+        defaultVal: 0.0,
+        solverScope: 'SPH'
+    },
+    'hydrostatic_surface_z': {
+        key: 'hydrostatic_surface_z',
+        label: 'Hydrostatic Free-Surface Elevation (z_surf)',
+        unit: 'm',
+        category: 'Physics & Stratification',
+        shortDesc: 'Vertical Z coordinate of the undisturbed fluid free surface for hydrostatic head calculation',
+        detailedDesc: 'Vertical coordinate z_surf (meters) where hydrostatic gauge head is zero (p = ambient_pressure). Particles below z_surf receive overburden head Δp = ρ · |g_z| · (z_surf - z).',
+        defaultVal: 0.0,
+        solverScope: 'SPH'
+    },
+    'gravity_x': {
+        key: 'gravity_x',
+        label: 'Gravity Acceleration X (g_x)',
+        unit: 'm/s²',
+        category: 'Physics & Stratification',
+        shortDesc: 'Gravitational body-force acceleration component along global X-axis',
+        detailedDesc: 'Constant gravitational acceleration component g_x (m/s²) added to all non-fixed SPH particles.',
+        defaultVal: 0.0,
+        solverScope: 'SPH'
+    },
+    'gravity_y': {
+        key: 'gravity_y',
+        label: 'Gravity Acceleration Y (g_y)',
+        unit: 'm/s²',
+        category: 'Physics & Stratification',
+        shortDesc: 'Gravitational body-force acceleration component along global Y-axis',
+        detailedDesc: 'Constant gravitational acceleration component g_y (m/s²) added to all non-fixed SPH particles.',
+        defaultVal: 0.0,
+        solverScope: 'SPH'
+    },
+    'morton_sort_interval': {
+        key: 'morton_sort_interval',
+        label: 'Morton Z-Order Re-Sort Interval',
+        unit: 'steps',
+        category: 'SPH Meshless Numerics',
+        shortDesc: 'Steps between 64-bit Morton Z-order spatial memory compaction passes for GPU warp coalescing',
+        detailedDesc: 'Controls how every N steps the particle SoA arrays are physically reordered along a 64-bit 3D Morton Z-order space-filling curve while the uniform/hierarchical neighbor hash is rebuilt every step. Values of 8–20 maximize L1/L2 GPU cache hit rates with negligible radix-sort overhead.',
+        defaultVal: 10,
+        solverScope: 'SPH'
+    },
+    'is_rigid': {
+        key: 'is_rigid',
+        label: 'Rigid 6-DOF Body Kinematics',
+        category: 'SPH Body Constraints',
+        shortDesc: 'Integrate this SPH body as an undeformable 6-DOF rigid body accumulating net hydrodynamic forces & torques',
+        detailedDesc: 'When enabled, bypasses internal stress deformation on this body and integrates net contact/Riemann forces and torques about its center of mass as a rigid 6-DOF assembly (useful for rigid projectiles, anvils, or test fixtures).',
+        defaultVal: false,
+        solverScope: 'SPH'
+    },
+    'is_fixed': {
+        key: 'is_fixed',
+        label: 'Fixed / Encastre Boundary Particles',
+        category: 'SPH Body Constraints',
+        shortDesc: 'Pin all particles in this object at zero velocity (v = 0) as a stationary ghost/wall boundary',
+        detailedDesc: 'Locks particle positions and velocities (v = 0, a = 0) throughout the simulation while still participating in Adami-Hu-Adams wall pressure extrapolation and Riemann boundary reflection.',
+        defaultVal: false,
+        solverScope: 'SPH'
     }
 };
 
@@ -5825,6 +6103,99 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
         `
     },
 
+    'SPHDomain3D': {
+        type: 'SPHDomain3D',
+        title: '3D Meshless ALE-Riemann SPH Domain',
+        category: 'Meshless SPH Particle Dynamics',
+        shortDesc: '100% grid-free 3D Arbitrary Lagrangian-Eulerian (ALE) & Total-Lagrangian Godunov-SPH solver with HLLC Riemann shock capturing, adaptive smoothing length, and 2nd/3rd-order time integration.',
+        fullDescHtml: `
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Overview &amp; Role</div>
+                <p>The <strong>SPHDomain3D</strong> node executes purely meshless 3D Smoothed Particle Hydrodynamics (SPH) on CPU or CUDA GPU architectures with <strong>zero Eulerian background grid allocation</strong>. It resolves extreme multi-phase density ratios (1000:1 explosive gas-to-steel and water-to-air), hyper-velocity ballistic penetration, ductile spallation, reactive explosive burn (JWL, Lee-Tarver, CREST-Davis), and free-air fragment flyout across unbounded domains.</p>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Governing Physics &amp; Formulations</div>
+                <p>Integrates the conservative Arbitrary Lagrangian-Eulerian (ALE) Vila-Godunov SPH equations over moving quadrature volumes <code>Ω_i</code> with smoothing length <code>h_i = η · (m_i / ρ_i)^(1/3)</code>:</p>
+                <div class="node-doc-code">d(Ω_i · U_i)/dt = - Σ_j Ω_i · Ω_j · 2 · F*_HLLC(U_i, U_j, n_ij, v_frame) · (L_i⁻¹ · ∇W_ij) + Ω_i · S_i</div>
+                <ul>
+                    <li><strong>Smoothing Kernels &amp; Renormalization:</strong> Pairing-free <code>Wendland C2</code> / <code>Wendland C4</code> or <code>Cubic Spline</code> kernels with <code>Randles-Libersky</code> 3×3 moment-matrix gradient correction <code>L_i⁻¹</code> for exact 1st-order linear consistency up to free surfaces.</li>
+                    <li><strong>Riemann Shock Capturing:</strong> Multi-phase impedance-weighted <code>Gamma-Riemann HLLC</code>, linearized <code>Acoustic Riemann</code>, or classic <code>Monaghan AV</code> dissipation without post-step heuristic state clamps.</li>
+                    <li><strong>Hybrid ALE &amp; Total-Lagrangian Kinematics:</strong> Supports <code>ALE Shift</code> (Fickian particle-shifting regularization), pure <code>Lagrangian</code>, fixed <code>Eulerian</code>, and reference-configuration <code>Total Lagrangian (TL-SPH)</code> (with per-body overrides via <code>SPHObject3D.ale_mode_override</code>).</li>
+                    <li><strong>High-Order Time Integration &amp; Spatial Indexing:</strong> Defaults to 2nd-order <code>Symplectic Leapfrog</code> (or <code>SSP-RK2</code> / <code>SSP-RK3</code>) with 64-bit Morton Z-order spatial sorting for coalesced GPU warp execution.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Inputs &amp; Upstream Connections</div>
+                <ul>
+                    <li><strong>SPH / Particle Objects (<code>objects</code>):</strong> Connects from one or more <code>SPHObject3D</code> (and/or compatible <code>MPMObject3D</code>) nodes defining solid bodies, fluids, or explosive charges.</li>
+                    <li><strong>Domain Bounds (<code>mesh</code>, optional):</strong> Optionally connects from <code>DomainMesh3D</code> or <code>SparseDomainMesh3D</code> to supply explicit bounding-box walls/truncation planes and baseline <code>cell_size</code>; when omitted, bounds are inferred automatically from connected bodies with zero grid memory.</li>
+                    <li><strong>Detonators (<code>detonator</code>, optional):</strong> Connects from one or more <code>DetonatorLocation3D</code> nodes for multi-point programmed or reactive burn initiation.</li>
+                    <li><strong>Contact Couplers (<code>couplers</code>, optional):</strong> Connects from <code>MPMContactCoupler3D</code> to weld multiple bodies into a shared velocity group while maintaining frictional contact against unbonded bodies.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Outputs &amp; Telemetry</div>
+                <ul>
+                    <li><strong>Telemetry (<code>telemetry</code>):</strong> Streams live 3D particle positions, velocities, pressures, von Mises stresses, plastic strains, damage, and smoothing lengths directly to <code>Telemetry3DViewport</code>, <code>VirtualGauges</code>, <code>VTKOutput</code>, and <code>TelemetryText</code>.</li>
+                    <li><strong>SPH State (<code>sph_out</code>):</strong> Exposes meshless particle continuum state for downstream diagnostics and multi-physics pipelines.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Key Parameter Tuning Guide</div>
+                <ul>
+                    <li><code>particle_spacing</code> &amp; <code>ppc</code>: Set <code>particle_spacing &gt; 0</code> (e.g. <code>0.0025 m</code>) for direct meshless spacing <code>Δx_p</code>, or leave at <code>0.0</code> to derive <code>Δx_p = cell_size / cbrt(ppc)</code>.</li>
+                    <li><code>h_factor</code>: Keep between <code>1.25</code> and <code>1.40</code> (default <code>1.30</code>) with <code>Wendland C2</code> for optimal accuracy-to-neighbor-count efficiency.</li>
+                    <li><code>flux_scheme</code>: Use <code>Gamma-Riemann HLLC</code> for cased explosives, UNDEX, and high-impedance interfaces; use <code>Acoustic Riemann</code> for weakly compressible fluids and elastic solids.</li>
+                    <li><code>enable_gas_splitting</code> &amp; <code>split_capacity_factor</code>: Enable for large-standoff detonation gas expansion so expanding JWL product particles split conservatively when <code>h / h₀ &gt; split_ratio</code>.</li>
+                </ul>
+            </div>
+        `
+    },
+
+    'SPHObject3D': {
+        type: 'SPHObject3D',
+        title: '3D Meshless SPH Continuum Body',
+        category: 'Meshless SPH Particle Dynamics',
+        shortDesc: '3D meshless SPH continuum solid, fluid, or energetic body supporting Box/Sphere/Cylinder/STL geometry, per-body ALE/TL-SPH kinematics override, and rigid/fixed constraints.',
+        fullDescHtml: `
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Overview &amp; Role</div>
+                <p>The <strong>SPHObject3D</strong> node defines a 3D deformable solid, compressible fluid, geomaterial, or high-explosive body discretized into meshless SPH particles. It shares full constitutive compatibility with all 24 <code>Material</code> formulations while adding SPH-specific per-body kinematics overrides (<code>ale_mode_override</code>) and rigid/fixed boundary flags.</p>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Governing Physics &amp; Formulations</div>
+                <p>Seeds continuum volumes with initial quadrature volume <code>V_p = Δx_p³</code>, rest mass <code>m_p = ρ₀ · V_p</code>, and smoothing length <code>h₀ = h_factor · Δx_p</code>:</p>
+                <ul>
+                    <li><strong>Seeding &amp; CAD Voxelization:</strong> Supports <code>Hexagonal</code> (HCP close-packed), <code>Cartesian</code>, <code>Jittered</code>, and <code>BlueNoise</code> Voronoi-weighted particle distributions across analytic primitives and watertight/winding-number STL CAD meshes.</li>
+                    <li><strong>Per-Body ALE / Total-Lagrangian Override:</strong> Allows a structural casing or target plate to run in tensile-instability-free <code>Total Lagrangian (TL-SPH)</code> reference coordinates while an adjacent explosive charge or water column evolves in <code>ALE Shift</code> Eulerian-Lagrangian coordinates.</li>
+                    <li><strong>Rigid &amp; Fixed Wall Support:</strong> Setting <code>is_fixed = true</code> creates Adami-Hu-Adams pressure-extrapolated stationary wall particles; setting <code>is_rigid = true</code> integrates 6-DOF rigid-body dynamics under net SPH contact tractions.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Inputs &amp; Upstream Connections</div>
+                <ul>
+                    <li><strong>Material (<code>material</code>):</strong> Mandatory connection to a <code>Material</code> node supplying EOS and constitutive strength/damage parameters (metals, concrete, ceramics, foams, soils, Tait water, or JWL/Lee-Tarver/CREST explosives).</li>
+                    <li><strong>STL Geometry (<code>stl</code>, optional):</strong> Connects from an <code>STLGeometry</code> node when <code>shape_type = STL</code>.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Outputs &amp; Telemetry</div>
+                <ul>
+                    <li><strong>Object Spec (<code>out</code>):</strong> Connects to the <code>objects</code> port of <code>SPHDomain3D</code> (or via <code>MPMContactCoupler3D</code> for bonded shared-velocity assemblies) and renders live 3D geometry previews in the viewport.</li>
+                </ul>
+            </div>
+            <div class="node-doc-section">
+                <div class="node-doc-heading">Key Parameter Tuning Guide</div>
+                <ul>
+                    <li><code>ppc</code>: Per-object resolution override (<code>0</code> inherits domain <code>ppc</code> / <code>particle_spacing</code>; set <code>27</code> or <code>64</code> to locally refine thin casings or liners).</li>
+                    <li><code>ale_mode_override</code>: Leave as <code>Inherit</code> to use the domain default, or select <code>Total Lagrangian (TL-SPH)</code> for intact elastoplastic structural parts prior to fragmentation.</li>
+                    <li><code>velocity_group</code>: Keep <code>Independent (Auto)</code> for frictional multi-body contact, or assign a shared <code>Bonded Group A..F</code> tag to weld adjacent dissimilar materials together.</li>
+                    <li><code>is_rigid</code> &amp; <code>is_fixed</code>: Enable <code>is_fixed</code> for stationary containment vessels/anvils or <code>is_rigid</code> for undeformable flyers and impactors.</li>
+                </ul>
+            </div>
+        `
+    },
+
     'FSICoupler2D': {
         type: 'FSICoupler2D',
         title: '2D Fluid-Structure Interaction Coupler',
@@ -6072,6 +6443,9 @@ export const NODE_DEFINITIONS: Record<string, NodeDefinition> = {
 // ============================================================================
 
 export function getSolverScope(key: string, nodeType?: string): SolverScope {
+    if (nodeType === 'SPHDomain3D' || nodeType === 'SPHObject3D') {
+        return 'SPH';
+    }
     const def = PARAMETER_DEFINITIONS[key];
     if (def && def.solverScope) return def.solverScope;
 
@@ -6176,6 +6550,14 @@ export function getSolverBadgeHTML(scope: SolverScope, compact = false): string 
         cls = 'solver-badge-mpm';
         text = compact ? 'MPM' : 'MPM ONLY';
         title = 'Material Point Method ONLY (Particle Continuum)';
+    } else if (scope === 'SPH') {
+        cls = 'solver-badge-fv';
+        text = compact ? 'SPH' : 'SPH ONLY';
+        title = 'Meshless Smoothed Particle Hydrodynamics ONLY (ALE-Riemann / TL-SPH)';
+    } else if (scope === 'MPM+SPH') {
+        cls = 'solver-badge-mpm';
+        text = compact ? 'MPM·SPH' : 'MPM · SPH';
+        title = 'Shared: MPM & Meshless SPH Particle Continuums';
     } else if (scope === 'FEM') {
         cls = 'solver-badge-fem';
         text = compact ? 'FEM' : 'FEM ONLY';
@@ -6201,14 +6583,64 @@ export function getSolverBadgeHTML(scope: SolverScope, compact = false): string 
     return `<span class="solver-scope-badge ${cls}" title="${title}">${text}</span>`;
 }
 
-export function getParameterInfo(key: string, nodeType?: string): ParameterDefinition {
+const SHARED_PARTICLE_PARAM_RE = /^(track_mpm_velocity|showMPMParticles|mpmParticle.*|mpm_topology|export_mpm|export_mpm_density_grid|qty_mpm_.*)$/;
+
+export function getParameterInfo(key: string, nodeType?: string, isSphContext?: boolean): ParameterDefinition {
     const scope = getSolverScope(key, nodeType);
+    const sphActive = Boolean(isSphContext) || nodeType === 'SPHDomain3D' || nodeType === 'SPHObject3D';
+
+    if (nodeType === 'SPHDomain3D') {
+        if (key === 'flux_scheme') {
+            return {
+                key: 'flux_scheme',
+                label: 'Inter-Particle Riemann Flux / Dissipation',
+                category: 'SPH Riemann & Shock Capturing',
+                shortDesc: 'Pairwise Godunov-SPH Riemann flux solver or Monaghan artificial viscosity',
+                detailedDesc: 'Selects inter-particle shock-capturing flux F*_ij along pairwise unit normal n_ij = (x_j - x_i)/|x_j - x_i|: Gamma-Riemann HLLC (default, multi-phase impedance-weighted HLLC contact-preserving Riemann solver handling 1000:1 gas/solid and water/air density jumps), Acoustic Riemann (linearized Dukowicz/Parshikov acoustic impedance star state p*, v*), or Monaghan AV (classic Monaghan-Gingold α/β artificial shock viscosity).',
+                allowedValues: ['Gamma-Riemann HLLC', 'Acoustic Riemann', 'Monaghan AV'],
+                defaultVal: 'Gamma-Riemann HLLC',
+                solverScope: 'SPH'
+            };
+        }
+        if (key === 'precision') {
+            return {
+                key: 'precision',
+                label: 'Floating-Point Arithmetic Precision',
+                category: 'Hardware & Execution',
+                shortDesc: 'FP32 single precision (~188 B/particle) or FP64 double precision (~328 B/particle)',
+                detailedDesc: 'Selects GPU/CPU floating-point precision for meshless SPH SoA buffers and pairwise Riemann kernels: FP32 (~188 B/particle, maximum GPU warp throughput) or FP64 (~328 B/particle, machine-precision energy/momentum conservation for extreme hydrostatic or long-duration acoustic benchmarks).',
+                allowedValues: ['FP32', 'FP64'],
+                defaultVal: 'FP32',
+                solverScope: 'SPH'
+            };
+        }
+        if (['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'].includes(key) && PARAMETER_DEFINITIONS[key]) {
+            const baseBc = PARAMETER_DEFINITIONS[key];
+            return {
+                ...baseBc,
+                category: 'SPH Domain Truncation & Walls',
+                shortDesc: 'Meshless domain-plane boundary condition (Reflecting, FreeSlip, Sticky, Transmitting, LysmerDashpot, or Terminate)',
+                detailedDesc: 'Enforces meshless boundary conditions at the domain bounding plane: Reflecting / FreeSlip (mirror normal velocity v_n = 0 with free tangential slip), Sticky (no-slip clamped wall v = 0), Transmitting (open far-field outflow / particle radiation), LysmerDashpot (viscous ρ·c_p / ρ·c_s absorbing half-space dashpot traction), or Terminate (halt run when shock/fragment reaches plane).',
+                allowedValues: ['Reflecting', 'FreeSlip', 'Sticky', 'Transmitting', 'LysmerDashpot', 'Terminate'],
+                defaultVal: 'Transmitting',
+                solverScope: 'SPH'
+            };
+        }
+    }
 
     if (PARAMETER_DEFINITIONS[key]) {
         const def = PARAMETER_DEFINITIONS[key];
+        if (sphActive && SHARED_PARTICLE_PARAM_RE.test(key)) {
+            return {
+                ...def,
+                label: def.label.replace(/\bMPM\b/g, 'γ-SPH').replace(/\bv_mpm\b/g, 'v_sph').replace(/\bu_mpm\b/g, 'u_sph'),
+                shortDesc: def.shortDesc.replace(/\bMPM\b/g, 'γ-SPH'),
+                solverScope: 'SPH'
+            };
+        }
         return {
             ...def,
-            solverScope: def.solverScope || scope
+            solverScope: (nodeType === 'SPHDomain3D' || nodeType === 'SPHObject3D') ? 'SPH' : (def.solverScope || scope)
         };
     }
     
@@ -6272,7 +6704,8 @@ export function showParameterPopover(
     targetEl: HTMLElement,
     key: string,
     nodeType?: string,
-    event?: MouseEvent
+    event?: MouseEvent,
+    isSphContext?: boolean
 ): void {
     // If popover for this same element is already open, do nothing
     if (activePopoverTriggerEl === targetEl && activePopoverEl) {
@@ -6280,12 +6713,14 @@ export function showParameterPopover(
     }
     closeActiveParameterPopover();
 
-    const info = getParameterInfo(key, nodeType);
+    const info = getParameterInfo(key, nodeType, isSphContext);
     const scope = info.solverScope || getSolverScope(key, nodeType);
     const badgeHTML = getSolverBadgeHTML(scope, false);
 
     let scopeDesc = 'Universal parameter: evaluated across all active solvers.';
     if (scope === 'MPM') scopeDesc = 'Active strictly for Material Point Method (MPM) particle continuum dynamics.';
+    else if (scope === 'SPH') scopeDesc = 'Active strictly for Meshless 3D ALE-Riemann & Total-Lagrangian SPH particle dynamics.';
+    else if (scope === 'MPM+SPH') scopeDesc = 'Shared particle formulation: active for both MPM and Meshless SPH continuums.';
     else if (scope === 'FEM') scopeDesc = 'Active strictly for Finite Element Method (FEM) Lagrangian structural elements.';
     else if (scope === 'FV') scopeDesc = 'Active strictly for Finite Volume (FV) Eulerian fluid / blast gas dynamics.';
     else if (scope === 'MPM+FEM') scopeDesc = 'Shared solid mechanics formulation: active for both MPM particles and FEM hex elements.';
@@ -6435,17 +6870,17 @@ export function getParamKeysForNode(
         const isEnergetic = ['JWL Programmed Burn', 'Lee-Tarver Ignition & Growth', 'CREST Reactive Burn', 'Davis Reactive Burn'].includes(matModel);
 
         if (matModel === 'Ideal Gas' || matModel === 'Air') {
-            keys = ['ambient_air_target', 'material_model', 'preset', 'density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_gamma', 'ideal_R', 'ambient_o2_fraction'];
+            keys = ['ambient_air_target', 'material_model', 'preset', 'density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_gamma', 'ideal_R', 'ambient_o2_fraction', 'enable_gas_splitting'];
         } else if (matModel === 'JWL Detonation Gas' || matModel === 'JWL Charge') {
             keys = [
                 'charge_target', 'material_model', 'preset', 'composition', 'rho', 'density', 'detonation_energy', 'det_vel', 'initial_temperature',
                 'jwl_A', 'jwl_B', 'jwl_R1', 'jwl_R2', 'jwl_omega', 'burn_zone_cells',
                 'afterburn_enabled', 'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
                 'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
-                'afterburn_ambient_o2_fraction'
+                'afterburn_ambient_o2_fraction', 'enable_gas_splitting'
             ];
         } else if (matModel === 'Ideal Gas Charge') {
-            keys = ['charge_target', 'material_model', 'preset', 'composition', 'ideal_rho_0', 'density', 'ideal_e_0', 'detonation_energy', 'initial_temperature', 'ideal_gamma', 'ideal_R'];
+            keys = ['charge_target', 'material_model', 'preset', 'composition', 'ideal_rho_0', 'density', 'ideal_e_0', 'detonation_energy', 'initial_temperature', 'ideal_gamma', 'ideal_R', 'enable_gas_splitting'];
         } else if (matModel === 'Drucker-Prager' || matModel === 'Mohr-Coulomb') {
             keys = [
                 'seabed_target', 'material_model', 'preset', 'transfer_scheme',
@@ -6555,7 +6990,7 @@ export function getParamKeysForNode(
                 'afterburn_enabled', 'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
                 'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
                 'afterburn_ambient_o2_fraction',
-                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'
+                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid', 'enable_gas_splitting'
             );
         } else if (matModel === 'Hyperelastic (Yeoh)') {
             keys = ['material_model', 'preset', 'transfer_scheme', 'density', 'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'k_bulk'];
@@ -6587,7 +7022,7 @@ export function getParamKeysForNode(
                 'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0',
                 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant', 'tait_variant_str',
                 'bulk_viscosity_b1', 'bulk_viscosity_b2',
-                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'
+                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid', 'enable_gas_splitting'
             ];
         } else if (matModel === 'Linear Elastic') {
             keys = [
@@ -6738,12 +7173,34 @@ export function getParamKeysForNode(
         keys = ['ambient_air_material', 'explosive_charge', 'device', 'precision', 'connected_detonators', 'init_mode', 'space_time_scheme', 'flux_scheme', 'cfl', 'endtime', 'mesh_type', 'amr_max_levels', 'amr_threshold', 'amr_coarsen_ratio'];
     } else if (nodeType === 'MPMDomain3D') {
         keys = ['device', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'enable_crack_splitting', 'mpm_formulation', 'contact_method', 'bardenhagen_grouping_policy', 'bardenhagen_initial_tie', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'enable_dem_contact', 'dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale', 'cfl', 'endtime'];
+    } else if (nodeType === 'SPHDomain3D') {
+        keys = [
+            'device', 'precision', 'connected_detonators',
+            'kernel_type', 'gradient_correction', 'flux_scheme', 'gamma_stab', 'av_alpha', 'av_beta',
+            'time_integrator', 'ale_mode', 'ale_shift_coeff', 'morton_sort_interval',
+            'particle_distribution', 'boundary_filling', 'ppc', 'particle_spacing', 'h_factor', 'h_min_ratio', 'h_max_ratio',
+            'enable_gas_splitting', 'split_ratio', 'split_capacity_factor', 'max_split_level',
+            'contact_friction', 'contact_stiffness', 'enable_impact_welding', 'enable_frictional_heating', 'enable_thermal_conduction', 'thermal_diffusivity',
+            'smooth_plastic_strain', 'nonlocal_radius', 'enable_timestep_erosion', 'timestep_erosion_factor',
+            'enable_hydrostatic_init', 'ambient_pressure', 'hydrostatic_surface_z', 'gravity_x', 'gravity_y', 'gravity_z',
+            'bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max',
+            'cfl', 'endtime'
+        ];
     } else if (nodeType === 'MPMDomain2D') {
         keys = ['precision', 'transfer_scheme', 'connected_detonators', 'particle_distribution', 'boundary_filling', 'ppc', 'velocity_scheme', 'flip_blend', 'space_time_scheme', 'smooth_plastic_strain', 'nonlocal_radius', 'cfl', 'endtime'];
     } else if (nodeType === 'MPMObject2D') {
         keys = ['target_domain', 'material', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'pos_x', 'pos_y', 'size_x', 'size_y', 'radius', 'vel_x', 'vel_y', 'angular_vel'];
     } else if (nodeType === 'MPMObject3D') {
         keys = ['target_domain', 'material', 'velocity_group', 'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'voxelization_method', 'stl_file', 'origin_mode', 'scale_x', 'scale_y', 'scale_z', 'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'clip_z_min', 'clip_z_max', 'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height', 'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'];
+    } else if (nodeType === 'SPHObject3D') {
+        keys = [
+            'target_domain', 'material', 'velocity_group', 'ale_mode_override', 'is_rigid', 'is_fixed',
+            'shape_type', 'particle_distribution', 'boundary_filling', 'ppc', 'voxelization_method',
+            'stl_file', 'origin_mode', 'scale_x', 'scale_y', 'scale_z',
+            'pos_x', 'pos_y', 'pos_z', 'rot_x', 'rot_y', 'rot_z', 'clip_z_min', 'clip_z_max',
+            'size_x', 'size_y', 'size_z', 'radius', 'inner_radius', 'height',
+            'vel_x', 'vel_y', 'vel_z', 'angular_vel_x', 'angular_vel_y', 'angular_vel_z'
+        ];
     } else if (nodeType === 'MPMContactCoupler3D') {
         keys = ['target_domain', 'coupler_mode', 'coupler_group_tag'];
     } else if (nodeType === 'FEMDomain3D') {
@@ -6844,7 +7301,7 @@ export function getParamKeysForNode(
         keys = Object.keys(parameters).filter(k => k !== 'spatial_order' && k !== 'temporal_order' && k !== 'gauges' && k !== 'slices' && k !== 'primitives');
     }
 
-    if (isCoupled && (nodeType === 'CFDSolver' || nodeType === 'CFDSolver2D' || nodeType === 'CFDSolver3D' || nodeType === 'MPMDomain2D' || nodeType === 'MPMDomain3D' || nodeType === 'FEMDomain3D')) {
+    if (isCoupled && (nodeType === 'CFDSolver' || nodeType === 'CFDSolver2D' || nodeType === 'CFDSolver3D' || nodeType === 'MPMDomain2D' || nodeType === 'MPMDomain3D' || nodeType === 'SPHDomain3D' || nodeType === 'FEMDomain3D')) {
         keys = keys.filter(k => k !== 'cfl' && k !== 'endtime');
     }
 
@@ -6863,6 +7320,9 @@ export interface ModelContext {
     hasRebar: boolean;
     hasBeams: boolean;
     hasGauges: boolean;
+    hasMPMGrid?: boolean;
+    hasSPH?: boolean;
+    hasDomainMesh3D?: boolean;
     is3D: boolean;
     isCoupled: boolean;
 }
@@ -6880,6 +7340,9 @@ export function resolveModelContext(
         return {
             hasFEM: true,
             hasMPM: true,
+            hasMPMGrid: true,
+            hasSPH: true,
+            hasDomainMesh3D: false,
             hasCFD: true,
             hasFSI: fallbackIsCoupled,
             hasWater: true,
@@ -6901,12 +7364,18 @@ export function resolveModelContext(
         Boolean(n.parameters?.fem_setup)
     );
 
-    const hasMPM = nodes.some(n => 
-        n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'MPMObject2D' || n.type === 'MPMObject3D' || 
+    const hasMPMGrid = nodes.some(n => 
+        n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D' || n.type === 'MPMObject2D' ||
+        (n.type === 'MPMObject3D' && !nodes.some(d => d.type === 'SPHDomain3D')) ||
         n.type === 'FSICoupler2D' || n.type === 'FSICoupler3D' ||
         (n.type === 'FEMDomain3D' && Boolean(n.parameters?.convert_failed_elements_to_mpm)) ||
         (n.type === 'MarineHarbourDomain' && (n.parameters?.water_discretization_mode !== 'Pure_FV' || ['Hybrid_MPM_Crater_FEM_FarField', 'Full_Domain_MPM', 'Local_Crater_MPM'].includes(n.parameters?.seabed_mesh_type)))
-    );
+    ) || nodes.some(n => n.type === 'MPMDomain2D' || n.type === 'MPMDomain3D');
+
+    const hasSPH = nodes.some(n => n.type === 'SPHDomain3D' || n.type === 'SPHObject3D');
+    const hasDomainMesh3D = nodes.some(n => n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D');
+
+    const hasMPM = hasMPMGrid || hasSPH;
 
     const hasCFD = nodes.some(n => 
         n.type === 'CFDSolver' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver3D' || n.type === 'ThePainter' || n.type === 'MarineHarbourDomain'
@@ -6948,7 +7417,7 @@ export function resolveModelContext(
     );
 
     const is3D = nodes.some(n => 
-        n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D' || n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'FEMDomain3D' || 
+        n.type === 'DomainMesh3D' || n.type === 'SparseDomainMesh3D' || n.type === 'CFDSolver3D' || n.type === 'MPMDomain3D' || n.type === 'SPHDomain3D' || n.type === 'SPHObject3D' || n.type === 'FEMDomain3D' || 
         n.type === 'MarineHarbourDomain' || n.type === 'FSICoupler3D' || n.type === 'FEMFSICoupler3D' || n.type === 'Telemetry3DViewport'
     ) || Boolean(fallbackIs3D);
 
@@ -6959,6 +7428,9 @@ export function resolveModelContext(
     return {
         hasFEM,
         hasMPM,
+        hasMPMGrid,
+        hasSPH,
+        hasDomainMesh3D,
         hasCFD,
         hasFSI,
         hasWater,
@@ -7013,7 +7485,8 @@ export function shouldSkipNodeParameter(
 
     if (nodeType === 'Material') {
         if (key === 'base_preset') return true;
-        if (!ctx.hasMPM && key === 'transfer_scheme') return true;
+        if (key === 'material_heterogeneity' && (!ctx.hasFEM || !parameters['enable_heterogeneity'] || Number(parameters['weibull_modulus'] ?? 10) > 0.01)) return true;
+        if (!ctx.hasMPMGrid && (key === 'transfer_scheme' || key === 'mpm_formulation' || key === 'enable_crack_splitting')) return true;
         if (!ctx.hasFEM && !ctx.hasMPM && [
             'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
             'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor',
@@ -7027,16 +7500,16 @@ export function shouldSkipNodeParameter(
         const isEnergetic = ['JWL Programmed Burn', 'Lee-Tarver Ignition & Growth', 'CREST Reactive Burn', 'Davis Reactive Burn'].includes(matModel);
 
         if (matModel === 'Ideal Gas' || matModel === 'Air') {
-            if (['density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_gamma', 'ideal_R', 'ambient_o2_fraction', 'ambient_air_target', 'material_model', 'preset'].includes(key)) {
+            if (['density', 'atm_pressure', 'atm_temperature', 'initial_temperature', 'gamma', 'ideal_R', 'ambient_o2_fraction', 'ambient_air_target', 'material_model', 'preset'].includes(key)) {
                 return false;
             }
             return true;
         }
 
         if (matModel === 'Tait Water') {
-            if (!ctx.hasMPM && (key === 'bulk_viscosity_b1' || key === 'bulk_viscosity_b2')) return true;
+            if (!ctx.hasMPMGrid && (key === 'bulk_viscosity_b1' || key === 'bulk_viscosity_b2')) return true;
             if ((key === 'erosion_min_density' || key === 'erosion_min_density_ratio' || key === 'erode_to_fv_grid') && !parameters['enable_density_erosion']) return true;
-            if (['material_model', 'preset', 'transfer_scheme', 'density', 'initial_temperature', 'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant', 'tait_variant_str', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'].includes(key)) {
+            if (['material_model', 'preset', 'transfer_scheme', 'density', 'initial_temperature', 'tait_gamma', 'tait_B', 'tait_rho0', 'tait_c0', 'tait_p_cav', 'tait_p0', 'tait_viscosity', 'tait_gruneisen', 'tait_variant_str', 'bulk_viscosity_b1', 'bulk_viscosity_b2', 'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio', 'erode_to_fv_grid'].includes(key)) {
                 return false;
             }
             return true;
@@ -7044,7 +7517,7 @@ export function shouldSkipNodeParameter(
 
         if (matModel === 'Linear Elastic') {
             if (![
-                'material_model', 'preset', 'transfer_scheme', 'density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress',
+                'material_model', 'preset', 'transfer_scheme', 'mpm_formulation', 'density', 'youngs_modulus', 'poissons_ratio', 'tensile_failure_stress',
                 'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
                 'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor',
                 'min_volume_ratio', 'max_volume_ratio',
@@ -7057,7 +7530,7 @@ export function shouldSkipNodeParameter(
 
         if (matModel === 'JWL Detonation Gas' || matModel === 'JWL Charge') {
             const jwlAllowed = [
-                'charge_target', 'material_model', 'preset', 'composition', 'rho', 'density', 'detonation_energy', 'det_vel', 'initial_temperature',
+                'charge_target', 'material_model', 'preset', 'composition', 'density', 'detonation_energy', 'det_vel', 'initial_temperature',
                 'jwl_A', 'jwl_B', 'jwl_R1', 'jwl_R2', 'jwl_omega', 'burn_zone_cells',
                 'afterburn_enabled', 'afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio',
                 'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion',
@@ -7070,7 +7543,7 @@ export function shouldSkipNodeParameter(
 
         if (matModel === 'Ideal Gas Charge') {
             const idealGasChargeAllowed = [
-                'charge_target', 'material_model', 'preset', 'composition', 'ideal_rho_0', 'density', 'ideal_e_0', 'detonation_energy', 'initial_temperature', 'ideal_gamma', 'ideal_R'
+                'charge_target', 'material_model', 'preset', 'composition', 'density', 'detonation_energy', 'initial_temperature', 'ideal_gamma', 'ideal_R'
             ];
             return !idealGasChargeAllowed.includes(key);
         }
@@ -7215,18 +7688,53 @@ export function shouldSkipNodeParameter(
             if (['enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed'].includes(key)) return true;
             if (['enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'].includes(key)) return true;
         } else {
-            // Non-energetic models do not expose pillar selector dropdowns or reaction kinetics
-            if (['solid_model', 'burn_model', 'product_model'].includes(key)) return true;
-            if (['burn_zone_cells', 'tau_burn_min', 'lt_I', 'lt_a', 'lt_b', 'lt_x', 'lt_F_ig_max', 'lt_G1', 'lt_c', 'lt_d', 'lt_y', 'lt_F_G1_max', 'lt_G2', 'lt_e', 'lt_g', 'lt_z', 'lt_F_G2_min', 'jwlr_A', 'jwlr_B', 'jwlr_R1', 'jwlr_R2', 'jwlr_omega', 'jwlr_Cv', 'jwlr_T0', 'mixture_rule', 'crest_b1', 'crest_c1', 'crest_m1', 'crest_b2', 'crest_c2', 'crest_c3', 'crest_m2', 'crest_s0', 'crest_s_threshold', 'crest_awe_K0s', 'crest_awe_A1', 'crest_awe_A2', 'crest_awe_A3', 'crest_awe_B1', 'crest_awe_B2', 'crest_awe_B3', 'crest_awe_fc', 'crest_awe_delta', 'crest_awe_Gamma1', 'crest_awe_Gamma2', 'crest_awe_gamma00', 'crest_awe_m', 'crest_awe_c0', 'crest_awe_c1', 'crest_awe_c2', 'crest_awe_c3', 'crest_awe_c6', 'crest_awe_c8', 'crest_awe_c9', 'crest_awe_c10', 'crest_awe_c11', 'crest_awe_c12', 'crest_awe_c13'].includes(key)) return true;
-            if (['davis_c0', 'davis_s1', 'davis_gamma0', 'davis_cv', 'davis_t0', 'davis_rho0', 'davis_a', 'davis_b', 'davis_k', 'davis_vc', 'davis_pc', 'davis_q_det'].includes(key)) return true;
-            if (key === 'erode_to_fv_grid') return true;
-            if (['ideal_R', 'sg_Y0', 'sg_Ymax', 'sg_beta', 'sg_n', 'sg_bp', 'sg_bT', 'foam_plateau_stress', 'foam_densification_strain', 'foam_alpha', 'foam_hardening', 'jh2_sigma_hel', 'jh2_p_hel', 'jh2_t_max', 'jh2_A', 'jh2_N', 'jh2_B', 'jh2_M', 'jh2_C', 'jh2_D1', 'jh2_D2', 'jh2_K1', 'jh2_K2', 'jh2_K3', 'jh2_beta', 'hb_sigma_ci', 'hb_mi', 'hb_gsi', 'hb_D', 'cap_X0', 'cap_W', 'cap_D1', 'cap_D2', 'cap_R'].includes(key)) return true;
-            if (key === 'rht_f_el_c' && matModel !== 'RHT Concrete') return true;
-            if ((key === 'cs_C' || key === 'cs_P') && matModel !== 'Hypoelastic') return true;
+            // Solid constitutive models: strict per-model allowlists so unrelated parameters never leak into UI
+            const commonSolidOverrides = [
+                'material_model', 'preset', 'transfer_scheme', 'smooth_plastic_strain', 'enable_crack_splitting', 'mpm_formulation',
+                'density', 'youngs_modulus', 'poissons_ratio',
+                'failure_strain', 'tensile_failure_stress', 'directional_crack_band', 'nonlocal_radius',
+                'enable_strain_erosion', 'erosion_strain', 'enable_stress_erosion', 'erosion_stress',
+                'enable_damage_erosion', 'max_damage', 'enable_timestep_erosion', 'timestep_erosion_factor',
+                'min_volume_ratio', 'max_volume_ratio', 'enable_cohesive_splitting', 'cohesive_fracture_energy',
+                'enable_density_erosion', 'erosion_min_density', 'erosion_min_density_ratio',
+                'enable_heterogeneity', 'weibull_modulus', 'weibull_scale', 'weibull_ref_volume', 'weibull_corr_length', 'weibull_seed',
+                'enable_anisotropy', 'anisotropy_ratio', 'anisotropy_axis', 'anisotropy_dir_x', 'anisotropy_dir_y', 'anisotropy_dir_z'
+            ];
+            let allowed: string[] | null = null;
+            if (matModel === 'Johnson-Cook + Mie-Grüneisen' || matModel === 'Johnson-Cook') {
+                allowed = [
+                    ...commonSolidOverrides,
+                    'jc_A', 'jc_B', 'jc_n', 'jc_C', 'jc_m', 'jc_eps0_dot',
+                    'jc_d1', 'jc_d2', 'jc_d3', 'jc_d4', 'jc_d5',
+                    'enable_failed_cohesion', 'failed_bulking_limit',
+                    'T_melt', 'T_room', 'initial_temperature', 'Cp',
+                    'mg_gamma0', 'mg_c0', 'mg_s'
+                ];
+            } else if (matModel === 'Hypoelastic') {
+                allowed = [...commonSolidOverrides, 'yield_stress', 'hardening_modulus', 'cs_C', 'cs_P'];
+            } else if (matModel === 'Yeoh Hyperelastic') {
+                allowed = [...commonSolidOverrides, 'yeoh_c10', 'yeoh_c20', 'yeoh_c30', 'k_bulk'];
+            } else if (matModel === 'Mooney-Rivlin') {
+                allowed = [...commonSolidOverrides, 'mr_c10', 'mr_c01', 'k_bulk'];
+            } else if (matModel === 'Concrete Damage Plasticity (CDP)') {
+                allowed = [...commonSolidOverrides, 'cdp_f_t0', 'cdp_f_c0', 'cdp_g_f', 'cdp_l_ch', 'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension'];
+            } else if (matModel === 'Hill48 Anisotropic') {
+                allowed = [...commonSolidOverrides, 'hill_F', 'hill_G', 'hill_H', 'hill_L', 'hill_M', 'hill_N', 'hill_sigma_y0', 'hardening_modulus'];
+            } else if (matModel === 'RHT Concrete') {
+                allowed = [...commonSolidOverrides, 'rht_A', 'rht_N', 'rht_B', 'rht_M', 'rht_Q0', 'rht_BQ', 'rht_D1', 'rht_D2', 'rht_p_crush', 'rht_p_lock', 'rht_alpha0', 'rht_n_comp', 'rht_betac', 'rht_deltat', 'rht_f_el_c', 'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension'];
+            } else if (matModel === 'Karagozian & Case (K&C)') {
+                allowed = [...commonSolidOverrides, 'kc_auto_generate', 'kc_a0', 'kc_a1', 'kc_a2', 'kc_a0y', 'kc_a1y', 'kc_a2y', 'kc_a1r', 'kc_a2r', 'kc_b1', 'kc_omega', 'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension'];
+            } else if (matModel === 'CSCM Concrete') {
+                allowed = [...commonSolidOverrides, 'cscm_alpha', 'cscm_theta', 'cscm_lambda', 'cscm_beta', 'cscm_R', 'cscm_X0', 'cscm_W', 'cscm_D1', 'cscm_D2', 'fc', 'ft', 'G_f', 'moisture_content', 'dif_cap_compression', 'dif_cap_tension'];
+            }
+            if (allowed && !allowed.includes(key)) return true;
+
             if (key === 'failure_strain' && (matModel === 'Johnson-Cook + Mie-Grüneisen' || matModel === 'Johnson-Cook')) {
                 const hasJcD = Math.abs(Number(parameters['jc_d1']) || 0) > 0 || Math.abs(Number(parameters['jc_d2']) || 0) > 0;
                 if (hasJcD) return true;
             }
+            if (key === 'failed_bulking_limit' && !parameters['enable_failed_cohesion']) return true;
+            if (key === 'cohesive_fracture_energy' && !parameters['enable_cohesive_splitting']) return true;
         }
 
         if (['afterburn_energy', 'afterburn_fuel_fraction', 'afterburn_stoich_ratio', 'afterburn_ignition_temp', 'afterburn_tau_chem', 'afterburn_c_edc', 'afterburn_tau_expansion', 'afterburn_ambient_o2_fraction'].includes(key) && !parameters['afterburn_enabled']) return true;
@@ -7275,11 +7783,25 @@ export function shouldSkipNodeParameter(
                 if (!hasDemToggle && ['dem_contact_mode', 'dem_velocity_threshold', 'dem_friction', 'dem_restitution', 'dem_contact_scale'].includes(key)) return true;
             }
         }
+    } else if (nodeType === 'SPHDomain3D') {
+        const devStr = String(parameters['device'] || 'gpu').toLowerCase();
+        if (['enable_impact_welding', 'smooth_plastic_strain', 'nonlocal_radius'].includes(key)) return true;
+        if (ctx.hasDomainMesh3D && ['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'].includes(key)) return true;
+        if (key === 'ppc' && Number(parameters['particle_spacing'] ?? 0) > 0) return true;
+        if (key === 'morton_sort_interval' && (devStr === 'gpu' || devStr === 'cuda')) return true;
+        if (key === 'ale_shift_coeff' && parameters['ale_mode'] !== undefined && parameters['ale_mode'] !== 'ALE Shift') return true;
+        if ((key === 'av_alpha' || key === 'av_beta') && parameters['flux_scheme'] !== undefined && parameters['flux_scheme'] !== 'Monaghan AV') return true;
+        if (key === 'gamma_stab' && parameters['flux_scheme'] === 'Monaghan AV') return true;
+        if ((key === 'split_ratio' || key === 'split_capacity_factor' || key === 'max_split_level') && (parameters['enable_gas_splitting'] === false || parameters['enable_gas_splitting'] === 'Disabled')) return true;
+        if ((key === 'ambient_pressure' || key === 'hydrostatic_surface_z') && (parameters['enable_hydrostatic_init'] === false || parameters['enable_hydrostatic_init'] === 'Disabled')) return true;
+        if (key === 'thermal_diffusivity' && (parameters['enable_thermal_conduction'] === false || parameters['enable_thermal_conduction'] === 'Disabled')) return true;
+        if (key === 'timestep_erosion_factor' && (parameters['enable_timestep_erosion'] === false || parameters['enable_timestep_erosion'] === 'Disabled')) return true;
     } else if (nodeType === 'MPMObject2D') {
         const shape = parameters['shape_type'] || 'Rectangle';
         if (shape === 'Rectangle' && key === 'radius') return true;
         if (shape === 'Circle' && (key === 'size_x' || key === 'size_y')) return true;
-    } else if (nodeType === 'MPMObject3D') {
+    } else if (nodeType === 'MPMObject3D' || nodeType === 'SPHObject3D') {
+        if (nodeType === 'MPMObject3D' && !ctx.hasSPH && ['ale_mode_override', 'is_rigid', 'is_fixed'].includes(key)) return true;
         const shape = parameters['shape_type'] || 'Box';
         if (shape === 'Box') {
             if (['radius', 'inner_radius', 'height', 'stl_file', 'scale_x', 'scale_y', 'scale_z', 'origin_mode', 'voxelization_method'].includes(key)) return true;
@@ -7480,7 +8002,15 @@ export function getNodeSectionInfo(
         if (key === 'particle_distribution') return { title: 'PARTICLE DISCRETIZATION', color: '#c084fc', defaultCollapsed: false };
         if (key === 'velocity_scheme') return { title: 'KINEMATICS & TIME STEPPING', color: '#c084fc', defaultCollapsed: false };
         if (key === 'contact_method') return { title: 'MULTI-BODY & PARTICLE CONTACT MECHANICS', color: '#c084fc', defaultCollapsed: false };
-    } else if (nodeType === 'MPMObject2D' || nodeType === 'MPMObject3D') {
+    } else if (nodeType === 'SPHDomain3D') {
+        if (key === 'kernel_type') return { title: 'MESHLESS KERNEL & RIEMANN SHOCK CAPTURING', color: '#22d3ee', defaultCollapsed: false };
+        if (key === 'time_integrator') return { title: 'ALE KINEMATICS & TIME INTEGRATION', color: '#06b6d4', defaultCollapsed: false };
+        if (key === 'particle_distribution') return { title: 'PARTICLE SPACING & SMOOTHING LENGTH', color: '#4ec9b0', defaultCollapsed: false };
+        if (key === 'contact_friction') return { title: 'MULTI-BODY CONTACT, THERMAL & REGULARIZATION', color: '#c084fc', defaultCollapsed: true };
+        if (key === 'enable_hydrostatic_init' || key === 'gravity_x') return { title: 'GRAVITY & HYDROSTATIC EQUILIBRIUM', color: '#38bdf8', defaultCollapsed: true };
+        if (key === 'bc_x_min') return { title: 'DOMAIN TRUNCATION & BOUNDARY PLANES', color: '#569cd6', defaultCollapsed: true };
+    } else if (nodeType === 'MPMObject2D' || nodeType === 'MPMObject3D' || nodeType === 'SPHObject3D') {
+        if (nodeType === 'SPHObject3D' && key === 'ale_mode_override') return { title: 'SPH BODY KINEMATICS & CONSTRAINTS', color: '#22d3ee', defaultCollapsed: false };
         if (key === 'particle_distribution' || key === 'boundary_filling' || key === 'ppc') return { title: 'PARTICLE DISCRETIZATION & SEEDING', color: '#c084fc', defaultCollapsed: false };
         if (key === 'pos_x' || key === 'size_x' || key === 'radius' || key === 'stl_file' || key === 'shape_type' || key === 'voxelization_method' || key === 'origin_mode') return { title: 'SPATIAL EXTENT & GEOMETRY', color: '#c084fc', defaultCollapsed: false };
         if (key === 'vel_x') return { title: 'INITIAL VELOCITY & MOTION', color: '#c084fc', defaultCollapsed: true };

@@ -12,9 +12,10 @@
 import { PlaybackRingBuffer, BufferedFrame } from './playback-buffer.js';
 import { StateManager, resolveSliceDomainBounds, canonicalizeQuantity, DEFAULT_QUANTITY_RANGES, getSliceAxisLabel } from './state-manager.js';
 import { COLORMAP_OPTIONS, getQuantityStyle, applyQuantityStyleUpdate, normalizeColormapId } from './contour-style.js';
-import { Model, SimulationStatus, isDomainMesh3DNode, isDomainMesh2DNode } from './types.js';
+import { Model, SimulationStatus, isDomainMesh3DNode, isDomainMesh2DNode, isParticleDomain3DNode, isParticleObject3DNode, isModelSphContext, resolveParticleSolverMode } from './types.js';
 import { GaugeManagerModal } from './gauge-manager-modal.js';
 import { showModelErrorModal, getErrorBadgeTooltip } from './model-error-modal.js';
+import { resolveSPHPreviewCellSize } from './particle-seeding.js';
 
 export type CameraPreset = 'iso' | '+x' | '-x' | '+y' | '-y' | '+z' | '-z' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'reset';
 export type ColormapType = 'rainbow' | 'rainbow-blended-white' | 'plasma' | 'viridis' | 'inferno' | 'magma' | 'coolwarm' | 'cividis' | 'turbo' | 'jet' | 'grayscale' | 'hot' | 'seismic' | 'rdylbu';
@@ -355,7 +356,7 @@ export class TransportController {
             }
             case 'mpm': {
                 if (p.showMPMParticles === false) return false;
-                const mpmObjects = activeModel?.nodes?.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MarineHarbourDomain' || n.type === 'MPMDomain3D') || [];
+                const mpmObjects = activeModel?.nodes?.filter((n: any) => isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type) || n.type === 'MarineHarbourDomain') || [];
                 if (mpmObjects.length > 0) {
                     const allHidden = mpmObjects.every((n: any) => {
                         if (n.type === 'MarineHarbourDomain') {
@@ -416,7 +417,9 @@ export class TransportController {
         if (!model || !Array.isArray(model.nodes)) return '3D';
         const has3D = model.nodes.some(n =>
             isDomainMesh3DNode(n.type) ||
-            ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D', 'FSICoupler3D', 'FEMFSICoupler3D', 'Telemetry3DViewport'].includes(n.type)
+            isParticleDomain3DNode(n.type) ||
+            isParticleObject3DNode(n.type) ||
+            ['CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D', 'FSICoupler3D', 'FEMFSICoupler3D', 'Telemetry3DViewport'].includes(n.type)
         );
         if (has3D) return '3D';
         const has2D = model.nodes.some(n =>
@@ -578,7 +581,7 @@ export class TransportController {
                     updates.showMPMParticles = nextActive;
                     if (activeModel) {
                         activeModel.nodes
-                            .filter((n: any) => n.type === 'MPMDomain3D' || n.type === 'MarineHarbourDomain')
+                            .filter((n: any) => isParticleDomain3DNode(n.type) || n.type === 'MarineHarbourDomain')
                             .forEach((n: any) => {
                                 if (n.type === 'MarineHarbourDomain') {
                                     this.stateManager.updateNodeParametersInPlace(n.id, {
@@ -590,7 +593,7 @@ export class TransportController {
                                 }
                             });
                         if (nextActive) {
-                            const mpmObjs = activeModel.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                            const mpmObjs = activeModel.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                             const allHidden = mpmObjs.length > 0 && mpmObjs.every((n: any) => n.parameters?.visible === false || n.parameters?.hidden === true);
                             if (allHidden) {
                                 mpmObjs.forEach((n: any) => {
@@ -718,7 +721,7 @@ export class TransportController {
             if (!vp) {
                 const has3D = targetModel.nodes.some(n => 
                     isDomainMesh3DNode(n.type) || n.type === 'CFDSolver3D' || 
-                    n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || 
+                    isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || 
                     n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || 
                     n.type === 'STLGeometry'
                 );
@@ -754,16 +757,32 @@ export class TransportController {
         if (targetModel) {
             const mesh = targetModel.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'DomainMesh' || isDomainMesh2DNode(n.type));
             if (mesh) return mesh;
-            const solver = targetModel.nodes.find(n => ['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MPMDomain3D', 'MPMDomain2D', 'FEMDomain3D'].includes(n.type));
+            const solver = targetModel.nodes.find(n => ['CFDSolver3D', 'CFDSolver2D', 'CFDSolver', 'MPMDomain3D', 'SPHDomain3D', 'MPMDomain2D', 'FEMDomain3D'].includes(n.type));
             if (solver) return solver;
         }
         return this.getActiveViewportNode();
     }
 
     private getAutoParticleDiameter(): number {
-        const state = this.stateManager.getCurrentState();
-        if (state) {
-            const mpmMesh = state.nodes.find(n => isDomainMesh3DNode(n.type) || n.type === 'MPMDomain3D' || n.type === 'DomainMesh' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
+        const targetModel = this.stateManager.getActiveModel();
+        const nodes = targetModel?.nodes || this.stateManager.getCurrentState()?.nodes || [];
+        if (nodes.length > 0) {
+            const mpmMesh = nodes.find(n => isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type) || n.type === 'DomainMesh' || n.type === 'CFDSolver3D' || n.type === 'MarineHarbourDomain');
+            const sphDomain = nodes.find(n => n.type === 'SPHDomain3D');
+            const hasExplicitGrid = nodes.some(n => isDomainMesh3DNode(n.type));
+            const mpmObjects = nodes.filter(n => isParticleObject3DNode(n.type));
+            let maxPpc = Number(mpmMesh?.parameters['nearfield_ppc'] ?? mpmMesh?.parameters['ppc'] ?? sphDomain?.parameters['ppc'] ?? 8);
+            for (const obj of mpmObjects) {
+                const objPpc = Number(obj.parameters['ppc'] ?? 0);
+                if (objPpc > 0) {
+                    maxPpc = Math.max(maxPpc, objPpc);
+                }
+            }
+            if (sphDomain && !hasExplicitGrid) {
+                const effCell = resolveSPHPreviewCellSize(sphDomain.parameters || {}, maxPpc);
+                const pPerDim = Math.max(1, Math.cbrt(Math.max(1, maxPpc)));
+                return (effCell / pPerDim) * 0.8;
+            }
             const xmin = Number(mpmMesh?.parameters['xmin'] ?? mpmMesh?.parameters['x_min'] ?? 0);
             const xmax = Number(mpmMesh?.parameters['xmax'] ?? mpmMesh?.parameters['x_max'] ?? 1);
             const nx = Number(mpmMesh?.parameters['nx'] ?? 0);
@@ -772,13 +791,6 @@ export class TransportController {
                 cellSize = (xmax - xmin) / nx;
             } else {
                 cellSize = Number(mpmMesh?.parameters['cell_size'] ?? mpmMesh?.parameters['dx'] ?? 0.001);
-            }
-            const mpmObjects = state.nodes.filter(n => n.type === 'MPMObject3D');
-            let maxPpc = Number(mpmMesh?.parameters['nearfield_ppc'] ?? mpmMesh?.parameters['ppc'] ?? 8);
-            for (const obj of mpmObjects) {
-                if (obj.parameters['ppc'] != null) {
-                    maxPpc = Math.max(maxPpc, Number(obj.parameters['ppc']));
-                }
             }
             const pPerDim = Math.max(1, Math.round(Math.cbrt(maxPpc)));
             return (cellSize / pPerDim) * 0.8;
@@ -1312,14 +1324,17 @@ export class TransportController {
         const marineHarbour = activeModel?.nodes.find(n => n.type === 'MarineHarbourDomain');
         const cfdNode = activeModel?.nodes.find(n => ['CFDSolver3D', 'CFDSolver2D', 'CFDSolver1D', 'CFDSolver', 'MarineHarbourDomain'].includes(n.type));
         const femNode = activeModel?.nodes.find(n => n.type === 'FEMDomain3D');
-        const mpmNode = activeModel?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D');
+        const sphNode = activeModel?.nodes.find(n => n.type === 'SPHDomain3D');
+        const mpmNode = activeModel?.nodes.find(n => n.type === 'MPMDomain3D' || n.type === 'MPMDomain2D') || sphNode;
         const activeSolver = marineHarbour || cfdNode || mpmNode || femNode || activeModel?.nodes.find(n => n.type === 'FEMFSICoupler3D' || n.type === 'FSICoupler3D' || n.type === 'FSICoupler2D');
 
-        let solverLabel = activeSolver?.type || 'Solver';
+        let solverLabel = activeSolver?.type === 'SPHDomain3D' ? 'γ-SPH Solver 3D' : (activeSolver?.type || 'Solver');
         if (marineHarbour) {
             solverLabel = femNode ? 'Marine Harbour + FEM' : 'Marine Harbour Domain';
         } else if (cfdNode && femNode) {
             solverLabel = 'CFD + FEM Coupler';
+        } else if (cfdNode && sphNode) {
+            solverLabel = 'CFD + γ-SPH Coupler';
         } else if (cfdNode && mpmNode) {
             solverLabel = 'CFD + MPM Coupler';
         }
@@ -1329,6 +1344,8 @@ export class TransportController {
             initMode = marineHarbour.parameters?.init_mode || 'Hydrostatic_Stratified_3D';
         } else if (cfdNode) {
             initMode = cfdNode.parameters?.init_mode || (this.isIdealGasModel() ? 'Ideal Gas' : 'Multi-Material JWL');
+        } else if (sphNode) {
+            initMode = `${sphNode.parameters?.flux_scheme || 'Gamma-Riemann HLLC'} · ${sphNode.parameters?.ale_mode || 'ALE Shift'}`;
         } else if (activeSolver?.parameters?.init_mode) {
             initMode = activeSolver.parameters.init_mode;
         } else if (activeSolver?.parameters?.integration_scheme) {
@@ -1541,13 +1558,14 @@ export class TransportController {
                 { key: 'peaks', label: '▲▼ Peaks' }
             ];
         }
+        const isSphModel = isModelSphContext(activeModel?.nodes);
         if (compact) {
             return [
                 { key: 'slices', label: '🥞 Slices' },
                 { key: 'grid', label: '🌐 Mesh/Grid' },
                 { key: 'gridBox', label: '📦 Bounds' },
                 { key: 'fem', label: '🏗️ FEM' },
-                { key: 'mpm', label: '✨ MPM' },
+                { key: 'mpm', label: isSphModel ? '💧 γ-SPH' : '✨ MPM' },
                 { key: 'beams', label: '🔩 Beams' },
                 { key: 'stl', label: '📐 CAD' },
                 { key: 'obstacles', label: '🧱 Obsts' },
@@ -1557,7 +1575,7 @@ export class TransportController {
         return [
             { key: 'slices', label: '🥞 Slices' },
             { key: 'fem', label: '🏗️ FEM Solids' },
-            { key: 'mpm', label: '✨ MPM Particles' },
+            { key: 'mpm', label: isSphModel ? '💧 γ-SPH Particles' : '✨ MPM Particles' },
             { key: 'beams', label: '🔩 Beams/Rebar' },
             { key: 'stl', label: '📐 STL CAD' },
             { key: 'obstacles', label: '🧱 Obstacles' },
@@ -2554,6 +2572,13 @@ export class TransportController {
         });
         filterRow.appendChild(hideErodedBtn);
 
+        const activeModelForStride = this.stateManager.getActiveModel();
+        const particleDomainNode = activeModelForStride?.nodes?.find((n: any) => isParticleDomain3DNode(n.type));
+        if (particleDomainNode?.parameters?.particle_stride !== undefined) {
+            const nodeStride = Number(particleDomainNode.parameters.particle_stride);
+            if (nodeStride >= 1) this.particleStride = nodeStride;
+        }
+
         const strideSelect = document.createElement('select');
         strideSelect.className = 'transport-select';
         [
@@ -2570,6 +2595,10 @@ export class TransportController {
         });
         strideSelect.addEventListener('change', () => {
             this.particleStride = parseInt(strideSelect.value, 10);
+            const curModel = this.stateManager.getActiveModel();
+            curModel?.nodes?.filter((n: any) => isParticleDomain3DNode(n.type)).forEach((n: any) => {
+                this.stateManager.updateNodeParametersInPlace(n.id, { particle_stride: this.particleStride });
+            });
             this.onParticleFilterChange?.({ hideEroded: this.hideEroded, stride: this.particleStride });
         });
         filterRow.appendChild(strideSelect);
@@ -2708,7 +2737,7 @@ export class TransportController {
 
         const activeModel = this.stateManager.getActiveModel();
         const hasFEM = activeModel?.nodes?.some((n: any) => ['FEMObject3D', 'FEMDomain3D', 'LSDynaImporter3D'].includes(n.type));
-        const hasMPM = activeModel?.nodes?.some((n: any) => ['MPMObject3D', 'MPMDomain3D'].includes(n.type));
+        const hasMPM = activeModel?.nodes?.some((n: any) => isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type));
 
         if (!isSlice && (hasFEM || hasMPM)) {
             list.push(
@@ -2727,6 +2756,7 @@ export class TransportController {
             { val: 'plastic_strain', label: 'Equivalent Plastic Strain' },
             { val: 'damage', label: 'Damage (D)' },
             { val: 'velocity', label: 'Velocity Magnitude (m/s)' },
+            { val: 'temperature', label: 'Temperature (K)' },
             { val: 'cluster_id', label: 'Cluster ID (Fragments)' },
             { val: 'object_id', label: 'Object / Body ID' },
             { val: 'density', label: 'Density (kg/m³)' },
@@ -2799,7 +2829,8 @@ export class TransportController {
         const activeViewType: string = paneCtx?.viewType || '3D_VIEWPORT';
         const activeModel = this.stateManager.getActiveModel();
         const is3DModel = Boolean(activeModel?.nodes?.some((n: any) =>
-            isDomainMesh3DNode(n.type) || ['CFDSolver3D', 'MarineHarbourDomain', 'MPMDomain3D', 'FEMDomain3D', 'FSICoupler3D', 'FEMFSICoupler3D'].includes(n.type)
+            isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) ||
+            ['CFDSolver3D', 'MarineHarbourDomain', 'FEMDomain3D', 'FSICoupler3D', 'FEMFSICoupler3D'].includes(n.type)
         ));
         const is2DModel = Boolean(activeModel?.nodes?.some((n: any) =>
             isDomainMesh2DNode(n.type) || ['CFDSolver2D', 'MPMDomain2D', 'MPMObject2D', 'FSICoupler2D'].includes(n.type)
@@ -3180,8 +3211,8 @@ export class TransportController {
         const isMarineSoil = (objType === 'MarineHarbourDomain' && (this.selectedObject?.childId === 'seabed_soil' || this.selectedObject?.childId === 'soil_scour' || this.selectedObject?.childId === 'soil')) ||
                              objType === 'MPMSoil' || (this.selectedObject?.childId === 'seabed_soil');
 
-        // 3. Check if MPM
-        if (['MPMObject3D', 'MPMDomain3D'].includes(objType) || isMarineSleeve || isMarineSoil) {
+        // 3. Check if MPM / γ-SPH
+        if (['MPMObject3D', 'MPMDomain3D', 'SPHObject3D', 'SPHDomain3D'].includes(objType) || isMarineSleeve || isMarineSoil) {
             const rawMpmQ = selectedNode?.parameters?.mpmParticleQuantity || selectedNode?.parameters?.quantity || params.mpmParticleQuantity || 'vonMises';
             const mpmQ = canonicalizeQuantity(rawMpmQ);
             const style = getQuantityStyle(params, mpmQ);
@@ -3196,8 +3227,9 @@ export class TransportController {
                 mpmVis = this.isLayerActive('mpm') && (selectedNode?.parameters?.show_soil_mpm !== false) && (selectedNode?.parameters?.visible !== false && !selectedNode?.parameters?.hidden);
             }
 
-            let targetLabel = selectedNode?.parameters?.name || this.selectedObject?.label || 'MPM Particles';
-            let targetIcon = '✨';
+            const isSPHNode = objType === 'SPHObject3D' || objType === 'SPHDomain3D' || resolveParticleSolverMode(activeModel?.nodes, selectedNode, this.stateManager.getCurrentState()?.connections) === 'sph';
+            let targetLabel = selectedNode?.parameters?.name || this.selectedObject?.label || (isSPHNode ? 'γ-SPH Particles' : 'MPM Particles');
+            let targetIcon = isSPHNode ? '💧' : '✨';
             if (isMarineSleeve) {
                 targetLabel = this.selectedObject?.label || 'Water Sleeve (MPM)';
                 targetIcon = '🌊';
@@ -3213,15 +3245,16 @@ export class TransportController {
                 nodeId: selectedNode?.id || vpNode?.id,
                 quantity: mpmQ,
                 availableQuantities: [
-                    { val: 'vonMises', label: 'von Mises Stress (MPa)' },
+                    { val: 'vonMises', label: 'von Mises Stress (Pa)' },
                     { val: 'plastic_strain', label: 'Plastic Strain' },
                     { val: 'damage', label: 'Damage Variable (D)' },
                     { val: 'velocity', label: 'Velocity Mag (m/s)' },
+                    { val: 'temperature', label: 'Temperature (K)' },
                     { val: 'density', label: 'Density (kg/m³)' },
                     { val: 'pressure', label: 'Pressure (Pa)' },
-                    { val: 'energy', label: 'Specific Energy (J/kg)' },
                     { val: 'cluster_id', label: 'Fragment Cluster ID' },
-                    { val: 'failure_flag', label: 'Failure / Erosion' }
+                    { val: 'object_id', label: 'Object / Body ID' },
+                    { val: 'has_failed', label: 'Failure / Erosion' }
                 ],
                 colormap: style.colormap as ColormapType,
                 autoScale: style.autoScale,
@@ -3382,7 +3415,8 @@ export class TransportController {
         }
 
         // 8. Global Modality-Aware Viewport Fallback
-        const hasMPM = activeModel?.nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
+        const hasSPH = isModelSphContext(activeModel?.nodes);
+        const hasMPM = activeModel?.nodes.some(n => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
         const hasFEM = activeModel?.nodes.some(n => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D');
         const hasCFD = activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver');
 
@@ -3394,8 +3428,8 @@ export class TransportController {
 
             return {
                 targetType: 'global',
-                targetLabel: 'Global MPM',
-                targetIcon: '✨',
+                targetLabel: hasSPH ? 'Global γ-SPH' : 'Global MPM',
+                targetIcon: hasSPH ? '💧' : '✨',
                 nodeId: vpNode?.id,
                 quantity: mpmQ,
                 availableQuantities: this.getMPMQuantities(),
@@ -3474,7 +3508,8 @@ export class TransportController {
         const targets: Array<{ id: string; label: string; icon: string; targetType: ContextTargetType; sliceIndex?: number; nodeId?: string }> = [];
         
         const activeModel = this.stateManager.getActiveModel();
-        const hasMPM = activeModel?.nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
+        const hasSPH = isModelSphContext(activeModel?.nodes);
+        const hasMPM = activeModel?.nodes.some(n => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
         const hasFEM = activeModel?.nodes.some(n => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D');
         const hasCFD = activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver');
 
@@ -3496,8 +3531,8 @@ export class TransportController {
         let globalLabel = 'Global CFD / Viewport';
         let globalIcon = '🌐';
         if (hasMPM && !hasCFD) {
-            globalLabel = 'Global MPM / Viewport';
-            globalIcon = '✨';
+            globalLabel = hasSPH ? 'Global γ-SPH / Viewport' : 'Global MPM / Viewport';
+            globalIcon = hasSPH ? '💧' : '✨';
         } else if (hasFEM && !hasCFD) {
             globalLabel = 'Global FEM / Viewport';
             globalIcon = '🏗️';
@@ -3541,11 +3576,12 @@ export class TransportController {
                         targetType: 'obstacles',
                         nodeId: n.id
                     });
-                } else if (n.type === 'MPMObject3D' || n.type === 'MPMDomain3D' || n.type === 'MPMObject2D' || n.type === 'MPMDomain2D') {
+                } else if (isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type) || n.type === 'MPMObject2D' || n.type === 'MPMDomain2D') {
+                    const isSPH = n.type === 'SPHObject3D' || n.type === 'SPHDomain3D';
                     targets.push({
                         id: `mpm_${n.id}`,
-                        label: n.parameters?.name || 'MPM Particles',
-                        icon: '✨',
+                        label: n.parameters?.name || (isSPH ? 'γ-SPH Particles' : 'MPM Particles'),
+                        icon: isSPH ? '💧' : '✨',
                         targetType: 'mpm',
                         nodeId: n.id
                     });
@@ -4131,7 +4167,7 @@ export class TransportController {
                         this.onShadingChange?.('show_water_sleeve', value);
                         this.onShadingChange?.('show_soil_mpm', value);
                     }
-                } else if (selectedNode && (selectedNode.type === 'MPMObject3D' || selectedNode.type === 'MPMObject2D')) {
+                } else if (selectedNode && (isParticleObject3DNode(selectedNode.type) || selectedNode.type === 'MPMObject2D')) {
                     nodeUpdates.visible = value;
                     nodeUpdates.hidden = !value;
                     nodeUpdates.showMPMParticles = value;
@@ -4144,7 +4180,7 @@ export class TransportController {
                     vpUpdates.showMPMParticles = value;
                     this.activeLayers.mpm = value;
                     if (activeModel && value) {
-                        const mpmObjs = activeModel.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                        const mpmObjs = activeModel.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                         const allHidden = mpmObjs.length > 0 && mpmObjs.every((n: any) => n.parameters?.visible === false || n.parameters?.hidden === true);
                         if (allHidden) {
                             mpmObjs.forEach((n: any) => {
@@ -4480,7 +4516,7 @@ export class TransportController {
             }
 
             const activeModel = this.stateManager.getActiveModel();
-            const hasMPM = activeModel?.nodes.some(n => n.type === 'MPMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
+            const hasMPM = activeModel?.nodes.some(n => isParticleDomain3DNode(n.type) || isParticleObject3DNode(n.type) || n.type === 'MPMDomain2D' || n.type === 'MPMObject2D');
             const hasFEM = activeModel?.nodes.some(n => n.type === 'FEMDomain3D' || n.type === 'FEMObject3D' || n.type === 'LSDynaImporter3D');
             const hasCFD = activeModel?.nodes.some(n => n.type === 'CFDSolver3D' || n.type === 'CFDSolver2D' || n.type === 'CFDSolver');
 
@@ -4594,7 +4630,7 @@ export class TransportController {
                 }
                 if (activeModel) {
                     activeModel.nodes.forEach(n => {
-                        if (n.type === 'FEMObject3D' || n.type === 'FEMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain3D') {
+                        if (n.type === 'FEMObject3D' || n.type === 'FEMDomain3D' || isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type)) {
                             this.stateManager.updateNodeParametersInPlace(n.id, { showColorbar: value });
                         }
                     });
@@ -4621,7 +4657,7 @@ export class TransportController {
                 }
                 if (activeModel) {
                     activeModel.nodes.forEach(n => {
-                        if (n.type === 'FEMObject3D' || n.type === 'FEMDomain3D' || n.type === 'MPMObject3D' || n.type === 'MPMDomain3D') {
+                        if (n.type === 'FEMObject3D' || n.type === 'FEMDomain3D' || isParticleObject3DNode(n.type) || isParticleDomain3DNode(n.type)) {
                             this.stateManager.updateNodeParametersInPlace(n.id, { wireframe: value });
                         }
                     });
@@ -4679,12 +4715,12 @@ export class TransportController {
                     if (vpNode) this.stateManager.updateNodeParametersInPlace(vpNode.id, { showMPMParticles: value });
                     if (activeModel) {
                         activeModel.nodes
-                            .filter((n: any) => n.type === 'MPMDomain3D')
+                            .filter((n: any) => isParticleDomain3DNode(n.type))
                             .forEach((n: any) => {
                                 this.stateManager.updateNodeParametersInPlace(n.id, { showMPMParticles: value });
                             });
                         if (value) {
-                            const mpmObjs = activeModel.nodes.filter((n: any) => n.type === 'MPMObject3D' || n.type === 'MPMObject2D');
+                            const mpmObjs = activeModel.nodes.filter((n: any) => isParticleObject3DNode(n.type) || n.type === 'MPMObject2D');
                             const allHidden = mpmObjs.length > 0 && mpmObjs.every((n: any) => n.parameters?.visible === false || n.parameters?.hidden === true);
                             if (allHidden) {
                                 mpmObjs.forEach((n: any) => {
@@ -4824,7 +4860,9 @@ export class TransportController {
                     else if (found.targetType === 'stl') objType = 'STLGeometry';
                     else if (found.targetType === 'fem') objType = 'FEMObject3D';
                     else if (found.targetType === 'mpm') {
-                        objType = entityNode?.type === 'MarineHarbourDomain' ? 'MarineHarbourDomain' : 'MPMObject3D';
+                        if (entityNode?.type === 'MarineHarbourDomain') objType = 'MarineHarbourDomain';
+                        else if (entityNode?.type === 'SPHObject3D' || entityNode?.type === 'SPHDomain3D') objType = 'SPHObject3D';
+                        else objType = 'MPMObject3D';
                         if (found.id.startsWith('sleeve_')) childId = 'water_sleeve';
                         else if (found.id.startsWith('soil_')) childId = 'seabed_soil';
                     }
@@ -5503,11 +5541,11 @@ export class TransportController {
     private addGaugeProbe(): void {
         let targetModel = this.stateManager.getActiveModel();
         if (!targetModel) return;
-        const is1DModel = Boolean(targetModel.nodes.some((n: any) => n.type === 'CFDSolver' || n.type === 'DomainMesh') && !targetModel.nodes.some((n: any) => n.type === 'CFDSolver2D' || isDomainMesh2DNode(n.type) || n.type === 'MPMDomain2D' || n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type)));
-        const is2DModel = Boolean(!is1DModel && targetModel.nodes.some((n: any) => n.type === 'CFDSolver2D' || isDomainMesh2DNode(n.type) || n.type === 'MPMDomain2D') && !targetModel.nodes.some((n: any) => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type)));
+        const is1DModel = Boolean(targetModel.nodes.some((n: any) => n.type === 'CFDSolver' || n.type === 'DomainMesh') && !targetModel.nodes.some((n: any) => n.type === 'CFDSolver2D' || isDomainMesh2DNode(n.type) || n.type === 'MPMDomain2D' || n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type)));
+        const is2DModel = Boolean(!is1DModel && targetModel.nodes.some((n: any) => n.type === 'CFDSolver2D' || isDomainMesh2DNode(n.type) || n.type === 'MPMDomain2D') && !targetModel.nodes.some((n: any) => n.type === 'CFDSolver3D' || isDomainMesh3DNode(n.type) || isParticleDomain3DNode(n.type)));
 
         let gaugeNode = targetModel.nodes.find((n: any) => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D' || n.type === 'VirtualGauge');
-        const domainNode = targetModel.nodes.find((n: any) => n.type === 'DomainMesh' || isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain');
+        const domainNode = targetModel.nodes.find((n: any) => n.type === 'DomainMesh' || isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain' || n.type === 'SPHDomain3D');
         if (!gaugeNode) {
             const state = this.stateManager.getCurrentState();
             const newNodeId = this.stateManager.generateUniqueNodeId('VirtualGauges');
@@ -5524,7 +5562,7 @@ export class TransportController {
             targetModel.nodes.push(newNode);
             if (state) {
                 state.nodes.push(newNode);
-                const solverNode = targetModel.nodes.find((n: any) => ['CFDSolver3D', 'MarineHarbourDomain', 'CFDSolver2D', 'CFDSolver', 'MPMDomain3D', 'MPMDomain2D', 'FEMDomain3D'].includes(n.type));
+                const solverNode = targetModel.nodes.find((n: any) => ['CFDSolver3D', 'MarineHarbourDomain', 'CFDSolver2D', 'CFDSolver', 'MPMDomain3D', 'SPHDomain3D', 'MPMDomain2D', 'FEMDomain3D'].includes(n.type));
                 if (solverNode) {
                     const conn = { fromNode: solverNode.id, fromPort: 'telemetry', toNode: newNodeId, toPort: 'in' };
                     targetModel.connections.push(conn);
@@ -5557,7 +5595,7 @@ export class TransportController {
         const targetModel = this.stateManager.getActiveModel();
         if (!targetModel) return;
         const gaugeNode = targetModel.nodes.find((n: any) => n.type === 'VirtualGauges' || n.type === 'VirtualGauges3D' || n.type === 'VirtualGauge');
-        const domainNode = targetModel.nodes.find((n: any) => n.type === 'DomainMesh' || isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain');
+        const domainNode = targetModel.nodes.find((n: any) => n.type === 'DomainMesh' || isDomainMesh2DNode(n.type) || isDomainMesh3DNode(n.type) || n.type === 'MarineHarbourDomain' || n.type === 'SPHDomain3D');
         const baseList = gaugeNode?.parameters?.gauges || domainNode?.parameters?.gauges || [];
         if (idx >= 0 && idx < baseList.length) {
             const list = [...baseList];
@@ -6102,11 +6140,12 @@ export class TransportController {
                             nodeId: node.id,
                             label: node.parameters?.name || 'FEM Mesh'
                         };
-                    } else if (['MPMObject3D', 'MPMDomain3D'].includes(node.type)) {
+                    } else if (isParticleObject3DNode(node.type) || isParticleDomain3DNode(node.type)) {
+                        const isSPH = node.type === 'SPHObject3D' || node.type === 'SPHDomain3D';
                         this.selectedObject = {
-                            objectType: 'MPMObject3D',
+                            objectType: isSPH ? 'SPHObject3D' : 'MPMObject3D',
                             nodeId: node.id,
-                            label: node.parameters?.name || 'MPM Particles'
+                            label: node.parameters?.name || (isSPH ? 'γ-SPH Particles' : 'MPM Particles')
                         };
                     } else if (node.type === 'STLGeometry') {
                         this.selectedObject = {
